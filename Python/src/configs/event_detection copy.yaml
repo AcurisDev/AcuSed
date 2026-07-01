@@ -1,0 +1,503 @@
+# Event Detection 설정 파일 (v0.2 draft)
+# - YAMNet class(display_name) -> category(family) 매핑
+# - 각 class는 smoothed score(EMA) + FSM(ONSET/ACTIVE/DECAY)로 이벤트를 만든다.
+# - 상위 aggregate는 category ACTIVE 점수(severity_weight)를 합산해 상황(severity)을 만든다.
+#
+# hop=0.48s 기준: 1 step = 0.48s
+
+# ─── 전역 레벨 게이트(오탐 억제) ─────────────────────────────────────
+level_gate:
+  # rms_db가 너무 낮으면(사실상 무음) onset을 금지한다.
+  min_rms_db_for_onset: -55.0
+  # silence로 판단하여 decay를 빠르게 만든다.
+  silence_rms_db: -60.0
+  # 레벨 가중치: x = score * clamp((rms_db - Lmin)/(Lmax-Lmin),0..1)
+  weight_lmin_db: -55.0
+  weight_lmax_db: -18.0
+  # silence 구간에서 DECAY hold를 단축 (가속 OFF)
+  silence_decay_hold_scale: 0.5
+
+# ─── 클래스/카테고리 공통 기본값 ────────────────────────────────────
+defaults:
+  # EMA alpha: 높을수록 반응 빠름 (TYPE A:0.5 / TYPE D:0.2~0.25)
+  ema_alpha: 0.30
+
+  # FSM 임계값 (smoothed score 기준)
+  onset_threshold: 0.40       # IDLE -> ONSET
+  active_threshold: 0.55      # ONSET -> ACTIVE
+  decay_threshold: 0.30       # ACTIVE -> DECAY (미만이면)
+  idle_threshold: 0.20        # DECAY -> IDLE  (미만이면)
+
+  # 상태 최소 유지(스텝)
+  onset_hold_steps: 1         # 최소 0.48s
+  decay_hold_steps: 2         # 최소 0.96s
+
+  # 이벤트가 꺼진 뒤에도 최근 신호로 유지(상위 조합용)
+  recent_latch_steps: 10      # 4.8s
+
+  # 반복(주기형) 탐지용(경보/사이렌)
+  repeat:
+    enabled: false
+    window_steps: 40          # 19.2s
+    min_active_hits: 2        # window 내 ACTIVE 2회 이상이면 repeat 확정
+    repeat_latch_steps: 40    # repeat은 더 길게 recent 유지
+
+  # soft-only 카테고리(예: glass_soft) 정책
+  soft_policy:
+    # true면 soft-only ACTIVE는 "confirmed"로 승격하지 않도록 상위 FSM이 참고한다.
+    no_confirm_alone: true
+
+# ─── 종합 FSM 임계값 (상위 severity FSM) ───────────────────────────
+aggregate:
+  # 상승 임계값 (즉시 전이)
+  attention_threshold: 1.0
+  warning_threshold: 2.0
+  emergency_threshold: 3.0
+
+  # 하강 임계값 (hold_steps 이후 전이)
+  normal_threshold: 0.5
+  attention_down_threshold: 1.0
+  warning_down_threshold: 2.0
+
+  # 하강 전 최소 유지 스텝
+  hold_steps: 6               # 2.88s
+
+# ─── 메시지 발행 제어 ──────────────────────────────────────────────
+emit_class_events: true
+emit_severity_events: true
+
+# ─── 카테고리 정의 ─────────────────────────────────────────────────
+categories:
+
+  # ── TYPE D: 반복/주기 경보 ──────────────────────────────────────
+  - name: siren
+    severity_weight: 1.5
+    repeat:
+      enabled: true
+      window_steps: 50        # 24.0s
+      min_active_hits: 2
+      repeat_latch_steps: 60  # 28.8s
+    classes:
+      - label: "Siren"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+        active_threshold: 0.50
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 3
+        recent_latch_steps: 30
+
+      - label: "Police car (siren)"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Ambulance (siren)"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Fire engine, fire truck (siren)"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Civil defense siren"
+        ema_alpha: 0.22
+        onset_threshold: 0.30
+
+      - label: "Emergency vehicle"
+        ema_alpha: 0.22
+        onset_threshold: 0.30
+
+  - name: alarm
+    severity_weight: 1.2
+    repeat:
+      enabled: true
+      window_steps: 60        # 28.8s
+      min_active_hits: 2
+      repeat_latch_steps: 80  # 38.4s
+    classes:
+      - label: "Alarm"
+        ema_alpha: 0.25
+        onset_threshold: 0.38
+        active_threshold: 0.52
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 3
+        recent_latch_steps: 40
+
+      - label: "Fire alarm"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Smoke detector, smoke alarm"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Car alarm"
+        ema_alpha: 0.25
+        onset_threshold: 0.40
+
+      - label: "Buzzer"
+        ema_alpha: 0.28
+        onset_threshold: 0.40
+
+      - label: "Beep, bleep"
+        ema_alpha: 0.28
+        onset_threshold: 0.42
+
+      - label: "Reversing beeps"
+        ema_alpha: 0.28
+        onset_threshold: 0.40
+
+      - label: "Alarm clock"
+        ema_alpha: 0.25
+        onset_threshold: 0.42
+
+  # ── TYPE A/B: 폭발/총성 ─────────────────────────────────────────
+  - name: gunshot_explosion
+    severity_weight: 3.0
+    classes:
+      - label: "Gunshot, gunfire"
+        ema_alpha: 0.50
+        onset_threshold: 0.28
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 1
+        decay_hold_steps: 4     # 1.92s (기본 과도 연장 방지)
+        recent_latch_steps: 16  # 7.68s
+
+      - label: "Machine gun"
+        ema_alpha: 0.50
+        onset_threshold: 0.28
+        decay_hold_steps: 5
+        recent_latch_steps: 20
+
+      - label: "Explosion"
+        ema_alpha: 0.50
+        onset_threshold: 0.28
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+
+      - label: "Artillery fire"
+        ema_alpha: 0.50
+        onset_threshold: 0.28
+        decay_hold_steps: 5
+        recent_latch_steps: 20
+
+      - label: "Fireworks"
+        ema_alpha: 0.50
+        onset_threshold: 0.25
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+      - label: "Firecracker"
+        ema_alpha: 0.50
+        onset_threshold: 0.25
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+  # ── TYPE C: 인간 distress(음성) ─────────────────────────────────
+  - name: human_distress_vocal
+    severity_weight: 1.0
+    classes:
+      - label: "Screaming"
+        ema_alpha: 0.30
+        onset_threshold: 0.40
+        active_threshold: 0.50
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 2      # 0.96s
+        decay_hold_steps: 4      # 끊김 허용
+        recent_latch_steps: 20   # 9.6s
+
+      - label: "Shout"
+        ema_alpha: 0.30
+        onset_threshold: 0.42
+        active_threshold: 0.52
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Yell"
+        ema_alpha: 0.30
+        onset_threshold: 0.42
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Children shouting"
+        ema_alpha: 0.30
+        onset_threshold: 0.42
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Crying, sobbing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 5
+        recent_latch_steps: 24
+
+      - label: "Wail, moan"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        onset_hold_steps: 2
+        decay_hold_steps: 5
+        recent_latch_steps: 24
+
+  # ── TYPE C: 인간 distress(고통/호흡/의료) ───────────────────────
+  - name: human_distress_pain
+    severity_weight: 1.0
+    classes:
+      - label: "Groan"
+        ema_alpha: 0.25
+        onset_threshold: 0.33
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 5
+        recent_latch_steps: 24
+
+      - label: "Grunt"
+        ema_alpha: 0.28
+        onset_threshold: 0.35
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+
+      - label: "Whimper"
+        ema_alpha: 0.25
+        onset_threshold: 0.33
+        onset_hold_steps: 2
+        decay_hold_steps: 5
+        recent_latch_steps: 24
+
+      - label: "Breathing"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 3
+        decay_hold_steps: 6
+        recent_latch_steps: 30
+
+      - label: "Wheeze"
+        ema_alpha: 0.22
+        onset_threshold: 0.33
+        onset_hold_steps: 3
+        decay_hold_steps: 6
+        recent_latch_steps: 30
+
+      - label: "Gasp"
+        ema_alpha: 0.30
+        onset_threshold: 0.38
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+
+      - label: "Cough"
+        ema_alpha: 0.30
+        onset_threshold: 0.38
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+
+  # ── TYPE A/B: 유리 파손(HARD) ───────────────────────────────────
+  - name: glass_break_hard
+    severity_weight: 2.0
+    classes:
+      - label: "Glass"
+        ema_alpha: 0.50
+        onset_threshold: 0.30
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Shatter"
+        ema_alpha: 0.50
+        onset_threshold: 0.30
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Breaking"
+        ema_alpha: 0.50
+        onset_threshold: 0.30
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Crack"
+        ema_alpha: 0.50
+        onset_threshold: 0.30
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+      - label: "Smash, crash"
+        ema_alpha: 0.45
+        onset_threshold: 0.30
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+  # ── 유리 파손(SOFT): 오탐 방지용(단독 확정 금지 권장) ───────────
+  - name: glass_break_soft
+    severity_weight: 0.8
+    soft_policy:
+      no_confirm_alone: true
+    classes:
+      - label: "Chink, clink"
+        ema_alpha: 0.45
+        onset_threshold: 0.38
+        active_threshold: 0.52
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+      - label: "Dishes, pots, and pans"
+        ema_alpha: 0.40
+        onset_threshold: 0.40
+        active_threshold: 0.55
+        decay_threshold: 0.30
+        idle_threshold: 0.22
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+  # ── TYPE F 입력(조합용): 발자국/문/노크 ─────────────────────────
+  - name: intrusion_motion
+    severity_weight: 0.6
+    classes:
+      - label: "Walk, footsteps"
+        ema_alpha: 0.30
+        onset_threshold: 0.40
+        active_threshold: 0.55
+        decay_threshold: 0.30
+        idle_threshold: 0.20
+        onset_hold_steps: 2
+        decay_hold_steps: 3
+        recent_latch_steps: 20
+
+      - label: "Door"
+        ema_alpha: 0.35
+        onset_threshold: 0.40
+        onset_hold_steps: 1
+        decay_hold_steps: 2
+        recent_latch_steps: 12
+
+      - label: "Sliding door"
+        ema_alpha: 0.35
+        onset_threshold: 0.40
+        onset_hold_steps: 1
+        decay_hold_steps: 2
+        recent_latch_steps: 12
+
+      - label: "Knock"
+        ema_alpha: 0.45
+        onset_threshold: 0.38
+        onset_hold_steps: 1
+        decay_hold_steps: 2
+        recent_latch_steps: 10
+
+  # ── TYPE A/B 입력: 충격/붕괴 ────────────────────────────────────
+  - name: impact_collapse
+    severity_weight: 1.2
+    classes:
+      - label: "Thump, thud"
+        ema_alpha: 0.45
+        onset_threshold: 0.35
+        active_threshold: 0.50
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 16
+
+      - label: "Slam"
+        ema_alpha: 0.45
+        onset_threshold: 0.35
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 16
+
+      - label: "Bang"
+        ema_alpha: 0.45
+        onset_threshold: 0.35
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 16
+
+      - label: "Boom"
+        ema_alpha: 0.45
+        onset_threshold: 0.32
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+
+      - label: "Rumble"
+        ema_alpha: 0.35
+        onset_threshold: 0.38
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+
+  # ── 교통/경고(단독 비상 낮음): horn ─────────────────────────────
+  - name: horn
+    severity_weight: 0.5
+    classes:
+      - label: "Vehicle horn, car horn, honking"
+        ema_alpha: 0.30
+        onset_threshold: 0.40
+        active_threshold: 0.55
+        decay_threshold: 0.30
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 2
+        recent_latch_steps: 12
+
+      - label: "Air horn, truck horn"
+        ema_alpha: 0.30
+        onset_threshold: 0.40
+        onset_hold_steps: 1
+        decay_hold_steps: 2
+        recent_latch_steps: 12
+
+      - label: "Foghorn"
+        ema_alpha: 0.28
+        onset_threshold: 0.35
+        onset_hold_steps: 2
+        decay_hold_steps: 2
+        recent_latch_steps: 12
+
+  # ── 자연재난(컨텍스트): thunder ─────────────────────────────────
+  - name: thunder
+    severity_weight: 0.4
+    classes:
+      - label: "Thunder"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        active_threshold: 0.50
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 16
+
+      - label: "Thunderstorm"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 16

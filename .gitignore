@@ -1,0 +1,36 @@
+# OS
+.DS_Store
+
+# Go (go_port/)
+*.exe
+*.test
+*.out
+/go_port/bin/
+/go_port/dist/
+/go_port/cmd/acu-sed-smoke/acu-sed-smoke
+
+# Python (참조 전용, conda py310 외부 환경)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# 로그/임시 산출물
+*.log
+Python/src/pattern_logs/
+
+# 대용량 모델 바이너리 (parity 골든 자산이나 외부 보관, git 미추적)
+# 소형 텍스트 자산(yamnet_class_map.csv, iitp_model.labels.json)은 추적 유지
+Python/src/models/*.onnx
+Python/src/models/*.rknn
+Python/src/models/*.npz
+
+# 임시 녹음 파일 (334개 .wav)
+Python/src/temp_record/
+
+# IDE
+.vscode/
+.idea/
+
+# Claude Code (개인 설정만 제외, 공유 settings.json은 커밋)
+.claude/settings.local.json

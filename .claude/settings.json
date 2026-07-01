@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(./Python/src/**)",
+      "Write(./Python/src/**)"
+    ],
+    "allow": [
+      "Bash(go build ./...)",
+      "Bash(go test ./...)",
+      "Bash(go vet ./...)"
+    ]
+  }
+}

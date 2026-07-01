@@ -1,0 +1,177 @@
+# Event Detection 설정 파일
+#
+# 카테고리별 YAMNet 클래스 매핑과 EMA/FSM 파라미터를 정의한다.
+# label은 models/yamnet_class_map.csv의 display_name과 정확히 일치해야 함.
+#
+# 파라미터 설명:
+#   ema_alpha:        EMA 스무딩 계수 (0 < α ≤ 1). 높을수록 빠른 반응.
+#                     sustained 소리(사이렌) → 0.25, impulsive 소리(총성) → 0.5
+#   onset_threshold:  smoothed score가 이 값 이상이면 IDLE → ONSET 전이
+#   active_threshold: ONSET 유지 후 이 값 이상이면 ONSET → ACTIVE 전이
+#   decay_threshold:  smoothed score가 이 값 미만이면 ACTIVE → DECAY 전이
+#   idle_threshold:   smoothed score가 이 값 미만이면 DECAY → IDLE 전이
+#   onset_hold_steps: ONSET 상태 최소 유지 스텝 (1 step = 1 hop = 0.48s)
+#   decay_hold_steps: DECAY 상태 최소 유지 스텝
+#   recent_latch_steps: ONSET 진입 후 최소 유지 스텝 (0=비활성).
+#                       impulsive 소리가 너무 빨리 IDLE로 돌아가는 것을 방지.
+#   severity_weight:  카테고리의 종합 FSM 집계 점수 기여 가중치
+
+# ─── 종합 FSM 임계값 ───────────────────────────────────────────────
+
+aggregate:
+  # 상승 임계값 (즉시 전이)
+  attention_threshold: 1.0
+  warning_threshold: 2.0
+  emergency_threshold: 3.0
+  # 하강 임계값 (hold_steps 이후 전이)
+  normal_threshold: 0.5
+  attention_down_threshold: 1.0
+  warning_down_threshold: 2.0
+  # 하강 전 최소 유지 스텝
+  hold_steps: 6
+
+# ─── 메시지 발행 제어 ──────────────────────────────────────────────
+
+emit_class_events: true
+emit_severity_events: true
+
+# Queue가 비었을 때 stop_event를 확인하는 폴링 타임아웃 (seconds)
+# 값이 작을수록 종료 반응이 빠르지만 idle 상태에서 wake-up이 잦아짐.
+poll_timeout_s: 0.5
+
+# ─── 카테고리 정의 ─────────────────────────────────────────────────
+
+categories:
+
+  - name: siren
+    severity_weight: 2.0
+    classes:
+      - label: "Siren"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+      - label: "Police car (siren)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+      - label: "Ambulance (siren)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+      - label: "Fire engine, fire truck (siren)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+      - label: "Civil defense siren"
+        ema_alpha: 0.25
+        onset_threshold: 0.3
+      - label: "Emergency vehicle"
+        ema_alpha: 0.25
+        onset_threshold: 0.3
+
+  - name: alarm
+    severity_weight: 1.5
+    classes:
+      - label: "Alarm"
+        ema_alpha: 0.3
+        onset_threshold: 0.4
+      - label: "Fire alarm"
+        ema_alpha: 0.3
+        onset_threshold: 0.35
+      - label: "Smoke detector, smoke alarm"
+        ema_alpha: 0.3
+        onset_threshold: 0.35
+      - label: "Buzzer"
+        ema_alpha: 0.3
+        onset_threshold: 0.4
+      - label: "Car alarm"
+        ema_alpha: 0.3
+        onset_threshold: 0.4
+
+  - name: gunshot_explosion
+    severity_weight: 3.0
+    classes:
+      - label: "Gunshot, gunfire"
+        ema_alpha: 0.5
+        onset_threshold: 0.3
+        onset_hold_steps: 1
+        decay_hold_steps: 6
+        recent_latch_steps: 12
+      - label: "Machine gun"
+        ema_alpha: 0.5
+        onset_threshold: 0.3
+        onset_hold_steps: 1
+        decay_hold_steps: 6
+        recent_latch_steps: 12
+      - label: "Explosion"
+        ema_alpha: 0.5
+        onset_threshold: 0.3
+        onset_hold_steps: 1
+        decay_hold_steps: 6
+        recent_latch_steps: 12
+      - label: "Fireworks"
+        ema_alpha: 0.5
+        onset_threshold: 0.25
+
+  - name: human_distress
+    severity_weight: 1.0
+    classes:
+      - label: "Screaming"
+        ema_alpha: 0.3
+        onset_threshold: 0.4
+      - label: "Shout"
+        ema_alpha: 0.3
+        onset_threshold: 0.4
+      - label: "Yell"
+        ema_alpha: 0.3
+        onset_threshold: 0.4
+      - label: "Crying, sobbing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+      - label: "Baby cry, infant cry"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+      - label: "Wail, moan"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+  - name: glass_break
+    severity_weight: 2.0
+    classes:
+      - label: "Glass"
+        ema_alpha: 0.4
+        onset_threshold: 0.3
+        onset_hold_steps: 1
+        decay_hold_steps: 5
+        recent_latch_steps: 16
+      - label: "Smash, crash"
+        ema_alpha: 0.4
+        onset_threshold: 0.3
+        onset_hold_steps: 1
+        decay_hold_steps: 5
+        recent_latch_steps: 16
+      - label: "Breaking"
+        ema_alpha: 0.4
+        onset_threshold: 0.3
+        onset_hold_steps: 1
+        decay_hold_steps: 5
+        recent_latch_steps: 16
+
+  - name: horn
+    severity_weight: 0.5
+    classes:
+      - label: "Vehicle horn, car horn, honking"
+        ema_alpha: 0.3
+        onset_threshold: 0.4
+      - label: "Air horn, truck horn"
+        ema_alpha: 0.3
+        onset_threshold: 0.4
+      - label: "Foghorn"
+        ema_alpha: 0.3
+        onset_threshold: 0.35
+
+  - name: thunder
+    severity_weight: 0.5
+    classes:
+      - label: "Thunder"
+        ema_alpha: 0.3
+        onset_threshold: 0.35
+      - label: "Thunderstorm"
+        ema_alpha: 0.3
+        onset_threshold: 0.35

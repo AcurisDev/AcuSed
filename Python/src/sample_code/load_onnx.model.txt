@@ -1,0 +1,80 @@
+def _load_onnx_model(self) -> None:
+        """Load the YAMNet ONNX model using ONNX Runtime."""
+        try:
+            import onnxruntime as ort
+
+            if not self.onnx_model_path.exists():
+                raise FileNotFoundError(f"ONNX model not found: {self.onnx_model_path}")
+
+            logger.info("Loading YAMNet ONNX model from %s ...", self.onnx_model_path)
+            start_time = time.time()
+
+            # Prefer CPU providers to avoid unexpected GPU requirements.
+            self._onnx_session = ort.InferenceSession(
+                str(self.onnx_model_path),
+                providers=["CPUExecutionProvider"],
+            )
+
+            inputs = self._onnx_session.get_inputs()
+            outputs = self._onnx_session.get_outputs()
+            if not inputs:
+                raise RuntimeError("ONNX model has no inputs")
+            if not outputs:
+                raise RuntimeError("ONNX model has no outputs")
+
+            self._onnx_input_name = inputs[0].name
+            self._onnx_output_names = [o.name for o in outputs]
+
+            load_time = (time.time() - start_time) * 1000
+            self._is_loaded = True
+
+            logger.info("✅ 모델 로딩 완료 (%.1f ms)", load_time)
+            logger.info("   backend: onnx")
+            logger.info("   모델 경로: %s", self.onnx_model_path)
+            logger.info("   입력: %s", self._onnx_input_name)
+            logger.info("   출력: %s", self._onnx_output_names)
+
+            print("\n" + "=" * 50)
+            print("🎵 YAMNet 모델 로딩 완료")
+            print("=" * 50)
+            print("   backend: onnx")
+            print(f"   로딩 시간: {load_time:.1f} ms")
+            print(f"   모델 경로: {self.onnx_model_path}")
+            print(f"   입력 텐서: {self._onnx_input_name}")
+            print(f"   샘플레이트: {YAMNET_SAMPLE_RATE} Hz")
+            print(f"   윈도우: {YAMNET_WINDOW_SECONDS}초, Hop: {YAMNET_HOP_SECONDS}초")
+            print("=" * 50 + "\n")
+
+        except ImportError:
+            logger.error("onnxruntime이 설치되어 있지 않습니다. pip install onnxruntime")
+            raise
+        except (OSError, RuntimeError, ValueError) as e:
+            logger.error("모델 로딩 실패: %s", e)
+            raise
+    
+    def _load_class_map(self) -> None:
+        """Load the class name mapping from CSV."""
+        try:
+            if not self.class_map_path.exists():
+                logger.warning("Class map not found at %s", self.class_map_path)
+                self._class_names = [f"class_{i}" for i in range(521)]
+                return
+            
+            with open(self.class_map_path, 'r', encoding='utf-8') as f:
+                reader = csv.reader(f)
+                # Skip header if present
+                next(reader, None)
+                
+                # Parse class names (format: index, mid, display_name)
+                self._class_names = []
+                for row in reader:
+                    if len(row) >= 3:
+                        self._class_names.append(row[2])  # display_name
+                    elif len(row) >= 1:
+                        self._class_names.append(row[0])
+            
+            logger.info("Loaded %d class names", len(self._class_names))
+            
+        except (OSError, UnicodeError, csv.Error, ValueError) as e:
+            logger.error("Failed to load class map: %s", e)
+            self._class_names = [f"class_{i}" for i in range(521)]
