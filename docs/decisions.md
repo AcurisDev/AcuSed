@@ -1,0 +1,137 @@
+# 결정 로그 (Go 포팅) — GD-xxx
+
+Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다. 상세 근거는 각 항목이 가리키는 문서 절 참조.
+
+- 상태: **Accepted**(확정) / **Pending**(미결, 사용자 확인 필요) / **Superseded**(대체됨, 대체 ID 명시)
+- 확정된 결정을 바꿀 땐 새 GD를 추가하고 이전 것을 Superseded로 표시(조용히 수정 금지).
+- Python 측 원본 결정은 `Python/src/docs/decision.md`(DEC-xxx) — 참조 전용.
+
+| ID | 결정 | 상태 |
+|---|---|---|
+| GD-001 | 포팅 원칙: 계약·상태전이 동등성, Go 관용구 최적화 | Accepted |
+| GD-002 | Python 원본 불변(참조 전용), 권한으로 강제 | Accepted |
+| GD-003 | Go 모듈·도메인 그룹형 패키지 구조 | Accepted |
+| GD-004 | go.mod 지시어 `go 1.23` | Accepted |
+| GD-005 | 오디오 포맷 = 16kHz mono float32 웨이브폼 | Accepted |
+| GD-006 | RingBuffer 구조 유지(RWMutex 공유 버퍼) | Accepted |
+| GD-007 | 스레드간 시스템 = 채널 + context + 명시 배선 | Accepted |
+| GD-008 | 설정 포맷 YAML/JSON/CSV 혼합 유지 | Accepted |
+| GD-009 | parity 기준 = 상태전이 시퀀스 일치 + 수치 ±1e-4 | Accepted |
+| GD-010 | detect 골든 생성 방식 | Accepted |
+| GD-011 | 기준 백엔드 = waveform-input ONNX CPU, 나머지 유예 | Accepted |
+| GD-012 | ONNX Go 바인딩 = onnxruntime_go(CGO), build tag 격리 | Accepted |
+| GD-013 | 라이브 오디오 캡처 라이브러리 | Pending |
+| GD-014 | detect 순회 순서 = config 정의 순서 슬라이스(부동소수 SUM parity) | Accepted |
+| GD-015 | detect 반올림: ts는 math.Round, decay_hold는 RoundToEven(Python round 대응) | Accepted |
+| GD-016 | detect 골든에 보조 메커니즘 시나리오 추가(생성기 확장) | Accepted |
+| GD-017 | sed 루프 배선: sink func + MaxWindows<=0 무제한 + select 기반 graceful poll | Accepted |
+| GD-018 | Settings=internal/config; audio input 루프는 rt 비의존(AudioEvent sink) — 순환 회피 | Accepted |
+| GD-019 | FileSource는 sample_rate 일치 요구(resample 유예), downmix+dtype만 적응 | Accepted |
+| GD-020 | 조립은 cmd(runPipeline) 얇게, Runner(rt)로 goroutine+panic 승격, context+WaitGroup 종료 | Accepted |
+| GD-021 | ONNX 모델 런타임 경로 로딩(go:embed 금지), CGO는 tag/인터페이스 뒤 격리, 골든에 model sha256 기록 | Accepted |
+| GD-022 | detect 스테이지=internal/detect.RunStage(rt 소비), event_output=다타입 Queue[msg.Message], backend factory tag 격리 | Accepted |
+| GD-023 | 파일 리플레이는 ring≥파일길이 요구(경고 추가); ComputeLevels rms는 numpy와 ~1e-6 차(허용오차 내) | Accepted |
+
+---
+
+## GD-001 — 포팅 원칙
+- **Accepted.** 문법이 아니라 **계약과 상태 전이의 동등성**을 옮긴다. Python 구조를 1:1 복제하지 않고 goroutine/channel/context로 최적화한다. "동등해 보이는 새 구현"으로 대체하지 않는다.
+- 근거: [../CLAUDE.md](../CLAUDE.md), [go_porting_plan.md](go_porting_plan.md) §2.
+
+## GD-002 — Python 원본 불변
+- **Accepted.** `Python/src/`는 SSoT, 변경 금지(참조·골든 생성 목적의 import만). `.claude/settings.json`의 deny 규칙으로 편집을 물리적으로 차단.
+- 근거: CLAUDE.md 절대 규칙, `.claude/settings.json`.
+
+## GD-003 — Go 모듈·패키지 구조
+- **Accepted.** module `github.com/acuris/pytogo`. **도메인 그룹형**: `config` / `msg` / `rt`(큐·드롭·메트릭·시스템이벤트·wiring·러너) / `audio`(ringbuffer·levels·source) / `sed`(loop·Model, `onnx` 백엔드) / `detect`. `internal/` 중심.
+- 근거: [go_port/README.md](../go_port/README.md), go_porting_plan.md §C.
+- 비고: 초기 Python 1:1 미러링(config/queue/metrics/… 개별 패키지)에서 도메인 그룹형으로 재구성. `runtime` 이름은 표준 라이브러리 충돌로 배제.
+
+## GD-004 — go.mod 지시어 go 1.23
+- **Accepted.** 개발 툴체인 최신(1.26.x)이라도 최소 버전은 1.23으로 낮게 유지 → Linux 배포판/오프라인·펌웨어 빌드 범용성. 1.22+ for 루프 변수 per-iteration(goroutine 안전), 제네릭 1.18+ 충족.
+- 근거: CLAUDE.md Go 개발 환경.
+
+## GD-005 — 오디오 포맷
+- **Accepted.** 엔진 고정 = 16kHz **mono float32** 웨이브폼([-1,1]). 디바이스 실제 포맷(48k·스테레오·int16 등)은 `audio` 캡처 경계에서 resample·downmix·변환해 흡수. 캡처 config는 엔진 `Settings`와 분리.
+- **왜 float32**: YAMNet은 log-mel(FFT)을 분류하지만 FFT 입력이 곧 float32 시간영역 샘플. 레퍼런스 프런트엔드도 float32 end-to-end(실측). float64 불필요, int16 저장 금지.
+- 근거: go_porting_plan.md §C9, python_dev_status.md §7.3.
+
+## GD-006 — RingBuffer 구조 유지
+- **Accepted.** single-writer/multi-reader + `sync.RWMutex` 공유 버퍼(절대 샘플 카운터, stream_ts range read, overwrite)를 유지 — 이미 Go 정석. lock-free seqlock/goroutine-owned ring은 배제(과설계·hot path 불리). 할당 절감용 `ReadInto(dst)` 추가.
+- 근거: go_porting_plan.md §C3.
+
+## GD-007 — 스레드간 시스템 = 채널 기반
+- **Accepted.** Python `RuntimeWiring`(god-object)+콜백을 1:1 이식하지 않는다. **타입드 채널 backbone + 단일 `context` 취소 트리 + 명시적 배선(방향 지정 채널) + `WaitGroup` 합류**. 예외→SystemEvent(THREAD_DIED) 승격(`recover`).
+- **예외**: DROP_OLD는 순수 채널로 원자적 구현 불가 → `rt.Queue[T]` 래퍼가 내부 `sync.Mutex`로 "빼고-넣기" 원자성 보장. 드롭 큐가 유일하게 mutex를 쓰는 지점.
+- 이 계층은 detect parity에 영향 없어(골든이 큐를 거치지 않음) 자유롭게 최적화.
+- 근거: go_porting_plan.md §2, §C2, §C8.
+
+## GD-008 — 설정 포맷 혼합 유지
+- **Accepted.** **YAML**=사람이 튜닝하는 설정(`event_detection.yaml`; 주석·중첩·defaults) — 정본 1개를 Python·Go가 같이 읽어 parity 보장. **JSON**=기계 교환(메시지, 골든 fixture). **CSV**=`yamnet_class_map.csv`. YAML→JSON 변환은 주석 소실·이중 관리·parity 위험으로 하지 않음. `yaml.v3`는 순수 Go(크로스컴파일 무관).
+- 근거: go_porting_plan.md §C4 설정 포맷 결정.
+
+## GD-009 — parity 판정 기준
+- **Accepted.** 완전 비트 일치가 아니라 (1) FSM 상태전이 시퀀스·프레임 **정확히 일치** + (2) 수치 허용오차 **±1e-4**. detect(M3)를 가장 먼저·가장 엄격히.
+- 근거: [test_plan.md](test_plan.md) §2, [../tools/golden/README.md](../tools/golden/README.md).
+
+## GD-010 — detect 골든 생성 방식
+- **Accepted.** `tools/golden/gen_detect_golden.py`가 Python 원본을 **import만** 하여 결정적 시나리오를 `EventDetector.process_scores`에 통과, 프레임별 결과(class_transitions/severity_transition/snapshot)를 `go_port/testdata/detect/<scenario>/`에 JSONL로 덤프. smoke_phase4는 시나리오 착안용(assert/print라 덤퍼 아님).
+- 근거: tools/golden/README.md.
+
+## GD-011 — 기준 백엔드 = waveform-input ONNX CPU
+- **Accepted.** Phase 1 모델 실행 기준선은 waveform-input ONNX CPU(FFT가 그래프 내부). **유예**: log-mel exact 이식, RKNN(NPU), ASR. **미구현(신규 설계)**: Speech FSM, Segment Extractor, ZeroMQ, Supervisor.
+- 근거: CLAUDE.md 범위, python_dev_status.md §10.
+
+## GD-014 — detect 순회 순서 = config 정의 순서
+- **Accepted.** Go map 순회는 무작위라, 순회가 결과에 영향을 주는 지점(카테고리 간 SUM `agg_score += contrib`, per-class 전이 목록 순서)은 반드시 **config 정의 순서**(=Python dict 삽입 순서)로 순회한다. Detector는 카테고리/클래스를 **슬라이스**로 보관하고 조회만 map으로 한다. class_fsms는 라벨 first-occurrence 위치·last-write 값(Python dict 의미)으로 dedup. 순서가 틀리면 float SUM이 ±1e-4 밖으로 새어 parity 실패.
+- 근거: [go_porting_plan.md](go_porting_plan.md) §C4, event_detection.py의 dict 순회 지점들.
+
+## GD-015 — detect 반올림 규칙
+- **Accepted.** RingBuffer ts↔샘플은 `math.Round`(M2, GD 지시). **detect의 `int(round(decay_hold_steps*scale))`는 `math.RoundToEven`**으로 Python `round()`(banker's rounding)를 정확히 복제 — silence 구간(scale=0.5)에서 x.5가 실제 발생할 수 있어 half-to-even이 필요. 골든 3종은 rms=None이라 이 경로를 안 밟지만, `level_gate` 시나리오(rms 제공)로 커버.
+- 근거: event_detection.py ClassFsm.step decay_hold 계산.
+
+## GD-016 — detect 골든에 보조 메커니즘 시나리오 추가
+- **Accepted.** 기존 골든 3종(siren_gunshot_ramp/emergency_confirm/preset_siren_ramp)은 rms=None·보조 메커니즘 비활성이라 subpattern·cooccur·repeat·level_gate·level_residual·sustained·soft·score_influence 경로를 안 밟는다. `tools/golden/gen_detect_golden.py`(Python **import만**, 원본 불변 — GD-010 방식 유지)를 확장해 per-frame rms 지원 + 위 메커니즘 시나리오 9종을 추가, 총 **12 시나리오**. 기존 3종은 byte-identical 유지 확인. YAML 로더는 골든이 안 다루므로 별도로 Python `load_config_from_yaml`→asdict JSON을 정답으로 교차검증(`testdata/detect_yaml/`).
+- 근거: [test_plan.md](test_plan.md) §3(detect 매트릭스), GD-010.
+
+## GD-017 — sed 루프 배선(M4)
+- **Accepted.** Python `run_sed_thread`의 `on_system_event` 콜백·`ThreadContext.stop_event`를 1:1 이식하지 않는다(GD-007). Go에선 **`Params.OnSystemEvent func(rt.SystemEvent)` sink**(nil-safe, 예: `bus.Emit`에 배선)와 **`context.Context` 취소**를 쓴다. 폴링은 `time.Sleep` 대신 `select{ctx.Done(); timer}`로 취소에 즉시 반응(graceful). `MaxWindows`는 `int`로 **<=0이면 무제한**(Python `None` 대응, Go zero-value 관용). predict 에러·**panic 모두** `recover`로 THREAD_DIED 승격(crash 금지). Model 인터페이스는 소비자(sed)에 정의(plan §C7).
+- **주의**: `msg` 공통 필드 normalize의 `StreamTs`는 typed struct 한계로 0.0을 "없음"으로 본다(발행 경로는 생성자가 명시 설정하므로 무해).
+- 근거: [go_porting_plan.md](go_porting_plan.md) §C5·C6·C7, sed_thread.py, [GD-007](decisions.md).
+
+## GD-018 — Settings 위치 + audio↔rt 순환 회피
+- **Accepted.** `Settings`는 `internal/config`(GD-003 도메인 패키지). `rt.Wiring`은 Python `RuntimeWiring`처럼 공유 리소스(RingBuffer 포함)를 묶으므로 `rt→audio` 의존이 생긴다. 따라서 audio는 rt에 의존하면 안 된다(순환). **audio input 루프는 rt.SystemEvent 대신 중립 `audio.AudioEvent` sink 콜백**으로 이벤트를 내보내고, `cmd`가 이를 `rt.SystemEvent`로 어댑트한다(kind 문자열은 rt.SystemEventKind 값과 동일). GD-007(god-object 대신 명시 배선) 정신에 부합.
+- 근거: go_porting_plan.md §C8, GD-007.
+
+## GD-019 — FileSource 포맷 적응 정책
+- **Accepted.** FileSource는 **WAV sample_rate가 엔진 sample_rate와 일치**해야 한다(다르면 `NewFileSourceFromWAV` 에러). **resample은 Phase 1 유예**(순수 Go 최소 구현 유지, CGO 금지). 단 **downmix(다채널→mono 평균)와 dtype(PCM int16·IEEE float32 → float32 [-1,1]) 적응은 캡처 경계에서 수행**(엔진 밖, §C9). stream_ts는 누적 샘플수/sr로 주입(결정적, wall-clock 미사용). LiveSource·resample은 GD-013과 함께 후속.
+- 근거: go_porting_plan.md §C9, GD-005.
+
+## GD-020 — 조립/종료 방식
+- **Accepted.** `Build`는 리소스 생성만. 배선·실행은 `cmd`의 얇은 `runPipeline`에서: 방향 명시 없이(내부 큐) FileSource→input→RingBuffer→sed.Run(DummyModel)→sed_score 소비자, SystemBus 소비자를 `rt.Runner`로 기동. `Runner.Go`는 `defer recover()`로 panic→THREAD_DIED 승격(crash 금지). 종료는 `context.WithCancel` 전파 + `Runner.Wait()`(WaitGroup) 합류. Supervisor 미구현이라 이벤트 소비자는 로그/카운트 최소만(과설계 금지).
+- 근거: go_porting_plan.md §C8, threading_runtime.py(ManagedThread), GD-007.
+
+## GD-021 — ONNX 모델 경로/자산 관리
+- **Accepted.** 모델 가중치는 **리포에 넣지 않는다**(`.gitignore`가 `Python/src/models/*.onnx` 제외). `go:embed` **금지**(대용량·라이선스·drift). config의 `model_path`/`class_map_path`로 **런타임 경로 로딩**. Phase 1은 기존 `Python/src/models/`를 그대로 가리켜 Python 골든과 **동일 가중치** 사용(drift 방지). 골든 fixture(`testdata/sed_onnx/`)는 결정적 합성 16k mono 입력 + 기대 class_scores만 커밋하고, 사용한 **모델 파일명 + sha256**을 `config.json`에 기록해 재현자가 동일 파일을 쓰게 한다. ORT 공유 라이브러리 경로는 env `ORT_DYLIB_PATH`.
+- 근거: CLAUDE.md 자산 규칙, [GD-012](decisions.md).
+
+## GD-023 — 파일 리플레이 링 용량 + ComputeLevels 수치 노트
+- **Accepted (Phase 1 검증).** **파일 리플레이(FileSource)는 realtime 페이싱이 없어** 전체 오디오를 즉시 RingBuffer에 전달한다. 따라서 `ring_buffer_seconds < 파일 길이`면 링 overwrite → SED가 뒤처져 resync·초반 윈도우 스킵(무음 손실). **운영 요구: 파일 리플레이 시 ring ≥ 파일 길이**(또는 realtime 페이싱 — 후속/GD-013 범위). 하드닝: `FileSource.DurationSeconds()` + 러너가 ring 부족 시 경고 로그. (이식 로직 버그 아님 — 타이밍 특성.)
+- **ComputeLevels 수치**: Go는 float32 **순차 합산**, numpy `np.mean(dtype=float32)`은 **pairwise 합산** → rms가 ~1e-6 차이, level_gate/level_residual 통해 aggregate에 ~3.77e-6 전파. **모든 상태전이 동일**, GD-009(±1e-4) 이내라 parity 유지. pairwise 하드닝은 선택(현재 불필요).
+- 근거: [validation_phase1.md](validation_phase1.md) §5, [GD-019](decisions.md), [GD-009](decisions.md).
+
+## GD-022 — detect 스테이지 위치 + event_output 다타입 큐 + backend factory
+- **Accepted (M7).** event_detection 스테이지는 `internal/detect.RunStage(ctx, in *rt.Queue[msg.SedScore], out *rt.Queue[msg.Message], StageParams)`로 detect 패키지에 둔다(순수 로직 `Detector`와 같은 패키지, `detect→rt/msg` 의존은 plan §4 방향과 합치). **sed_score의 유일한 소비자**(별도 카운터로 훔치지 않음). `event_output`은 class_event/severity_change/severity_status/yamnet_scores를 함께 담으므로 **`rt.Queue[msg.Message]`**(M4 마커 인터페이스). backend 선택은 `cmd`의 factory를 build tag로 분리(`backend_noonnx.go`=dummy만+명확한 에러, `backend_onnx.go`=onnx.New). 종료는 sed+detect 완료(WaitGroup)→context 취소→Runner.Wait 합류(GD-020). `RunStage`는 처리 프레임 수를 반환.
+- **주의**: yamnet_scores top-8 동점은 Go map 순서 부재로 label 오름차순 안정화(Python 삽입순서와 다를 수 있으나 yamnet_scores는 비-parity, §6). severity_status의 active_categories는 snapshot class_states에서 카테고리별 max rank(statusRank)로 재계산(event_detection_thread.py와 동일).
+- 근거: event_detection_thread.py, go_porting_plan.md §C8, [GD-007](decisions.md)·[GD-017](decisions.md)·[GD-020](decisions.md).
+
+## GD-012 — ONNX Go 바인딩
+- **Accepted (M6).** `github.com/yalue/onnxruntime_go`(공식 ORT C API의 CGO 바인딩, `dlopen`으로 런타임 로딩) 채택. 근거: (1) waveform 모델의 **그래프 내 FFT/mel op**를 실제 ORT가 실행 → Python과 **동일 ORT** 사용 시 ±1e-4 넘어 **비트 일치** 달성(실측 max diff 0). (2) 순수 Go ONNX 런타임은 이 op들 미지원. (3) `SetSharedLibraryPath`로 라이브러리를 런타임 주입 → 빌드 시 ORT 불필요.
+- **CGO 격리**: 세션 코드는 build tag `onnx` 뒤에만 둔다(`model_onnx.go`). tag 없는 기본 빌드는 순수 Go(prepare/aggregate/classmap/scores)만 컴파일 → detect/RingBuffer/sed 루프/DummyModel/FileSource는 **CGO-free 유지**. `sed.Model` 인터페이스로 소비자와 분리.
+- **버전 핀**: onnxruntime_go 버전은 대상 ORT의 `ORT_API_VERSION`과 맞춰야 한다(불일치 시 "API version not available" 에러). ORT 1.22.x ↔ onnxruntime_go **v1.22.0**(bundled ORT_API_VERSION=22). ORT 업그레이드 시 바인딩도 함께 올린다.
+- **크로스컴파일 주의**: CGO라 `GOOS=linux GOARCH=amd64|arm64` 빌드 시 **타깃 C 크로스툴체인(`CC=`)** + 타깃 `libonnxruntime` 필요. 순수 Go 경로(tag 없음)는 종전대로 크로스컴파일 무부담. 오프라인 빌드는 `GOTOOLCHAIN=local` 고려.
+- 근거: go_porting_plan.md §6·§C7, [GD-011](decisions.md), [GD-021](decisions.md).
+
+## GD-013 — 라이브 오디오 캡처 라이브러리 *(Pending)*
+- **Pending.** `malgo`(miniaudio) vs `portaudio` 등. 대개 CGO → 크로스컴파일 영향(GD-012와 함께 판단). Phase 1은 파일 리플레이(`FileSource`, 순수 Go)로 진행 가능해 보류 가능.
+- 근거: go_porting_plan.md §C9.

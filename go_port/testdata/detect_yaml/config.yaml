@@ -1,0 +1,37 @@
+level_gate:
+  min_rms_db_for_onset: -40.0
+  weight_lmax_db: -20.0
+defaults:
+  ema_alpha: 0.2
+  onset_threshold: 0.33
+  repeat:
+    enabled: true
+    window_steps: 10
+  sustained_escalation:
+    enabled: true
+    tiers:
+      - {after_steps: 5, multiplier: 1.5}
+      - {after_steps: 2, multiplier: 1.2}
+  soft_policy:
+    no_confirm_alone: true
+categories:
+  - name: siren
+    severity_weight: 2.0
+    cooccur_latch:
+      enabled: true
+      min_labels: 2
+    classes:
+      - label: Siren
+      - label: Wail
+        onset_threshold: 0.5
+  - name: gun
+    severity_weight: 3.0
+    mode: normal
+    classes:
+      - label: Gunshot
+        ema_alpha: 0.5
+aggregate:
+  attention_threshold: 1.5
+  emergency_confirm_steps: 3
+poll_timeout_s: 0.25
+enable_fsm_transition_logs: false

@@ -1,8 +1,269 @@
-// Command acu-sed-smoke — 최소 실행/스모크 러너 엔트리포인트.
-// parity 검증 시 Python golden(smoke_phase4_event_detection.py,
-// smoke_phase3_file_sed_onnx.py) 출력과 비교한다.
+// Command acu-sed-smoke — end-to-end 스모크 러너(Phase 1 마감).
+// FileSource → input 루프 → RingBuffer → sed.Run(dummy|onnx) → sed_score → detect 스테이지 → event_output.
+// context 취소 + Runner.Wait 합류로 graceful 종료(강제 종료 없음). 기본 빌드는 CGO-free(dummy),
+// onnx 백엔드는 -tags onnx에서만.
 package main
 
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"flag"
+	"log"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/acuris/pytogo/internal/audio"
+	"github.com/acuris/pytogo/internal/config"
+	"github.com/acuris/pytogo/internal/detect"
+	"github.com/acuris/pytogo/internal/msg"
+	"github.com/acuris/pytogo/internal/rt"
+	"github.com/acuris/pytogo/internal/sed"
+)
+
+// pipelineOpts는 runPipeline 입력이다(src/model은 주입 → 테스트에서 stub 사용, CGO-free).
+type pipelineOpts struct {
+	settings   config.Settings
+	src        audio.Source
+	model      sed.Model
+	detectCfg  detect.EventDetectionConfig
+	maxWindows int
+	pollSleep  time.Duration
+	onEvent    func(msg.Message) // 이벤트 sink(JSONL/log); nil 허용
+}
+
+// pipelineResult는 실행 요약이다.
+type pipelineResult struct {
+	SedScores        int
+	ClassEvents      int
+	SeverityChanges  int
+	SeverityStatuses int
+	YamnetScores     int
+	FinalSeverity    string
+	SystemEvents     []rt.SystemEvent
+	Drops            map[string]rt.DropMetrics
+}
+
+// runPipeline은 파이프라인을 조립·실행하고 요약을 반환한다.
+// sed(maxWindows)와 detect(maxSteps=maxWindows)가 각각 완료되면 전체를 graceful 종료한다.
+func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
+	w := rt.Build(opts.settings)
+	runner := rt.NewRunner(w.Bus)
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+
+	var mu sync.Mutex
+	var events []msg.Message
+	var sysEvents []rt.SystemEvent
+
+	collectEvent := func(m msg.Message) {
+		mu.Lock()
+		events = append(events, m)
+		mu.Unlock()
+		if opts.onEvent != nil {
+			opts.onEvent(m)
+		}
+	}
+
+	// audio input 루프(ctx 취소까지). AudioEvent → rt.SystemEvent 어댑트.
+	runner.Go(ctx, "audio_input", func(ctx context.Context) error {
+		sink := func(e audio.AudioEvent) {
+			w.Bus.Emit(rt.SystemEvent{Kind: rt.SystemEventKind(e.Kind), StreamTs: e.StreamTs, Detail: e.Detail, ThreadName: "audio_input"})
+		}
+		return audio.RunInput(ctx, w.Ring, opts.src, sink, audio.DefaultRetryPolicy(), "audio_input")
+	})
+
+	// SED + detect는 작업 스테이지: 둘 다 끝나면 종료 신호.
+	// detect 스테이지가 sed_score의 유일한 소비자다(별도 소비자로 훔치지 않음).
+	var sedFrames int
+	var work sync.WaitGroup
+	work.Add(2)
+	runner.Go(ctx, "sed", func(ctx context.Context) error {
+		defer work.Done()
+		return sed.Run(ctx, w.Ring, opts.model, w.SedScore, sed.Params{
+			WindowSeconds:  opts.settings.SedWindowSeconds,
+			HopSeconds:     opts.settings.SedHopSeconds,
+			ScoreTimestamp: opts.settings.SedScoreTimestamp,
+			PollSleep:      opts.pollSleep,
+			MaxWindows:     opts.maxWindows,
+			ThreadName:     "sed",
+			OnSystemEvent:  w.Bus.Emit,
+		})
+	})
+	runner.Go(ctx, "detect", func(ctx context.Context) error {
+		defer work.Done()
+		n, err := detect.RunStage(ctx, w.SedScore, w.EventOutput, detect.StageParams{
+			Config:        opts.detectCfg,
+			PollTimeout:   opts.pollSleep,
+			MaxSteps:      opts.maxWindows,
+			ThreadName:    "event_detection",
+			OnSystemEvent: w.Bus.Emit,
+		})
+		mu.Lock()
+		sedFrames = n
+		mu.Unlock()
+		return err
+	})
+
+	// event_output 소비자.
+	runner.Go(ctx, "event_consumer", func(ctx context.Context) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case m := <-w.EventOutput.C():
+				collectEvent(m)
+			}
+		}
+	})
+
+	// SystemBus 소비자.
+	runner.Go(ctx, "bus_consumer", func(ctx context.Context) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case ev := <-w.Bus.C():
+				mu.Lock()
+				sysEvents = append(sysEvents, ev)
+				mu.Unlock()
+			}
+		}
+	})
+
+	// sed+detect 완료 → 취소 → 나머지 stage 합류.
+	go func() { work.Wait(); cancel() }()
+	runner.Wait()
+
+	// 취소 후 event_output/버스에 남은 항목 배출(소비자가 놓친 것).
+	for {
+		m, ok := w.EventOutput.TryGet()
+		if !ok {
+			break
+		}
+		collectEvent(m)
+	}
+	for {
+		ev, ok := w.Bus.TryGet()
+		if !ok {
+			break
+		}
+		mu.Lock()
+		sysEvents = append(sysEvents, ev)
+		mu.Unlock()
+	}
+
+	// 요약 집계. SedScores = detect가 처리한 프레임 수(= 소비한 sed_score 수).
+	res := pipelineResult{FinalSeverity: "NORMAL", Drops: w.Metrics.Snapshot(), SystemEvents: sysEvents, SedScores: sedFrames}
+	for _, m := range events {
+		switch v := m.(type) {
+		case msg.ClassEvent:
+			res.ClassEvents++
+		case msg.SeverityChange:
+			res.SeverityChanges++
+			res.FinalSeverity = v.NewLevel
+		case msg.SeverityStatus:
+			res.SeverityStatuses++
+		case msg.YamnetScores:
+			res.YamnetScores++
+		}
+	}
+	return res
+}
+
 func main() {
-	// TODO: wiring 조립 후 SED loop / Event Detection 실행.
+	wavPath := flag.String("wav", "", "input WAV file (16kHz mono/stereo, PCM16 or float32)")
+	backend := flag.String("backend", "dummy", "SED backend: dummy | onnx (onnx needs -tags onnx)")
+	modelPath := flag.String("model", "", "ONNX model path (backend=onnx)")
+	classMap := flag.String("class-map", "", "class map CSV path (backend=onnx)")
+	cfgPath := flag.String("config", "", "event_detection.yaml path (empty = default, no categories)")
+	numSamples := flag.Int("expected-num-samples", 15360, "ONNX fixed input length (backend=onnx)")
+	forceBatch := flag.Bool("force-batch-dim", true, "feed ONNX as (1,N) (backend=onnx)")
+	aggregation := flag.String("aggregation", "max", "ONNX time-axis aggregation: max | mean")
+	ringSeconds := flag.Float64("ring-buffer-seconds", 0, "ring buffer capacity seconds (0 = settings default)")
+	maxWindows := flag.Int("max-windows", 20, "stop after this many SED windows / detect steps")
+	blockSize := flag.Int("block-size", 1024, "input block size (frames)")
+	outPath := flag.String("out", "", "write events as JSONL to this file (default: log)")
+	timeout := flag.Duration("timeout", 30*time.Second, "safety timeout")
+	flag.Parse()
+
+	if *wavPath == "" {
+		log.Fatal("acu-sed-smoke: -wav is required")
+	}
+
+	settings := config.Default()
+	if *ringSeconds > 0 {
+		settings.RingBufferSeconds = *ringSeconds
+	}
+
+	model, err := newModel(modelSpec{
+		Backend:            *backend,
+		ModelPath:          *modelPath,
+		ClassMapPath:       *classMap,
+		ExpectedNumSamples: *numSamples,
+		ForceBatchDim:      *forceBatch,
+		Aggregation:        *aggregation,
+		SampleRateHz:       settings.AudioSampleRateHz,
+	})
+	if err != nil {
+		log.Fatalf("acu-sed-smoke: backend: %v", err)
+	}
+
+	detectCfg := detect.DefaultConfig()
+	if *cfgPath != "" {
+		detectCfg, err = detect.LoadConfigFromYAML(*cfgPath)
+		if err != nil {
+			log.Fatalf("acu-sed-smoke: load config: %v", err)
+		}
+	}
+
+	src, err := audio.NewFileSourceFromWAV(*wavPath, settings.AudioSampleRateHz, *blockSize)
+	if err != nil {
+		log.Fatalf("acu-sed-smoke: %v", err)
+	}
+	// 파일 리플레이는 realtime 페이싱이 없어 즉시 링을 채운다 → ring < 파일길이면 오버플로로
+	// 초반 오디오가 유실되고 SED가 resync·윈도우 스킵을 한다. 경고로 surface(강제 종료 아님).
+	if dur := src.DurationSeconds(); settings.RingBufferSeconds < dur {
+		log.Printf("acu-sed-smoke: WARNING ring-buffer-seconds=%.1f < wav duration=%.1f — 초반 오디오 유실/윈도우 스킵 가능. --ring-buffer-seconds를 %.0f 이상으로.",
+			settings.RingBufferSeconds, dur, dur+1)
+	}
+
+	// 이벤트 sink: --out JSONL 또는 로그.
+	var onEvent func(msg.Message)
+	if *outPath != "" {
+		f, ferr := os.Create(*outPath)
+		if ferr != nil {
+			log.Fatalf("acu-sed-smoke: open out: %v", ferr)
+		}
+		defer f.Close()
+		bw := bufio.NewWriter(f)
+		defer bw.Flush()
+		enc := json.NewEncoder(bw)
+		var em sync.Mutex
+		onEvent = func(m msg.Message) {
+			em.Lock()
+			_ = enc.Encode(m)
+			em.Unlock()
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+
+	res := runPipeline(ctx, pipelineOpts{
+		settings: settings, src: src, model: model, detectCfg: detectCfg,
+		maxWindows: *maxWindows, pollSleep: 5 * time.Millisecond, onEvent: onEvent,
+	})
+
+	log.Printf("acu-sed-smoke done: backend=%s sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d final_severity=%s",
+		*backend, res.SedScores, res.ClassEvents, res.SeverityChanges, res.SeverityStatuses, res.YamnetScores, res.FinalSeverity)
+	for name, d := range res.Drops {
+		if d.DroppedNew > 0 || d.DroppedOld > 0 {
+			log.Printf("  drop[%s]: new=%d old=%d", name, d.DroppedNew, d.DroppedOld)
+		}
+	}
+	for _, ev := range res.SystemEvents {
+		log.Printf("  system_event: kind=%s ts=%.3f detail=%v", ev.Kind, ev.StreamTs, ev.Detail)
+	}
 }

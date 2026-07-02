@@ -1,0 +1,213 @@
+package audio
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"sync"
+)
+
+// Source는 오디오 입력 소스 추상화다(대응: audio_source.py AudioSource).
+// Start는 onBlock으로 (pcm mono float32, stream_ts) 블록을 전달하고 즉시 반환한다(비차단).
+// Stop은 전달을 멈춘다. onBlock은 빠르고 non-blocking이어야 한다.
+type Source interface {
+	Start(onBlock func(pcm []float32, ts float64)) error
+	Stop() error
+}
+
+// FileSource는 WAV 리플레이 소스다(순수 Go, 결정적 — 테스트/개발 주력).
+// 캡처 경계에서 downmix(→mono) + dtype(int16/float32→float32 [-1,1]) 적응을 마친
+// mono 샘플을 blockSize 청크로 전달한다. stream_ts는 누적 샘플수/sr(샘플카운트 기반, 결정적).
+type FileSource struct {
+	samples    []float32 // mono float32 [-1,1]
+	sampleRate int
+	blockSize  int
+
+	mu      sync.Mutex
+	started bool
+	stop    chan struct{}
+	done    chan struct{}
+}
+
+// NewFileSource는 이미 mono float32로 적응된 샘플로 FileSource를 만든다(테스트/직접 조립용).
+func NewFileSource(monoSamples []float32, sampleRate, blockSize int) *FileSource {
+	if blockSize <= 0 {
+		blockSize = 1024
+	}
+	return &FileSource{samples: monoSamples, sampleRate: sampleRate, blockSize: blockSize}
+}
+
+// DurationSeconds는 소스 오디오 길이(초)다.
+// FileSource는 realtime 페이싱이 없어 즉시 전달하므로, RingBuffer 용량이 이보다 작으면
+// 링이 overwrite되어 SED가 뒤처져 resync·윈도우 스킵이 생긴다(파일 리플레이는 ring>=길이 권장).
+func (s *FileSource) DurationSeconds() float64 {
+	if s.sampleRate <= 0 {
+		return 0
+	}
+	return float64(len(s.samples)) / float64(s.sampleRate)
+}
+
+// NewFileSourceFromWAV는 WAV를 파싱·적응(downmix/dtype)해 FileSource를 만든다.
+// targetSampleRate와 다르면 에러(GD-019: Phase 1은 resample 미지원, 일치 요구).
+func NewFileSourceFromWAV(path string, targetSampleRate, blockSize int) (*FileSource, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	mono, sr, err := ParseWAVMono(raw)
+	if err != nil {
+		return nil, err
+	}
+	if sr != targetSampleRate {
+		return nil, fmt.Errorf("audio: WAV sample rate %d != engine %d (resample not supported in Phase 1)", sr, targetSampleRate)
+	}
+	return NewFileSource(mono, sr, blockSize), nil
+}
+
+// Start는 전달 goroutine을 띄우고 즉시 반환한다. EOF 또는 Stop에서 종료한다.
+func (s *FileSource) Start(onBlock func(pcm []float32, ts float64)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started {
+		return errors.New("audio: FileSource already started")
+	}
+	s.stop = make(chan struct{})
+	s.done = make(chan struct{})
+	s.started = true
+
+	stop := s.stop
+	done := s.done
+	go func() {
+		defer close(done)
+		total := 0
+		for off := 0; off < len(s.samples); off += s.blockSize {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			end := off + s.blockSize
+			if end > len(s.samples) {
+				end = len(s.samples)
+			}
+			block := s.samples[off:end]
+			ts := float64(total) / float64(s.sampleRate) // 블록 첫 샘플의 stream_ts
+			onBlock(block, ts)
+			total += len(block)
+		}
+	}()
+	return nil
+}
+
+// Stop은 전달을 멈추고 goroutine 종료를 기다린다.
+func (s *FileSource) Stop() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.started {
+		return nil
+	}
+	close(s.stop)
+	<-s.done
+	s.started = false
+	return nil
+}
+
+// ParseWAVMono는 WAV 바이트를 파싱해 mono float32([-1,1])와 sample_rate를 반환한다.
+// PCM int16(format 1, 16bit)과 IEEE float32(format 3, 32bit)를 지원하고, 다채널은 평균으로 downmix한다.
+func ParseWAVMono(data []byte) ([]float32, int, error) {
+	if len(data) < 12 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
+		return nil, 0, errors.New("audio: not a RIFF/WAVE file")
+	}
+
+	var (
+		audioFormat   uint16
+		numChannels   uint16
+		sampleRate    uint32
+		bitsPerSample uint16
+		haveFmt       bool
+		dataBytes     []byte
+	)
+
+	pos := 12
+	for pos+8 <= len(data) {
+		id := string(data[pos : pos+4])
+		size := int(binary.LittleEndian.Uint32(data[pos+4 : pos+8]))
+		body := pos + 8
+		if body+size > len(data) {
+			size = len(data) - body // 방어: 잘린 파일
+		}
+		switch id {
+		case "fmt ":
+			if size < 16 {
+				return nil, 0, errors.New("audio: fmt chunk too small")
+			}
+			audioFormat = binary.LittleEndian.Uint16(data[body : body+2])
+			numChannels = binary.LittleEndian.Uint16(data[body+2 : body+4])
+			sampleRate = binary.LittleEndian.Uint32(data[body+4 : body+8])
+			bitsPerSample = binary.LittleEndian.Uint16(data[body+14 : body+16])
+			haveFmt = true
+		case "data":
+			dataBytes = data[body : body+size]
+		}
+		// 청크는 짝수 바이트 정렬(홀수면 패딩 1바이트).
+		pos = body + size
+		if size%2 == 1 {
+			pos++
+		}
+	}
+
+	if !haveFmt {
+		return nil, 0, errors.New("audio: missing fmt chunk")
+	}
+	if dataBytes == nil {
+		return nil, 0, errors.New("audio: missing data chunk")
+	}
+	if numChannels == 0 {
+		return nil, 0, errors.New("audio: zero channels")
+	}
+
+	ch := int(numChannels)
+	mono, err := decodeAndDownmix(audioFormat, bitsPerSample, ch, dataBytes)
+	if err != nil {
+		return nil, 0, err
+	}
+	return mono, int(sampleRate), nil
+}
+
+// decodeAndDownmix는 raw data를 프레임별 채널 평균(float32 mono [-1,1])으로 변환한다.
+func decodeAndDownmix(audioFormat, bitsPerSample uint16, channels int, data []byte) ([]float32, error) {
+	switch {
+	case audioFormat == 1 && bitsPerSample == 16:
+		bytesPerFrame := 2 * channels
+		frames := len(data) / bytesPerFrame
+		out := make([]float32, frames)
+		for f := 0; f < frames; f++ {
+			var sum float32
+			base := f * bytesPerFrame
+			for c := 0; c < channels; c++ {
+				v := int16(binary.LittleEndian.Uint16(data[base+2*c : base+2*c+2]))
+				sum += float32(v) / 32768.0
+			}
+			out[f] = sum / float32(channels)
+		}
+		return out, nil
+	case audioFormat == 3 && bitsPerSample == 32:
+		bytesPerFrame := 4 * channels
+		frames := len(data) / bytesPerFrame
+		out := make([]float32, frames)
+		for f := 0; f < frames; f++ {
+			var sum float32
+			base := f * bytesPerFrame
+			for c := 0; c < channels; c++ {
+				bits := binary.LittleEndian.Uint32(data[base+4*c : base+4*c+4])
+				sum += math.Float32frombits(bits)
+			}
+			out[f] = sum / float32(channels)
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("audio: unsupported WAV format=%d bits=%d (want PCM16 or float32)", audioFormat, bitsPerSample)
+	}
+}

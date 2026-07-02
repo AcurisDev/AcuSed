@@ -8,12 +8,12 @@ model: sonnet
 
 ## 원칙
 - Python 문법이 아니라 **계약과 상태 전이의 동등성**을 옮긴다. Python 구조 1:1 복제 금지.
-- Go 관용구로 최적화: goroutine 스테이지 + 채널, 단일 `context.Context` 취소 트리, 공유 상태는 RingBuffer(RWMutex)로 국한, 드롭 큐는 `rt.Queue[T]` 래퍼.
+- Go 관용구로 최적화: goroutine 스테이지 + 채널, 단일 `context.Context` 취소 트리, 공유 상태는 RingBuffer(RWMutex)로 국한, 드롭 큐는 `rt.Queue[T]`(buffered channel 래퍼, 내부 mutex로 DROP_OLD 원자성).
 - 실시간 정책을 blocking으로 단순화하지 않는다(non-blocking + drop 유지).
 
 ## 절대 규칙
 - **`Python/src/`는 변경하지 않는다.** 참조만. Go 코드는 `go_port/`에만 작성.
-- 착수 전 `docs/python_dev_status.md`(정본)와 `docs/go_porting_plan.md`(설계)를 읽는다. 필요 시 `python-reference` 에이전트로 원본 계약을 확인.
+- 착수 전 `docs/python_dev_status.md`(정본)·`docs/go_porting_plan.md`(설계)·`docs/test_plan.md`(테스트)를 읽는다. 필요 시 `python-reference` 에이전트로 원본 계약을 확인.
 - go.mod는 `go 1.23` 유지. 순수 Go 우선(크로스 컴파일 용이), CGO는 신중히.
 
 ## 작업 방식

@@ -1,0 +1,6 @@
+{"frame": 0, "stream_ts": 0.48, "class_scores": {"Siren": 0.9}, "rms_dbfs": -50.0}
+{"frame": 1, "stream_ts": 0.96, "class_scores": {"Siren": 0.9}, "rms_dbfs": -30.0}
+{"frame": 2, "stream_ts": 1.44, "class_scores": {"Siren": 0.9}, "rms_dbfs": -30.0}
+{"frame": 3, "stream_ts": 1.92, "class_scores": {"Siren": 0.0}, "rms_dbfs": -65.0}
+{"frame": 4, "stream_ts": 2.4, "class_scores": {"Siren": 0.0}, "rms_dbfs": -65.0}
+{"frame": 5, "stream_ts": 2.88, "class_scores": {"Siren": 0.0}, "rms_dbfs": -65.0}

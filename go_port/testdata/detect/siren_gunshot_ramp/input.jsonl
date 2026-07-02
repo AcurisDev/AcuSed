@@ -1,0 +1,13 @@
+{"frame": 0, "stream_ts": 0.48, "class_scores": {"Siren": 0.5, "Gunshot, gunfire": 0.0}, "rms_dbfs": null}
+{"frame": 1, "stream_ts": 0.96, "class_scores": {"Siren": 0.5, "Gunshot, gunfire": 0.0}, "rms_dbfs": null}
+{"frame": 2, "stream_ts": 1.44, "class_scores": {"Siren": 0.5, "Gunshot, gunfire": 0.5}, "rms_dbfs": null}
+{"frame": 3, "stream_ts": 1.92, "class_scores": {"Siren": 0.5, "Gunshot, gunfire": 0.5}, "rms_dbfs": null}
+{"frame": 4, "stream_ts": 2.4, "class_scores": {"Siren": 0.5, "Gunshot, gunfire": 0.5}, "rms_dbfs": null}
+{"frame": 5, "stream_ts": 2.88, "class_scores": {"Siren": 0.0, "Gunshot, gunfire": 0.0}, "rms_dbfs": null}
+{"frame": 6, "stream_ts": 3.36, "class_scores": {"Siren": 0.0, "Gunshot, gunfire": 0.0}, "rms_dbfs": null}
+{"frame": 7, "stream_ts": 3.84, "class_scores": {"Siren": 0.0, "Gunshot, gunfire": 0.0}, "rms_dbfs": null}
+{"frame": 8, "stream_ts": 4.32, "class_scores": {"Siren": 0.0, "Gunshot, gunfire": 0.0}, "rms_dbfs": null}
+{"frame": 9, "stream_ts": 4.8, "class_scores": {"Siren": 0.0, "Gunshot, gunfire": 0.0}, "rms_dbfs": null}
+{"frame": 10, "stream_ts": 5.28, "class_scores": {"Siren": 0.0, "Gunshot, gunfire": 0.0}, "rms_dbfs": null}
+{"frame": 11, "stream_ts": 5.76, "class_scores": {"Siren": 0.0, "Gunshot, gunfire": 0.0}, "rms_dbfs": null}
+{"frame": 12, "stream_ts": 6.24, "class_scores": {"Siren": 0.0, "Gunshot, gunfire": 0.0}, "rms_dbfs": null}

@@ -1,0 +1,190 @@
+# 구현 히스토리 (Implementation History)
+
+각 구현 페이즈(마일스톤)마다 **무엇을·어떻게 했고, 검증 결과·결정·다음 할 일**을 기록한다. 새 항목은 위(최신)로 추가한다.
+
+- 마일스톤 정의: [go_porting_plan.md](go_porting_plan.md) §4 (M0~M7)
+- 테스트 게이트: [test_plan.md](test_plan.md) §4
+- 결정 로그: [decisions.md](decisions.md)
+- 상태: ✅ 완료 / 🔨 진행중 / ⬜ 예정 / ⏸ 보류
+
+## 진행 현황
+
+| 마일스톤 | 대상 | 상태 | 완료일 |
+|---|---|---|---|
+| M0 | 스캐폴드 + 공용 타입 | ✅ (공용 타입은 M3 state.go에서 정의) | 2026-07-01 |
+| 골든 파이프라인(detect) | tools/golden + testdata/detect | ✅ | 2026-07-01 |
+| M1 | `rt` 큐/드롭 + metrics/event 골격 | ✅ | 2026-07-01 |
+| M2 | `audio.RingBuffer` | ✅ | 2026-07-01 |
+| M3 | `detect` (EMA/FSM + config/YAML) | ✅ | 2026-07-01 |
+| M4 | `msg` + `sed` 루프 (+DummyModel) | ✅ | 2026-07-02 |
+| M5 | `rt` wiring + context 종료 + FileSource | ✅ | 2026-07-02 |
+| M6 | `sed/onnx` (ONNX CPU) | ✅ | 2026-07-02 |
+| M7 | `cmd/acu-sed-smoke` 러너 (end-to-end) | ✅ | 2026-07-02 |
+| 오디오 스파이크 | LiveSource(mac/Linux USB) 조기 검증 | ⏸ (GD-013 Pending, Phase 1 밖) | — |
+
+> **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
+> **유예/미결(Phase 1 밖)**: log-mel exact 이식, RKNN(NPU), ASR / GD-013 LiveSource(Pending) / 신규 설계 영역(Speech FSM·Segment Extractor·ZeroMQ·Supervisor).
+
+---
+
+## 항목 템플릿 (복사해서 사용)
+
+```markdown
+## <날짜 YYYY-MM-DD> — <마일스톤/작업명>
+
+- **상태**: ✅ / 🔨 / ⏸
+- **대상**: 어떤 패키지/요소 (plan §Cx)
+- **한 일**: 핵심 구현 요약 (계약 중 무엇을 어떻게 옮겼는지)
+- **파일**: 추가/변경된 주요 경로
+- **검증**: `go build/vet/test` 결과, parity 골든 대조 결과(PASS/FAIL, 불일치 지점)
+- **결정/노트**: 새 결정(GD-xxx 추가 시 링크), 트레이드오프, parity 주의점
+- **다음**: 후속 작업 / 남은 이슈
+```
+
+---
+
+## 2026-07-02 — Phase 1 실환경 검증 (waveform ONNX end-to-end)
+
+- **성격**: 마일스톤 아님 — **확정/측정** 로그. 상세: [validation_phase1.md](validation_phase1.md).
+- **한 일**: 실제 ORT 1.22.2 + 실제 wav(Explosion_2 → 16k mono, 12.07s/24 windows)로 `-tags onnx` 러너를 end-to-end 구동하고 Python 레퍼런스와 대조.
+  - **셋업**: ORT dylib(pip)를 `ORT_DYLIB_PATH`로 주입, `CGO_ENABLED=1 go build -tags onnx`, wav는 ffmpeg로 오프라인 16k mono 변환(GD-019). 재현 절차는 validation_phase1.md에 명령까지 기록.
+  - **레퍼런스**: `tools/validate/gen_sed_onnx_reference.py`(import-only, SSoT 컴포넌트 사용, Go sed.Run 윈도잉만 재현) + `tools/validate/compare_events.py`.
+  - **parity(GD-009)**: **PARITY OK** — 43 non-yamnet 이벤트 + 24 yamnet 프레임 ±1e-4 일치, 상태전이 프레임/라벨/레벨 정확 일치, 최대 수치차 **3.77e-6**. waveform 경로·level_gate·level_residual(`__loud_unknown__`)까지 실경로 검증.
+  - **성능(M1 Pro)**: per-window 추론 **2.49 ms**, **RTF 0.0052**, e2e 12s 오디오 0.11s.
+- **발견/하드닝**:
+  - **F1(운영, 수정)**: 파일 리플레이는 realtime 페이싱 없어 ring<파일길이면 무음 손실/윈도우 스킵(24→19). `FileSource.DurationSeconds()`+러너 경고 추가, `--ring-buffer-seconds≥길이`로 해결(GD-023).
+  - **F2(수치, 문서화)**: `ComputeLevels` rms가 numpy pairwise 합산과 ~1e-6 차 → aggregate ~3.77e-6 전파. 전이 무영향·±1e-4 이내(GD-023).
+  - **엣지**: sr 불일치 명확한 에러, 무음 spurious 없음, ctx 취소 합류, **goroutine 누수 없음**(20회 반복), predict 에러 THREAD_DIED, backend tag 격리 — 회귀 테스트 추가(`leak_test.go`, `bench_onnx_test.go`, source DurationSeconds).
+- **파일**: `docs/validation_phase1.md`(신규), `tools/validate/{gen_sed_onnx_reference,compare_events}.py`(신규), `internal/audio/source.go`(DurationSeconds), `cmd/acu-sed-smoke/main.go`(ring 경고) + `cmd/leak_test.go`, `internal/sed/onnx/bench_onnx_test.go`(tag onnx).
+- **검증**: 기본 게이트 green, `-tags onnx` 빌드/parity/latency 통과. Python/src 무수정. 모델/wav·산출물 리포 미포함(GD-021).
+- **후속(범위 밖)**: GD-013 LiveSource·realtime 페이싱(lag_s), 크로스컴파일·타깃 CPU RTF, ComputeLevels pairwise 하드닝(선택).
+
+## 2026-07-02 — M7: `cmd/acu-sed-smoke` end-to-end 러너 (Phase 1 마감)
+
+- **상태**: ✅
+- **대상**: `internal/detect`(RunStage 스테이지), `cmd/acu-sed-smoke`(러너), `internal/msg`(yamnet_scores 실제 형태) (plan §C8·§4 M7, [decisions.md](decisions.md) GD-022)
+- **한 일**: FileSource → input → RingBuffer → sed.Run(dummy|onnx) → sed_score → **detect 스테이지** → event_output 전체 파이프라인 조립·구동.
+  - **detect 스테이지(A)**: `detect.RunStage(ctx, in *rt.Queue[msg.SedScore], out *rt.Queue[msg.Message], StageParams) (processed, err)` — `run_event_detection_thread` 계약 복제. 큐 empty→poll(ctx 취소 즉시 반환), `ProcessScores`→**4종 발행**: class_event(emit_class_events), severity_change(+active/repeat), severity_status(level≠NORMAL, active_categories는 snapshot에서 statusRank로 재계산), yamnet_scores(top-8 score 내림차순). panic→THREAD_DIED 승격 후 계속, max_steps 종료. **sed_score의 유일한 소비자**. (asr_trigger는 유예라 미배선.)
+  - **msg**: `YamnetScores`를 실제 발행 형태(`top_scores`=`[label,score]` 정렬 리스트)로 정정(custom Marshal/Unmarshal). M4 placeholder(map) 대체.
+  - **backend factory(B)**: `--backend dummy`(기본, CGO-free) | `onnx`(-tags onnx). `backend_noonnx.go`(dummy만+명확한 에러) / `backend_onnx.go`(onnx.New) tag 분리.
+  - **러너(C)**: CLI 플래그(--wav/--backend/--model/--class-map/--config/--max-windows/--out/…). `rt.Build`→`Runner.Go`로 스테이지(input·sed·detect·event 소비자·bus 소비자) 기동. 종료: sed+detect 완료(WaitGroup)→context 취소→Runner.Wait 합류(누수 없음)→요약(발행 수·최종 severity·드롭). YAML은 M3 로더 재사용, 미지정 시 `detect.DefaultConfig()`.
+- **파일**: `internal/detect/stage.go`(+DefaultConfig), `internal/msg/messages.go`(YamnetScores), `cmd/acu-sed-smoke/{main.go,backend.go,backend_noonnx.go,backend_onnx.go}` + 테스트(`stage_test.go`, `cmd/main_test.go`, `cmd/main_onnx_test.go`[tag onnx], msg yamnet 테스트).
+- **검증**: `go build ./... && go vet ./... && gofmt -l ./(clean) && go test -race ./...` **전부 통과**.
+  - **end-to-end(CGO-free)**: stub ramp Model(라벨 X 상승/하강)로 파이프라인 구동 → NORMAL→ATTENTION→WARNING 상승 후 하강 복귀(final NORMAL), class_event/severity_change/severity_status/yamnet_scores 발행 수 검증, ctx 취소 전 goroutine 합류·드롭 0(-race).
+  - **detect 스테이지 단위**: 4종 발행·max_steps·severity_status active_categories 재계산·yamnet top-8(동점 label 정렬)·emit 플래그 off·ctx 취소.
+  - **onnx tag(선택 게이트)**: `-tags onnx`+ORT+모델 존재 시 FileSource(16k 합성)→ONNX→detect 배선 확인(2프레임, yamnet 2, 무오류). 없으면 skip. 수치 parity는 M3/M6 골든이 담보.
+  - onnx tag 빌드: `CGO_ENABLED=1 go build -tags onnx ./...` OK.
+- **결정/노트**: GD-022(detect 스테이지 위치·event_output 다타입 큐·backend factory tag 격리). Python/src 무수정(`git status` 내용 무변경). **Phase 1(M0~M7) 완료** — 현황표 및 상단 요약 갱신.
+- **다음(Phase 1 밖)**: log-mel exact·RKNN·ASR(유예), GD-013 LiveSource(Pending, 실기 스파이크), Supervisor/Segment/ZeroMQ(신규 설계). 착수 시 사용자 확인.
+
+## 2026-07-02 — M6: `sed/onnx` waveform-input ONNX CPU 백엔드
+
+- **상태**: ✅
+- **대상**: `internal/sed/onnx` (plan §C7, [decisions.md](decisions.md) GD-011 waveform 기준선·GD-012 바인딩·GD-021 자산)
+- **한 일**: Python `OnnxYamnetSedModel`(waveform 경로) 이식. log-mel/RKNN/ASR은 유예(미착수).
+  - **바인딩(GD-012)**: `github.com/yalue/onnxruntime_go`(ORT C API CGO 바인딩). Python과 **동일 ORT**를 써 그래프 내 FFT op까지 동일 실행.
+  - **CGO 격리**: 세션 코드는 build tag `onnx`(`model_onnx.go`)에만. tag 없는 기본 빌드는 **순수 Go**(config/prepare/aggregate/classmap/scores)만 → 나머지 경로 CGO-free. `sed.Model` 인터페이스 구현.
+  - **prepare_waveform**: sr==16000 강제, `expected_num_samples`면 pad(뒤 0)/trim(**최근 유지**), 복사본 반환. (mono downmix는 캡처 경계에서 완료, 엔진 mono.)
+  - **feed**: force_batch_dim→(1,N), 아니면 (N,)→실패 시 (1,N) 재시도. **output select**: 출력 순서 유지하며 첫 usable(ndim 1/2/3, size>0). **aggregate**: (T,C) 정규화 후 axis=0 max(기본)|mean. **class map**: CSV 3열 display_name(없으면 col0), 부족 시 class_{i}.
+- **파일**: `internal/sed/onnx/{config,prepare,aggregate,classmap,scores}.go`(순수 Go) + `model_onnx.go`(//go:build onnx, CGO) + `helpers_test.go`(순수) + `golden_onnx_test.go`(//go:build onnx). 스캐폴드 doc.go 제거. `tools/golden/gen_sed_onnx_golden.py`(신규), `testdata/sed_onnx/{exact_15360,pad_8000}` + manifest. go.mod: onnxruntime_go v1.22.0.
+- **검증**:
+  - **기본(CGO 없이)**: `go build ./... && go vet ./... && gofmt -l ./(clean) && go test -race ./...` **전부 통과**(onnx 파일은 tag로 제외). onnx 순수 Go 커버리지 89.2%. helpers 테스트: prepare(pad/trim 최근유지/복사본), aggregate(1/2/3D max·mean), selectScores 순서·skip, classmap(헤더 skip·3열/1열·없음 관용), buildScores.
+  - **onnx tag(parity, GD-009)**: `ORT_DYLIB_PATH=<libonnxruntime> CGO_ENABLED=1 go test -tags onnx`로 `testdata/sed_onnx` 2종 대조 → **max class_score diff 0(521 클래스, 비트 일치)**. 골든은 py310(onnxruntime 1.22.2)에서 `model_fixed_b1_15360.onnx`로 생성. ORT_DYLIB_PATH 미설정/모델 없음 시 `t.Skip`.
+  - **크로스빌드 노트**: `CGO_ENABLED=1 go build -tags onnx ./...` OK(로컬). 타깃 배포는 타깃 `CC`+`libonnxruntime` 필요(GD-012).
+- **결정/노트**: GD-012 Accepted(onnxruntime_go, **버전 핀** = ORT_API_VERSION 일치: ORT 1.22↔binding v1.22.0), GD-021(모델 런타임 경로·go:embed 금지·골든에 sha256). 골든 입력은 **결정적 합성 16k mono**(리샘플/실오디오 비결정성 회피; py310에 scipy 없음). Python/src 무수정(`git status` 내용 무변경). 모델 가중치 리포 미포함(gitignore).
+- **다음**: M7(`cmd/acu-sed-smoke` 러너 확장) — FileSource→SED(ONNX/Dummy)→event detection→이벤트 출력 end-to-end 재현. ONNX 경로는 tag/플래그로 선택.
+
+## 2026-07-02 — M5: `rt` wiring + context 종료 + FileSource + audio input 루프
+
+- **상태**: ✅
+- **대상**: `internal/config`(Settings), `internal/rt`(wiring/runner), `internal/audio`(Source/FileSource/input), `cmd/acu-sed-smoke` (plan §C8·C9, [decisions.md](decisions.md) GD-007·GD-018·019·020)
+- **한 일**: 파이프라인을 조립해 모델 없이(DummyModel) **end-to-end**로 구동. Python god-object+콜백을 1:1 이식하지 않고 채널/context로 재설계.
+  - **A. Settings(config)**: config.py Settings 대응, 기본값 동일(큐 maxsize 5종·system_event 256·16kHz/mono·ring 10s·window 0.96/hop 0.48). dtype는 float32 고정(GD-005)이라 제외.
+  - **B. wiring(rt)**: `Build(settings) → *Wiring`가 RingBuffer + 큐 5종 + SystemBus + MetricsRegistry **생성만**. 드롭 정책 정확(sed_score/event_output/asr_* = DROP_OLD, segment_cmd = DROP_NEW + emit QUEUE_FULL, DEC-002). 여러 타입 큐는 `msg.Message` 마커 인터페이스로. `Runner`(rt): `Go(ctx,name,fn)`가 `defer recover()`로 panic→THREAD_DIED(bus) 승격, `Wait()`로 WaitGroup 합류. stop_event 대신 context.
+  - **C. audio(C9)**: `Source` 인터페이스 + `FileSource`(순수 Go WAV 파서: PCM int16·IEEE float32, 다채널→mono 평균 downmix, →float32 [-1,1] dtype 적응). stream_ts=누적 샘플수/sr(결정적). `RunInput`(run_audio_input_thread 대응): RetryPolicy(5회·base 0.25s·max 5s 지수 backoff), Start 실패→AUDIO_ERROR+backoff, 초과→AUDIO_FATAL 후 종료, onBlock Append 실패→AUDIO_ERROR(non-fatal), ctx 취소 graceful. rt 비의존(AudioEvent sink, GD-018).
+  - **D. cmd**: 얇은 `runPipeline`(테스트 재사용) — FileSource→RunInput→RingBuffer→sed.Run(DummyModel)→sed_score 소비자 + 버스 소비자, context 취소 + Runner.Wait 합류. main은 flag(-wav/-max-windows/…)+타임아웃.
+- **파일**: `internal/config/config.go`, `internal/rt/{wiring,runner}.go`, `internal/audio/{source,input}.go`, `cmd/acu-sed-smoke/main.go` + 각 `*_test.go`. 스캐폴드 `doc.go`(config) 제거.
+- **검증**: `go build ./... && go vet ./... && gofmt -l ./(clean) && go test -race ./...` **전부 통과**. 커버리지: config 100%, audio 90.9%, rt 93.8%, cmd 56.9%(main glue 제외, runPipeline 커버). 통합/취소 테스트 `-count=10` 안정. 테스트: WAV int16 스테레오 downmix·float32 mono·미지원포맷 에러·sr 불일치, FileSource block 경계+stream_ts, input retry→AUDIO_FATAL·start성공→cancel·ring 적재, Build 리소스+드롭정책(QUEUE_FULL 버스 전달), Runner panic→THREAD_DIED·cancel 합류, **end-to-end 5 window 발행·이벤트 없음·누수 없음**.
+- **결정/노트**: GD-018(Settings 위치+audio↔rt 순환 회피: audio는 중립 AudioEvent sink), GD-019(FileSource sr 일치 요구, resample 유예, downmix/dtype만), GD-020(조립 cmd 얇게+Runner+context/WaitGroup). Python/src 무수정(`git status` 내용 무변경). ONNX(M6)·LiveSource(GD-013)는 미착수.
+- **다음**: M6(`sed/onnx` waveform ONNX CPU) — GD-012(ONNX Go 바인딩) 확정 필요. 착수 전 사용자 확인.
+
+## 2026-07-02 — M4: `msg`(메시지 스키마) + `sed` 루프 + DummyModel
+
+- **상태**: ✅
+- **대상**: `go_port/internal/msg`, `internal/audio`(레벨), `internal/sed` (plan §C5·C6·C7, [decisions.md](decisions.md) GD-017)
+- **한 일**:
+  - **msg(C5)**: `Base` 임베딩(type/schema_version=1/stream_ts, snake_case json) + **실제 발행 타입** struct(sed_score, class_event, severity_change[+active_categories, **+repeat_categories**], severity_status, yamnet_scores, asr_result, system_event). segment_cmd/event는 미구현이라 제외. `New*` 생성자가 공통 필드를 **"없을 때만"** 채움(Python `set_if_absent` = 호출자 값 우선). python_dev_status §6 불일치(yamnet_scores 미정의·severity_change repeat_categories) 반영.
+  - **오디오 레벨(audio)**: `ComputeLevels(pcm, channels) → {Peak,Rms,PeakDbfs,RmsDbfs}` 이식(audio_levels.py). 다채널 mono 평균 collapse, **float32로 mean(x²)→sqrt**, `dbfs=20*log10(|v|+1e-12)`는 float64·floor -120, v<=0이면 -120. 빈 입력 {0,0,-120,-120}.
+  - **sed 루프(C6)+DummyModel(C7)**: `Model` 인터페이스는 소비자(sed)에 정의(`Predict(pcm []float32, sampleRate int) (map[string]float64, error)`), `DummyModel`은 항상 `{name:0.0}`. `Run(ctx, rb, m, out *rt.Queue[msg.SedScore], p Params)`가 sed_thread.py 루프 계약을 정확히 복제: available_window nil→poll, next_end 초기화(oldest+window), window_start<oldest→oldest resync, next_end>newest→poll, ReadRange nil→resync+poll, predict→score_ts(window_end|mid)·lag=max(0,newest−msgTs)·levels→sed_score 발행(PutNowait, DROP_OLD), predict 에러/panic→THREAD_DIED 승격(crash 금지)·루프 계속, next_end+=hop, MaxWindows 종료. ctx 취소 시 select 기반 poll로 즉시 반환.
+- **파일**: `internal/msg/messages.go`, `internal/audio/levels.go`, `internal/sed/{model,loop}.go` + 각 `*_test.go`. 스캐폴드 `doc.go`(msg,sed) 제거(패키지 doc→구현 파일).
+- **검증**: `go build ./... && go vet ./... && gofmt -l(clean) && go test -race ./...` **전부 통과**. 커버리지: **msg 100%, audio 95.4%, sed 80%**. sed 루프는 결정적 replay(window/lag/levels/class_scores 정확), window_mid, **뒤처짐→oldest resync 경계**(overwrite로 [0.5,1.0] 건너뜀 확인, first-publish happens-before로 결정화), MaxWindows 종료, ctx 취소 즉시 반환, predict 에러/panic→THREAD_DIED. ComputeLevels는 **py310으로 Python `compute_audio_levels` 값을 뽑아 spot 대조**(mono/stereo/zeros/peak1). msg는 JSON 라운드트립·snake_case·normalize "없을 때만"·schema_version=1.
+- **결정/노트**: [GD-017](decisions.md). MaxWindows<=0=무제한(Python None 대응, Go 관용). msg normalize StreamTs는 0.0을 "없음"으로 보는 typed-struct 한계(발행 경로 무해). ComputeLevels float32 누적은 numpy pairwise-sum과 큰 N에서 미세 차이 가능하나 detect parity 경로 밖이고 spot-check는 소入력(비트 근접). Python/src 무수정(`git status` 확인). ONNX/오디오 캡처(GD-012/013)·전체 wiring(M5) 미접촉.
+- **다음**: M5(`rt` wiring + context 종료 + `audio` FileSource) — 파이프라인 기동/종료 end-to-end(모델 없이).
+
+## 2026-07-01 — M3: `detect` (Event Detection) — 최엄격 parity 게이트
+
+- **상태**: ✅
+- **대상**: `go_port/internal/detect` (plan §C4, [decisions.md](decisions.md) GD-009 parity·GD-014 순회순서·GD-015 반올림·GD-016 골든확장)
+- **한 일**: `event_detection.py` + `event_detection_config.py`를 Go 순수 로직으로 이식. **문법이 아니라 계약·상태전이·부동소수 연산 순서**를 복제.
+  - 공용 타입: `ClassState`/`SeverityLevel`(iota+String(), Python enum value 문자열 일치), `stateRank[4]=[0,1,3,2]`, `stateMultiplier[4]=[0,0.5,1.0,0.25]`(int(state) 인덱싱).
+  - config structs: json 태그를 dataclass 필드명(snake_case)과 일치 → 골든 `config.json`(=asdict) 그대로 Unmarshal. `NewDetector`가 카테고리/클래스를 **슬라이스**로 보관(GD-014 순회 순서), 조회만 map. class_fsms는 라벨 first-occurrence 위치·last-write(Python dict 의미)로 dedup.
+  - 로직: `emaTracker`(첫 업데이트=raw), `classFsm.step`(post_onset 감소→subpattern bonus→clip→EMA→peak-hold(gamma∉(0,1)→0.85)→signal=max→상태머신→active_duration; 전이 raw_score=bonus 적용값), `aggregateFsm.step`(상승 순차 if로 다단 점프, emergency confirm pending/reset, 하강 hold 후 한 단계), `repeatTracker`, `Detector.ProcessScores`/`Snapshot`. 보조 메커니즘 전부 이식: subpattern(additive/mult/cap/anchor/min_rms), cooccur latch, repeat, level gate(weight·onset gate·silence), level_residual, sustained escalation, soft policy cap, score_influence.
+  - 반올림(GD-015): decay_hold는 `math.RoundToEven`(Python banker's round 대응).
+  - YAML 로더: `LoadConfigFromYAML`/`ParseConfigYAML`(yaml.v3) — `load_config_from_yaml` 동등. defaults deep-merge(카테고리/클래스/nested), sustained tier after_steps 오름차순 정렬, mode 검증, `max(1,..)`/clamp까지 복제.
+- **파일**: `go_port/internal/detect/{state,config,detector,yaml}.go` + `{golden,yaml,detector}_test.go`. 스캐폴드 `doc.go` 제거(패키지 doc→state.go). `tools/golden/gen_detect_golden.py` 확장(per-frame rms + 메커니즘 9종). `go_port/testdata/detect/`(3→**12 시나리오**), `go_port/testdata/detect_yaml/`(YAML 교차검증). `go.mod`에 `gopkg.in/yaml.v3` 추가.
+- **검증**: `go build ./... && go vet ./... && gofmt -l(clean) && go test -race ./...` **전부 통과**(detect 커버리지 **88.7%**). **골든 12종 전부 PASS**(GD-009: 상태전이 프레임 정확 일치 + 수치 ±1e-4). 보조 메커니즘 9종은 py310으로 Python 원본을 **import만** 해 생성한 골든으로 Python-권위 검증. YAML 로더는 Python `load_config_from_yaml`→asdict JSON을 정답으로 tolerant 대조(nil 슬라이스==[] , 수치 ±1e-9) + spot 검증. 순수 유닛(enum String, config JSON Unmarshal, scoreWeight, no-rms 경로).
+- **결정/노트**: GD-014(순회 순서), GD-015(RoundToEven), GD-016(골든 확장). **원본 quirk 없음**(detect는 순수 float64라 머신 무관 재현). 기존 골든 3종 재생성 후 byte-identical 확인. missing-label 경고는 로그 전용이라 생략(출력 무영향). Python/src 무수정(참조·골든 생성 import만).
+- **다음**: M4(`msg` + `sed` 루프 +DummyModel). 공용 타입(`ClassState`/`SeverityLevel`)은 여기서 정의 완료.
+
+## 2026-07-01 — M2: `audio.RingBuffer`
+
+- **상태**: ✅
+- **대상**: `go_port/internal/audio` (plan §C3 RingBuffer, [decisions.md](decisions.md) GD-005 float32·GD-006 공유버퍼+RWMutex)
+- **한 일**: Python `ring_buffer.py` 계약을 Go로 이식. GD-006대로 공유 메모리 + `sync.RWMutex` 구조 유지(lock-free/goroutine-owned 배제). 저장은 **interleaved `[]float32`(capacitySamples*channels) + stride** + `totalWritten int64`(절대 카운터) + `streamStartTs`(첫 Append 고정) + `started` 플래그(Python `Optional`의 nil 대체).
+  - `AudioFormat{SampleRateHz, Channels}` (dtype는 float32 고정이라 필드 제거, GD-005).
+  - `NewRingBuffer(format, capacitySeconds)`: `capacitySamples = round(cap*sr)`, **최소 1초(sr) 보장**. 잘못된 인자는 panic(Python ValueError 대응).
+  - `Append(pcm, frames, streamTs)`: frames≤0 no-op, shape 부족 시 panic, 모듈로 인덱싱, wrap 시 2구간 copy, **oversized(frames≥cap)는 마지막 capacity만 정렬 보존**(tail 정렬). Writer는 `Lock`.
+  - `AvailableWindow() (oldestTs, newestTs, ok)`, `ReadRange(startTs,endTs,allowPartial) ([]float32,bool)`(복사본 반환, 리더 격리), `ReadInto(dst,...) (n,bool)`(GD-006 할당 절감). Reader는 `RLock`. 범위 해석/복사는 `resolveRangeLocked`+`copyOutLocked`로 공유해 ReadRange==ReadInto 동치 보장.
+  - ts↔샘플: `int(math.Round((ts-start)*sr))` (plan §C3 지시대로 math.Round).
+- **파일**: `go_port/internal/audio/ring_buffer.go` (+ 스캐폴드 `doc.go` 제거 — 패키지 doc은 ring_buffer.go로 이동해 중복 방지), `ring_buffer_test.go`
+- **검증**: `go build ./... && go vet ./... && gofmt -l internal/audio(clean) && go test -race ./...` **전부 통과**(커버리지 **94.9%**). 테스트: append/read 라운드트립, wrap 경계, oversized/overwrite, ReadRange nil(너무 과거/미래), partial 교집합, 반환/소스 복사본 격리, ts 반올림(math.Round), stream_start 오프셋, AvailableWindow, ReadInto==ReadRange 동치(작은 dst partial 포함), 멀티채널 stride, 1 writer×6 reader `-race`.
+- **결정/노트**: **원본 quirk 보존** — `read_range`에서 frames==capacity(full window)면 Python은 `buf[:].copy()`로 **물리 버퍼 순서**를 반환(논리 oldest-first 아님). read 범위는 항상 ≤cap이라 frames>cap은 미발생, 실사용(window 0.96s<cap)은 안 밟음. parity 위해 그대로 복제하고 테스트로 고정. ts 반올림은 지시대로 `math.Round`(half-away-from-zero) — Python `round()`의 banker's rounding과 정확히 x.5에서만 다르나 ts가 샘플 카운트 유도라 x.5 사실상 미발생(무해, 코드 주석 명시).
+- **다음**: M3(`detect`) — EMA/FSM 순수 로직 + YAML 로더. **가장 엄격한 parity 게이트**: `go_port/testdata/detect/` 골든 fixture 대조(±1e-4, FSM 전이 프레임 일치). 공용 타입(`ClassState`/`SeverityLevel`)도 여기서 정의.
+
+## 2026-07-01 — M1: `rt` 큐/드롭 + metrics/event 골격
+
+- **상태**: ✅
+- **대상**: `go_port/internal/rt` (plan §C2 bounded drop 큐, §C8 SystemEvent/버스 골격, [decisions.md](decisions.md) GD-007)
+- **한 일**: 스레드간 시스템을 Python god-object/콜백 1:1 이식이 아니라 **타입드 채널 backbone**으로 재설계(GD-007). 구현·리뷰·테스트 완료.
+  - 제네릭 `Queue[T]` = buffered channel 래퍼. `PutNowait`은 fast-path `select/default`로 **절대 block 안 함**. full 시 (emit 훅→)정책 분기: **DROP_NEW**는 순수 채널(`incDropNew`+false), **DROP_OLD**만 내부 `sync.Mutex`로 "빼고-넣기" 원자화(`<-ch`로 하나 축출→`incDropOld`, 재삽입 성공 시 true). Python `queues.py`의 **Empty-race 폴스루**(축출 사이 비어지면 그대로 재삽입)와 **재삽입 실패 시 dropNew++**까지 동일 복제.
+  - `QUEUE_FULL` 이벤트는 **드롭 처리 전** 발행(Python과 동일 순서). `segment_cmd`형(DROP_NEW+`EmitQueueFullEvent`)만 sink로 발행하며, sink는 `bus.Emit`(자체 DROP_OLD)에 배선 — 원시 채널 default-drop보다 관측성 우수.
+  - `MetricsRegistry`(mutex, 큐 이름별 `DropMetrics{New,Old}`, `Snapshot()`은 **값 복사본** 반환). metrics/sink 모두 **nil-safe**(Python `if self._metrics:` 대응).
+  - `SystemEventKind` 4종(AUDIO_ERROR/FATAL, THREAD_DIED, QUEUE_FULL) + `SystemBus`(내부 DROP_OLD 큐, 자신은 full 이벤트 미발행 → 무한루프 방지).
+- **파일**: `go_port/internal/rt/{queue,metrics,event}.go` + `{queue,metrics,event}_test.go`
+- **검증**: `go build ./... && go vet ./...` 통과, `go test -race ./...` 통과(커버리지 **90.3%**). 동시성 테스트 `-count=20` 반복 안정. 불변식 assert: `putsFalse==dropNew`, `putsTrue==received+dropOld`(완전 배출 remaining=0), `totalPuts==received+dropOld+dropNew`. 테스트: DROP_OLD 최신 N 유지+순서, DROP_NEW 신규 드롭+기존 보존, PutNowait non-block(타임아웃 가드), QUEUE_FULL 이벤트 detail(queue/maxsize)+drop_new, Snapshot 격리, 8 producer×4 consumer race, SystemBus DROP_OLD + sink 배선.
+- **결정/노트**: [GD-007](decisions.md) 채널 backbone 확정. DROP_OLD는 한 호출이 `dropOld`(축출)와 `dropNew`(재삽입 실패)를 **둘 다** 올릴 수 있음(Python "Still full; drop newest"와 동일) → `putsTrue==received+dropOld`는 remaining=0에서만 성립. 큐의 full 이벤트 sink는 콜백 대신 `bus.Emit` 함수값으로 얇게 배선(전체 wiring은 M5).
+- **다음**: M2(`audio.RingBuffer`) — single-writer/multi-reader, stream_ts range read, overwrite, `ReadInto`. 공용 타입(`ClassState`/`SeverityLevel`)은 M3(detect)와 함께.
+
+## 2026-07-01 — 골든 파이프라인(detect) 구축
+
+- **상태**: ✅
+- **대상**: parity 검증 자산 (test_plan §L2)
+- **한 일**: Python 원본을 **import만** 하는 골든 생성기 작성. 결정적 시나리오 3종을 `EventDetector.process_scores`에 통과시켜 프레임별 결과(class_transitions/severity_transition/snapshot)를 JSONL로 덤프. 이 샌드박스(Python 3.10.12 + numpy)가 py310과 동일해 fixture 실제 생성·검증 완료.
+- **파일**: `tools/golden/gen_detect_golden.py`, `tools/golden/README.md`, `go_port/testdata/detect/{siren_gunshot_ramp,emergency_confirm,preset_siren_ramp}/{config,input,expected}.jsonl` + `manifest.json`
+- **검증**: 출력이 smoke_phase4 기대 동작과 일치 확인 — 예) `siren_gunshot_ramp`: NORMAL→ATTENTION→WARNING→EMERGENCY→(디케이)WARNING, `emergency_confirm`: confirm_steps=2 지연 확정(pending).
+- **결정/노트**: [GD-010](decisions.md) 골든 생성 방식. detect 로직은 순수 float64라 머신 무관 재현. 골든 스키마: `expected.jsonl` 한 줄 = 한 프레임, 주 신호는 `snapshot.aggregate_score`.
+- **다음**: M3(detect) 구현 시 이 fixture로 즉시 parity 대조.
+
+## 2026-07-01 — M0: 스캐폴드
+
+- **상태**: 🔨 (스캐폴드 완료; 공용 타입은 M1과 함께)
+- **대상**: go_port 골격 (plan §4 M0)
+- **한 일**: Go 모듈 초기화 + 도메인 그룹형 패키지 스캐폴드 생성. 각 패키지에 `doc.go`(패키지 선언 + 대응 Python 모듈 주석) 배치. 초기 Python 1:1 미러링 구조에서 도메인 그룹형으로 재구성.
+- **파일**: `go_port/go.mod`(module `github.com/acuris/pytogo`, `go 1.23`), `go_port/internal/{config,msg,rt,audio,sed,sed/onnx,detect}/doc.go`, `go_port/cmd/acu-sed-smoke/main.go`, `go_port/README.md`, `go_port/testdata/`
+- **검증**: (Go 툴체인 있는 환경에서) `go build ./...` 예정.
+- **결정/노트**: [GD-003](decisions.md) 구조, [GD-004](decisions.md) go 1.23. `runtime` 이름은 표준 라이브러리 충돌로 배제 → `rt`.
+- **다음**: 공용 타입(`ClassState`/`SeverityLevel`/stream_ts) 정의 후 M1(`rt` 큐/드롭) 착수.
+
+---
+
+*가장 위가 최신. 새 페이즈 완료 시 템플릿을 복사해 맨 위(현황 표 아래)에 추가하고, 진행 현황 표의 상태·완료일을 갱신한다.*

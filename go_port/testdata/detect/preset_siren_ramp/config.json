@@ -1,0 +1,852 @@
+{
+  "categories": [
+    {
+      "name": "siren",
+      "severity_weight": 2.0,
+      "classes": [
+        {
+          "label": "Siren",
+          "ema_alpha": 0.25,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Police car (siren)",
+          "ema_alpha": 0.25,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Ambulance (siren)",
+          "ema_alpha": 0.25,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Fire engine, fire truck (siren)",
+          "ema_alpha": 0.25,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Civil defense siren",
+          "ema_alpha": 0.25,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.3,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Emergency vehicle",
+          "ema_alpha": 0.25,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.3,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        }
+      ],
+      "mode": "normal",
+      "level_residual": {
+        "min_rms_db": -25.0,
+        "rms_floor_db": -30.0,
+        "rms_ceil_db": -8.0
+      },
+      "repeat": {
+        "enabled": false,
+        "window_steps": 40,
+        "min_active_hits": 2,
+        "repeat_latch_steps": 40
+      },
+      "soft_policy": {
+        "no_confirm_alone": false
+      },
+      "cooccur_latch": {
+        "enabled": false,
+        "min_labels": 2,
+        "latch_steps": 8,
+        "score_threshold": 0.25
+      },
+      "sustained_escalation": {
+        "enabled": false,
+        "tiers": []
+      }
+    },
+    {
+      "name": "alarm",
+      "severity_weight": 1.5,
+      "classes": [
+        {
+          "label": "Alarm",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.4,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Fire alarm",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Smoke detector, smoke alarm",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Buzzer",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.4,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Car alarm",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.4,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        }
+      ],
+      "mode": "normal",
+      "level_residual": {
+        "min_rms_db": -25.0,
+        "rms_floor_db": -30.0,
+        "rms_ceil_db": -8.0
+      },
+      "repeat": {
+        "enabled": false,
+        "window_steps": 40,
+        "min_active_hits": 2,
+        "repeat_latch_steps": 40
+      },
+      "soft_policy": {
+        "no_confirm_alone": false
+      },
+      "cooccur_latch": {
+        "enabled": false,
+        "min_labels": 2,
+        "latch_steps": 8,
+        "score_threshold": 0.25
+      },
+      "sustained_escalation": {
+        "enabled": false,
+        "tiers": []
+      }
+    },
+    {
+      "name": "gunshot_explosion",
+      "severity_weight": 3.0,
+      "classes": [
+        {
+          "label": "Gunshot, gunfire",
+          "ema_alpha": 0.5,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.3,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 6,
+          "recent_latch_steps": 12,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Machine gun",
+          "ema_alpha": 0.5,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.3,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 6,
+          "recent_latch_steps": 12,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Explosion",
+          "ema_alpha": 0.5,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.3,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 6,
+          "recent_latch_steps": 12,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Fireworks",
+          "ema_alpha": 0.5,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.25,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        }
+      ],
+      "mode": "normal",
+      "level_residual": {
+        "min_rms_db": -25.0,
+        "rms_floor_db": -30.0,
+        "rms_ceil_db": -8.0
+      },
+      "repeat": {
+        "enabled": false,
+        "window_steps": 40,
+        "min_active_hits": 2,
+        "repeat_latch_steps": 40
+      },
+      "soft_policy": {
+        "no_confirm_alone": false
+      },
+      "cooccur_latch": {
+        "enabled": false,
+        "min_labels": 2,
+        "latch_steps": 8,
+        "score_threshold": 0.25
+      },
+      "sustained_escalation": {
+        "enabled": false,
+        "tiers": []
+      }
+    },
+    {
+      "name": "human_distress",
+      "severity_weight": 1.0,
+      "classes": [
+        {
+          "label": "Screaming",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.4,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Shout",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.4,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Yell",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.4,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Crying, sobbing",
+          "ema_alpha": 0.25,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Baby cry, infant cry",
+          "ema_alpha": 0.25,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Wail, moan",
+          "ema_alpha": 0.25,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        }
+      ],
+      "mode": "normal",
+      "level_residual": {
+        "min_rms_db": -25.0,
+        "rms_floor_db": -30.0,
+        "rms_ceil_db": -8.0
+      },
+      "repeat": {
+        "enabled": false,
+        "window_steps": 40,
+        "min_active_hits": 2,
+        "repeat_latch_steps": 40
+      },
+      "soft_policy": {
+        "no_confirm_alone": false
+      },
+      "cooccur_latch": {
+        "enabled": false,
+        "min_labels": 2,
+        "latch_steps": 8,
+        "score_threshold": 0.25
+      },
+      "sustained_escalation": {
+        "enabled": false,
+        "tiers": []
+      }
+    },
+    {
+      "name": "glass_break",
+      "severity_weight": 2.0,
+      "classes": [
+        {
+          "label": "Glass",
+          "ema_alpha": 0.4,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.3,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 5,
+          "recent_latch_steps": 16,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Smash, crash",
+          "ema_alpha": 0.4,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.3,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 5,
+          "recent_latch_steps": 16,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Breaking",
+          "ema_alpha": 0.4,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.3,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 5,
+          "recent_latch_steps": 16,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        }
+      ],
+      "mode": "normal",
+      "level_residual": {
+        "min_rms_db": -25.0,
+        "rms_floor_db": -30.0,
+        "rms_ceil_db": -8.0
+      },
+      "repeat": {
+        "enabled": false,
+        "window_steps": 40,
+        "min_active_hits": 2,
+        "repeat_latch_steps": 40
+      },
+      "soft_policy": {
+        "no_confirm_alone": false
+      },
+      "cooccur_latch": {
+        "enabled": false,
+        "min_labels": 2,
+        "latch_steps": 8,
+        "score_threshold": 0.25
+      },
+      "sustained_escalation": {
+        "enabled": false,
+        "tiers": []
+      }
+    },
+    {
+      "name": "horn",
+      "severity_weight": 0.5,
+      "classes": [
+        {
+          "label": "Vehicle horn, car horn, honking",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.4,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Air horn, truck horn",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.4,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Foghorn",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        }
+      ],
+      "mode": "normal",
+      "level_residual": {
+        "min_rms_db": -25.0,
+        "rms_floor_db": -30.0,
+        "rms_ceil_db": -8.0
+      },
+      "repeat": {
+        "enabled": false,
+        "window_steps": 40,
+        "min_active_hits": 2,
+        "repeat_latch_steps": 40
+      },
+      "soft_policy": {
+        "no_confirm_alone": false
+      },
+      "cooccur_latch": {
+        "enabled": false,
+        "min_labels": 2,
+        "latch_steps": 8,
+        "score_threshold": 0.25
+      },
+      "sustained_escalation": {
+        "enabled": false,
+        "tiers": []
+      }
+    },
+    {
+      "name": "thunder",
+      "severity_weight": 0.5,
+      "classes": [
+        {
+          "label": "Thunder",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        },
+        {
+          "label": "Thunderstorm",
+          "ema_alpha": 0.3,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.35,
+          "active_threshold": 0.55,
+          "decay_threshold": 0.3,
+          "idle_threshold": 0.2,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        }
+      ],
+      "mode": "normal",
+      "level_residual": {
+        "min_rms_db": -25.0,
+        "rms_floor_db": -30.0,
+        "rms_ceil_db": -8.0
+      },
+      "repeat": {
+        "enabled": false,
+        "window_steps": 40,
+        "min_active_hits": 2,
+        "repeat_latch_steps": 40
+      },
+      "soft_policy": {
+        "no_confirm_alone": false
+      },
+      "cooccur_latch": {
+        "enabled": false,
+        "min_labels": 2,
+        "latch_steps": 8,
+        "score_threshold": 0.25
+      },
+      "sustained_escalation": {
+        "enabled": false,
+        "tiers": []
+      }
+    }
+  ],
+  "aggregate": {
+    "attention_threshold": 1.0,
+    "warning_threshold": 2.0,
+    "emergency_threshold": 3.0,
+    "normal_threshold": 0.5,
+    "attention_down_threshold": 1.0,
+    "warning_down_threshold": 2.0,
+    "hold_steps": 6,
+    "emergency_confirm_steps": 0,
+    "score_influence": 0.0
+  },
+  "level_gate": {
+    "min_rms_db_for_onset": -55.0,
+    "silence_rms_db": -60.0,
+    "weight_lmin_db": -55.0,
+    "weight_lmax_db": -18.0,
+    "silence_decay_hold_scale": 0.5
+  },
+  "poll_timeout_s": 0.5,
+  "emit_class_events": true,
+  "emit_severity_events": true,
+  "enable_fsm_transition_logs": false
+}

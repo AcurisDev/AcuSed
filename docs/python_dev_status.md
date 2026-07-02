@@ -279,6 +279,7 @@ frozen dataclass, 순수 값 컨테이너. 실제 필드(기본값):
 ### 7.3 log-mel 프런트엔드 — `logmel_frontend.py` (P2 / 수치 이식 유예 후보)
 - `YamnetFrontendConfig`: patch_samples **15600**(0.975s), stft_frame_length 400, stft_frame_step 160, fft_length 512, mel_bins 64, `log(mel + 1e-3)`.
 - waveform ONNX에서 window/RFFT/mel 상수 추출(`_load_weights`), 두 백엔드: **`fft`(기본, numpy FFT)** / `matmul`(내보낸 상수 행렬), `ACU_LOGMEL_BACKEND`로 선택.
+- **dtype(실측)**: 프레임/윈도우/패딩은 float32. `fft` 백엔드 `np.fft.rfft(float32)`→complex64, `abs`→float32. `matmul` 백엔드도 float32. → **float32 end-to-end**(float64 개입 없음). 입력 웨이브폼도 float32 [-1,1] = FFT 입력 포맷이며, 이것이 RingBuffer/엔진 고정 포맷과 동일.
 - `YamnetLogMelStreamer`(스트리밍, 겹치는 프레임 재사용), `stats()`.
 - Conda/C++ ABI 회피 로직(`_prefer_conda_libs_for_cpp_extensions`) 포함 — 환경 의존.
 - 재사용 자산: `scripts/yamnet_logmel_standalone.py`(단일 파일, NumPy만 필요) + `models/yamnet_frontend_constants_16k_15600_96x64.npz`.

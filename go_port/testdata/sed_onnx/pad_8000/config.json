@@ -1,0 +1,9 @@
+{
+  "model_file": "model_fixed_b1_15360.onnx",
+  "class_map_file": "yamnet_class_map.csv",
+  "model_sha256": "134b15677f76f231ab0a4e92476f4e6712a2ef29968a2396c06a51b04777462c",
+  "expected_sample_rate_hz": 16000,
+  "expected_num_samples": 15360,
+  "force_batch_dim": true,
+  "aggregation": "max"
+}

@@ -1,0 +1,78 @@
+{
+  "categories": [
+    {
+      "name": "main",
+      "severity_weight": 2.0,
+      "classes": [
+        {
+          "label": "Siren",
+          "ema_alpha": 0.5,
+          "peak_hold_gamma": 0.85,
+          "onset_threshold": 0.3,
+          "active_threshold": 0.3,
+          "decay_threshold": 0.15,
+          "idle_threshold": 0.1,
+          "onset_hold_steps": 1,
+          "decay_hold_steps": 2,
+          "recent_latch_steps": 10,
+          "subpattern_bonus": {
+            "enabled": false,
+            "mode": "additive",
+            "post_onset_window_steps": 8,
+            "require_anchor_recent": true,
+            "min_rms_db": -45.0,
+            "bonus_cap": 0.18,
+            "rules": []
+          }
+        }
+      ],
+      "mode": "normal",
+      "level_residual": {
+        "min_rms_db": -25.0,
+        "rms_floor_db": -30.0,
+        "rms_ceil_db": -8.0
+      },
+      "repeat": {
+        "enabled": false,
+        "window_steps": 40,
+        "min_active_hits": 2,
+        "repeat_latch_steps": 40
+      },
+      "soft_policy": {
+        "no_confirm_alone": false
+      },
+      "cooccur_latch": {
+        "enabled": false,
+        "min_labels": 2,
+        "latch_steps": 8,
+        "score_threshold": 0.25
+      },
+      "sustained_escalation": {
+        "enabled": false,
+        "tiers": []
+      }
+    }
+  ],
+  "aggregate": {
+    "attention_threshold": 1.0,
+    "warning_threshold": 2.0,
+    "emergency_threshold": 3.0,
+    "normal_threshold": 0.5,
+    "attention_down_threshold": 1.0,
+    "warning_down_threshold": 2.0,
+    "hold_steps": 2,
+    "emergency_confirm_steps": 0,
+    "score_influence": 0.5
+  },
+  "level_gate": {
+    "min_rms_db_for_onset": -55.0,
+    "silence_rms_db": -60.0,
+    "weight_lmin_db": -55.0,
+    "weight_lmax_db": -18.0,
+    "silence_decay_hold_scale": 0.5
+  },
+  "poll_timeout_s": 0.5,
+  "emit_class_events": true,
+  "emit_severity_events": true,
+  "enable_fsm_transition_logs": false
+}
