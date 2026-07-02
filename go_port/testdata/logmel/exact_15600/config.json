@@ -1,0 +1,9 @@
+{
+  "wave_model": "model.onnx",
+  "wave_model_sha256": "89a979c2fa2241dfda52044f9239665a6fdc019d70043d1df2c27eae5e5c153e",
+  "cnn_model": "model_logmel_in_96x64.onnx",
+  "cnn_model_sha256": "17e48ec5bec86da6cdebc0b20a7f11b325df036932d05575e7a49f17b7ead9bc",
+  "sample_rate": 16000,
+  "patch_samples": 15600,
+  "input_samples": 15600
+}

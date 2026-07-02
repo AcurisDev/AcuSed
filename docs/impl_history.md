@@ -43,6 +43,23 @@
 
 ---
 
+## 2026-07-02 — log-mel 프론트엔드 pure-Go 이식 (GD-011 유예 부분해제)
+
+- **성격**: Phase 1 마일스톤 아님 — waveform→CNN-only(NPU 친화) 경로용 log-mel 선처리 라이브러리(후속 ONNX/RKNN 백엔드 공유). 상세 결정: [decisions.md](decisions.md) GD-024.
+- **대상**: `internal/logmel`(순수 Go, CGO 없음). 대응: `logmel_frontend.py`.
+- **한 일**: `yamnet_log_mel_from_waveform` + `YamnetLogMelStreamer`를 Go로 이식.
+  - 알고리즘: mono(다채널 mean) → patch(최근 15600, 부족시 0-pad) → frame(96×400/step160) → ×window → zero-pad 512 → RFFT(257) → mag → mel matmul(257×64) → log(mel+1e-3) → (96,64).
+  - **backend 2종**: `fft`(기본, 순수 Go radix-2 float64 FFT) / `matmul`(참조, float32 rfft_const_t; rfft 미커밋 → WithRFFTConstT 주입).
+  - **Streamer**: hop 정렬 시 head 프레임 재사용·tail만 재계산(pad 영향 프레임은 재계산), 겹침 검증(정확→atol 1e-7)·shape/hop/overlap 미스매치 full fallback, stats, 무할당(scratch/더블버퍼).
+  - **상수 자산**: npz 추출 `window.bin`+`mel_weights.bin`(≈67KB) 커밋 + sha256(PROVENANCE.txt), go:embed. npz==model.onnx initializer bit-identical 확인.
+- **파일**: `internal/logmel/{logmel,fft,streamer}.go` + `{logmel,golden,streamer,bench}_test.go` + `scores_onnx_test.go`(tag onnx). `internal/logmel/assets/{window.bin,mel_weights.bin,PROVENANCE.txt}`. `tools/logmel/{gen_logmel_assets,gen_logmel_golden}.py`(import-only). `testdata/logmel/{exact_15600,pad_8000}`.
+- **검증**: 기본 게이트(CGO-free) 9패키지 `-race` green.
+  - parity(tolerance, GD-024): Go fft vs Python fft log-mel **1.2e-6**(tol 1e-4), Go matmul vs Python matmul **2.4e-7**(tol 1e-5, 로컬 rfft). **정본**: Go fft log-mel→CNN-only→class_scores max|Δ| **8.9e-7 ≤ 1e-4**(tag onnx).
+  - 단위: framing/window/pad/무음(ln 1e-3)/다채널 downmix, **Streamer==full**(비트 동일)·hop 미정렬 fallback·overlap 미스매치·pad 프레임.
+  - **성능(M1 Pro)**: full **0.58 ms/window(RTF 0.0012)**, streamer fast-path **0.30 ms 0 alloc(RTF 0.0006)**. 희소 mel(97.2% 0 삼각 필터뱅크 → nonzero 탭만 순회)로 **~4.2× 가속, 결과 비트 동일**(golden diff 불변).
+- **결정/노트**: GD-024. Python/src 무수정. 커밋 자산은 소형 상수만(rfft_const_t·npz·모델 미커밋). CNN wrapper/RKNN 배선은 후속(API만 맞춤).
+- **다음(후속)**: CNN-only ONNX wrapper(-tags onnx: logmel→CNN, class_scores parity), RKNN 백엔드, ComputeLevels/mel pairwise 하드닝(선택).
+
 ## 2026-07-02 — Phase 1 실환경 검증 (waveform ONNX end-to-end)
 
 - **성격**: 마일스톤 아님 — **확정/측정** 로그. 상세: [validation_phase1.md](validation_phase1.md).

@@ -31,6 +31,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-021 | ONNX 모델 런타임 경로 로딩(go:embed 금지), CGO는 tag/인터페이스 뒤 격리, 골든에 model sha256 기록 | Accepted |
 | GD-022 | detect 스테이지=internal/detect.RunStage(rt 소비), event_output=다타입 Queue[msg.Message], backend factory tag 격리 | Accepted |
 | GD-023 | 파일 리플레이는 ring≥파일길이 요구(경고 추가); ComputeLevels rms는 numpy와 ~1e-6 차(허용오차 내) | Accepted |
+| GD-024 | log-mel 프론트엔드 pure-Go 이식(유예 부분해제); backend fft(기본)/matmul(참조); 상수 자산·tolerance 근거 | Accepted |
 
 ---
 
@@ -114,6 +115,17 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 ## GD-021 — ONNX 모델 경로/자산 관리
 - **Accepted.** 모델 가중치는 **리포에 넣지 않는다**(`.gitignore`가 `Python/src/models/*.onnx` 제외). `go:embed` **금지**(대용량·라이선스·drift). config의 `model_path`/`class_map_path`로 **런타임 경로 로딩**. Phase 1은 기존 `Python/src/models/`를 그대로 가리켜 Python 골든과 **동일 가중치** 사용(drift 방지). 골든 fixture(`testdata/sed_onnx/`)는 결정적 합성 16k mono 입력 + 기대 class_scores만 커밋하고, 사용한 **모델 파일명 + sha256**을 `config.json`에 기록해 재현자가 동일 파일을 쓰게 한다. ORT 공유 라이브러리 경로는 env `ORT_DYLIB_PATH`.
 - 근거: CLAUDE.md 자산 규칙, [GD-012](decisions.md).
+
+## GD-024 — log-mel 프론트엔드 pure-Go 이식
+- **Accepted.** `logmel_frontend.py`(yamnet_log_mel_from_waveform, YamnetLogMelStreamer)를 `internal/logmel`(순수 Go, CGO 없음)로 이식. **GD-011 유예의 부분 해제** — waveform→CNN-only(model_logmel_in_96x64, NPU 친화) 경로의 **선처리(log-mel)만** Go로. RKNN/ASR·log-mel exact 비트일치는 여전히 유예.
+- **파라미터**: 자산에서 로드(하드코딩 금지) — patch=15600(0.975s; SED window 15360과 달라 내부 pad/trim), frame 400/step 160/fft 512/mel 64/frames 96/eps 1e-3.
+- **backend 2종**: `fft`(기본, 순수 Go radix-2 float64 FFT → magnitude float32; Python fft/pocketfft 참조, 고성능). `matmul`(참조/ONNX-exact, float32 rfft_const_t matmul; ONNX 그래프=RKNN ground truth). matmul의 rfft_const_t(~1MB)는 **미커밋**(WithRFFTConstT 주입, parity/디버그 전용).
+- **상수 자산(GD-021 방식)**: npz에서 추출한 `window.bin`(1.6KB)+`mel_weights.bin`(65.8KB)만 **커밋**(`internal/logmel/assets/`, sha256은 PROVENANCE.txt; npz==model.onnx initializer bit-identical 확인). go:embed로 로드. npz/rfft_const_t는 리포 미포함.
+- **tolerance 근거**: log-mel은 FFT 라운딩으로 bit-exact 불가 → tolerance 기반. **실측**: Go fft vs Python fft log-mel max|Δ|≈**1.2e-6**(tol 1e-4), Go matmul vs Python matmul≈**2.4e-7**(tol 1e-5). **정본 기준**: Go fft log-mel→CNN-only→class_scores가 Python 대비 max|Δ|≈**8.9e-7 ≤ 1e-4**(GD-009). 즉 fft backend가 충분히 정확하며 실시간 경로로 적합.
+- **성능(M1 Pro)**: full compute **0.58 ms/window**(RTF 0.0012), 스트리밍 fast-path **0.30 ms, 0 alloc**(RTF 0.0006, hop 정렬 시 head 재사용). 무할당 hot-path(scratch/더블버퍼).
+- **희소 mel 최적화**: mel_weights는 삼각 필터뱅크라 **97.2% 0**(mel bin당 평균 7 탭). dense matmul(257 탭) 대신 **nonzero 탭만 k 오름차순 순회** → mel 단계 지배 비용 제거, 전체 **~4.2× 가속**. 0 항 스킵은 부동소수 no-op이라 **결과 비트 동일**(golden diff 불변). FFT는 정확도 우선 float64 radix-2 유지(추가 여지: real-FFT ~2×·split-radix, 현재 RTF≪1이라 불필요).
+- **스코프**: 이번은 프론트엔드 라이브러리 + 골든/벤치. CNN-only ONNX wrapper(-tags onnx frontend→CNN)·RKNN는 후속(API만 맞춤).
+- 근거: [logmel] `Python/src/acu_sed/logmel_frontend.py`, go_porting_plan.md §C7·C9, [GD-011](decisions.md)·[GD-021](decisions.md), [validation_phase1.md](validation_phase1.md).
 
 ## GD-023 — 파일 리플레이 링 용량 + ComputeLevels 수치 노트
 - **Accepted (Phase 1 검증).** **파일 리플레이(FileSource)는 realtime 페이싱이 없어** 전체 오디오를 즉시 RingBuffer에 전달한다. 따라서 `ring_buffer_seconds < 파일 길이`면 링 overwrite → SED가 뒤처져 resync·초반 윈도우 스킵(무음 손실). **운영 요구: 파일 리플레이 시 ring ≥ 파일 길이**(또는 realtime 페이싱 — 후속/GD-013 범위). 하드닝: `FileSource.DurationSeconds()` + 러너가 ring 부족 시 경고 로그. (이식 로직 버그 아님 — 타이밍 특성.)

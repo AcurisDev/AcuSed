@@ -1,0 +1,14 @@
+[
+  {
+    "scenario": "exact_15600",
+    "input_samples": 15600,
+    "fft_vs_matmul_maxabs": 8.58306884765625e-06,
+    "dir": "go_port/testdata/logmel/exact_15600"
+  },
+  {
+    "scenario": "pad_8000",
+    "input_samples": 8000,
+    "fft_vs_matmul_maxabs": 4.172325134277344e-06,
+    "dir": "go_port/testdata/logmel/pad_8000"
+  }
+]

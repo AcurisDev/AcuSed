@@ -1,0 +1,6 @@
+log-mel 상수 자산 provenance (GD-021)
+source npz: yamnet_frontend_constants_16k_15600_96x64.npz
+  npz sha256: 46580f9a2aa4587f8a9ea4e73a621e9a06c8941a5de5476463f15b4388d652a9
+window.bin: float32[400] little-endian, sha256 a6d0b7833522e03110d60b53701c3d4af395085799da2dafb349ff527e6e1896
+mel_weights.bin: float32[257*64] row-major little-endian, sha256 9cbe6285d8ba3c31d1c29265bb37a65074f044870122427e7d29ff15219e1348
+생성: tools/logmel/gen_logmel_assets.py (Python 원본 import만).
