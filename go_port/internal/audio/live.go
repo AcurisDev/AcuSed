@@ -13,22 +13,24 @@ import (
 	"github.com/gen2brain/malgo"
 )
 
-// LiveSource는 miniaudio 캡처 소스다(sed.Source 구현).
+// LiveSource는 miniaudio 캡처 소스다(sed.Source + audio.ErrSource 구현).
 type LiveSource struct {
-	cfg  CaptureConfig
-	sink EventSink // 중간 디바이스 오류(언플러그 등) 승격용(nil 허용, GD-018 중립 이벤트)
+	cfg CaptureConfig
 
-	mu      sync.Mutex
-	ctx     *malgo.AllocatedContext
-	device  *malgo.Device
-	core    *captureCore
-	started bool
+	mu       sync.Mutex
+	ctx      *malgo.AllocatedContext
+	device   *malgo.Device
+	core     *captureCore // Start() 호출 간 유지 → stream_ts가 reopen 넘어 단조 증가(GD-028)
+	started  bool
+	stopping bool       // Stop()이 의도적으로 해제 중임을 표시 → onStop이 errCh로 오발행하지 않게
+	errCh    chan error // 현재 세션 전용, 예기치 않은 디바이스 중단 시 최대 1회 전달(GD-027)
 }
 
 var _ Source = (*LiveSource)(nil)
+var _ ErrSource = (*LiveSource)(nil)
 
-// NewLiveSource는 캡처 설정으로 LiveSource를 만든다. sink는 중간 오류(AUDIO_ERROR) 승격용(선택).
-func NewLiveSource(cfg CaptureConfig, sink EventSink) *LiveSource {
+// NewLiveSource는 캡처 설정으로 LiveSource를 만든다.
+func NewLiveSource(cfg CaptureConfig) *LiveSource {
 	if cfg.CaptureRateHz <= 0 {
 		cfg.CaptureRateHz = 48000
 	}
@@ -45,6 +47,7 @@ func NewLiveSource(cfg CaptureConfig, sink EventSink) *LiveSource {
 }
 
 // Start는 디바이스를 열고 캡처를 시작한다(비차단). 실패는 error(RunInput retry/backoff/AUDIO_FATAL이 흡수).
+// 재호출(reopen)이면 리샘플러 상태만 새로 만들고 stream_ts 누적 카운터는 이어간다(GD-028).
 func (s *LiveSource) Start(onBlock func(pcm []float32, ts float64)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -67,7 +70,12 @@ func (s *LiveSource) Start(onBlock func(pcm []float32, ts float64)) error {
 	}
 	dc.PeriodSizeInFrames = uint32(s.cfg.BlockSize)
 
-	s.core = newCaptureCore(s.cfg)
+	if s.core == nil {
+		s.core = newCaptureCore(s.cfg)
+	} else {
+		s.core.resetAdapter(s.cfg)
+	}
+	core := s.core
 	channels := s.cfg.Channels
 	isF32 := s.cfg.Dtype == "float32"
 
@@ -79,14 +87,30 @@ func (s *LiveSource) Start(onBlock func(pcm []float32, ts float64)) error {
 		}
 		if isF32 {
 			block := unsafe.Slice((*float32)(unsafe.Pointer(&in[0])), n)
-			s.core.feedFloat32(block, onBlock)
+			core.feedFloat32(block, onBlock)
 		} else {
 			block := unsafe.Slice((*int16)(unsafe.Pointer(&in[0])), n)
-			s.core.feedInt16(block, onBlock)
+			core.feedInt16(block, onBlock)
 		}
 	}
 
-	dev, err := malgo.InitDevice(ctx.Context, dc, malgo.DeviceCallbacks{Data: onData})
+	errCh := make(chan error, 1)
+	// onStop: malgo가 디바이스 중단 시 호출(의도적 Stop()과 디바이스 상실 모두 포함).
+	// s.stopping이 true면 우리 Stop()이 부른 것이니 무시, 아니면 예기치 않은 상실로 승격.
+	onStop := func() {
+		s.mu.Lock()
+		unexpected := !s.stopping
+		s.mu.Unlock()
+		if unexpected {
+			device := s.cfg.Device
+			select {
+			case errCh <- fmt.Errorf("audio: device stopped unexpectedly (device=%q)", device):
+			default:
+			}
+		}
+	}
+
+	dev, err := malgo.InitDevice(ctx.Context, dc, malgo.DeviceCallbacks{Data: onData, Stop: onStop})
 	if err != nil {
 		ctx.Uninit()
 		ctx.Free()
@@ -101,27 +125,42 @@ func (s *LiveSource) Start(onBlock func(pcm []float32, ts float64)) error {
 
 	s.ctx = ctx
 	s.device = dev
+	s.errCh = errCh
+	s.stopping = false
 	s.started = true
 	return nil
+}
+
+// Err는 audio.ErrSource를 구현한다: 현재 세션에서 예기치 않은 디바이스 중단(언플러그 등)을
+// RunInput의 재시도 루프로 전달한다(GD-027).
+func (s *LiveSource) Err() <-chan error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.errCh
 }
 
 // Stop은 캡처를 멈추고 디바이스를 해제한다.
 func (s *LiveSource) Stop() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.started {
+		s.mu.Unlock()
 		return nil
 	}
-	if s.device != nil {
-		_ = s.device.Stop()
-		s.device.Uninit()
-		s.device = nil
-	}
-	if s.ctx != nil {
-		s.ctx.Uninit()
-		s.ctx.Free()
-		s.ctx = nil
-	}
+	s.stopping = true // onStop이 이 해제를 예기치 않은 중단으로 오인하지 않게
+	dev := s.device
+	ctx := s.ctx
+	s.device = nil
+	s.ctx = nil
 	s.started = false
+	s.mu.Unlock()
+
+	if dev != nil {
+		_ = dev.Stop()
+		dev.Uninit()
+	}
+	if ctx != nil {
+		ctx.Uninit()
+		ctx.Free()
+	}
 	return nil
 }

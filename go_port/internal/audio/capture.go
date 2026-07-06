@@ -111,6 +111,14 @@ func newCaptureCore(cfg CaptureConfig) *captureCore {
 	return &captureCore{adapter: NewCaptureAdapter(cfg)}
 }
 
+// resetAdapter는 리샘플러/적응기 상태만 새로 만들고 outSamples(누적 stream_ts 카운터)는
+// 그대로 둔다. 디바이스 reopen(예: USB 재열거) 후에도 stream_ts가 단조 증가하도록
+// 유지하기 위함 — 다운타임을 벽시계 gap으로 채우지 않고, 불연속은 AUDIO_ERROR 이벤트로만
+// 표시한다(GD-028).
+func (c *captureCore) resetAdapter(cfg CaptureConfig) {
+	c.adapter = NewCaptureAdapter(cfg)
+}
+
 // feedInt16은 int16 디바이스 블록을 적응해 onBlock으로 넘긴다.
 func (c *captureCore) feedInt16(block []int16, onBlock func(pcm []float32, ts float64)) {
 	c.emit(c.adapter.ProcessInt16(block), onBlock)

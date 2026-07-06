@@ -43,6 +43,24 @@
 
 ---
 
+## 2026-07-06 — LiveSource 디바이스 오류 복원력 하드닝 (GD-027/028)
+
+- **성격**: 실시간 mic 캡처(LiveSource, 위 항목) 후속 하드닝 — 캡처 **중간** 디바이스 분리(USB 언플러그 등)를 crash 없이 흡수. 결정: [decisions.md](decisions.md) GD-027·GD-028.
+- **대상**: `internal/audio`(`source.go`의 `ErrSource`, `input.go`의 `RunInput`/`waitRunning`/`RetryPolicy.ResetAfter`, `capture.go`의 `captureCore.resetAdapter`, `live.go`의 malgo Stop 콜백 연결), `cmd/acu-sed-smoke`(`source_live.go` 시그니처 갱신).
+- **한 일**:
+  - **A. ErrSource(순수 Go, tag 무관)**: `Source`의 선택적 확장 `Err() <-chan error`. 구현하는 소스는 `RunInput`이 실행 중에도 이 채널을 ctx.Done()과 함께 select — 전달되는 오류를 **Start() 실패와 동일한 경로**(AUDIO_ERROR emit → attempts++ → MaxRetries 초과 시 AUDIO_FATAL, 아니면 backoff 후 Start() 재호출로 reopen)로 흡수한다. 미구현 소스(FileSource 등)는 기존과 동일(ctx 취소까지 실행) — 회귀 없음.
+  - **B. sustained 성공 리셋**: `RetryPolicy.ResetAfter`(신규, Go 전용, 0=비활성, 기본 30s) 이상 실패 없이 실행되면 연속 실패 카운터를 0으로 리셋(`waitRunning` 내부 1회성 타이머). 시간당 1회 수준의 드문 분리가 누적되어 FATAL로 이어지지 않게.
+  - **C. LiveSource(tag live)**: malgo `DeviceCallbacks.Stop`(디바이스 정지 시 항상 호출)을 `errCh`에 연결하되 `stopping` 플래그로 의도적 `Stop()` 호출과 하드웨어 상실을 구분. reopen 시 `captureCore.resetAdapter()`로 리샘플러 상태만 재생성하고 **stream_ts 누적 카운터(outSamples)는 보존**(GD-028) — reopen 넘어 단조 증가, 불연속은 AUDIO_ERROR로만 표시.
+  - **D.** `source_live.go`: 미사용이던 `NewLiveSource`의 `sink EventSink` 파라미터(죽은 코드, 아무 효과 없었음) 제거 — ErrSource/errCh 경로가 그 역할을 대체.
+- **파일**: `internal/audio/{source,input,capture,live}.go` + `{input,capture}_test.go`, `cmd/acu-sed-smoke/source_live.go`.
+- **검증**: 기본 게이트(CGO-free) `-race` green, `-count=10` 안정. `-tags live`, `-tags 'onnx live'` 빌드 OK.
+  - **stub Source(`scriptedSource`, 순수 Go)**: 중간 실패(N블록 후 errCh) → AUDIO_ERROR(attempt/error detail) → backoff → `Start()` 재호출(reopen) → 재개 확인. sustained 정상(ResetAfter 경과) 후 실패 카운터 리셋 — MaxRetries=3에서 총 3회 실패(2연속+리셋 후 1회)에도 AUDIO_FATAL 미발생 확인(리셋 없으면 즉시 FATAL해 회귀를 정확히 잡아냄). 연속(리셋 없이) MaxRetries 초과 → AUDIO_FATAL 정확히 1회 + 종료 + reopen 없음. 반복 20회 후 goroutine 수 기준선 복귀(누수 없음, `-race`).
+  - **단위(시간 의존 최소화)**: `backoff()` 지수 증가 + 5s cap 경계, `waitRunning` sustained 리셋 1회성·errCh 오류 반환·ctx 취소 반환.
+  - **stream_ts 연속성(tag 무관)**: `captureCore.resetAdapter` 호출 전후 `outSamples` 보존 + 이후 블록 ts가 이전 누적 기준으로 이어짐(0으로 안 돌아감) 확인.
+  - **실기 스모크(수동, tag live)**: 범위 밖(CI 제외) — 실제 mic 언플러그/재연결 테스트는 문서화만, 하드웨어 없이 stub으로 핵심 계약 검증.
+- **결정/노트**: GD-027(ErrSource + 통합 retry 경로 + sustained 리셋), GD-028(stream_ts reopen 연속성). Python/src 무수정(원본에 이 경로 자체가 없음 — audio_input_thread.py는 mid-capture 실패를 다루지 않아 순수 Go 전용 하드닝). 대용량 자산 미추적.
+- **다음(후속)**: RKNN FP16 백엔드, 크로스컴파일(타깃 CC + miniaudio/libonnxruntime). 실기 언플러그 스모크(수동/tag live, 문서화만).
+
 ## 2026-07-06 — 실시간 mic 캡처(LiveSource) + 캡처 경계 적응 (GD-013)
 
 - **성격**: 파일 리플레이 밖 실사용 입력(실시간 mic). 캡처 경계에서 디바이스 포맷을 엔진 고정(16k mono float32)으로 흡수. 결정: [decisions.md](decisions.md) GD-013·GD-026.

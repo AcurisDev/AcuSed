@@ -12,5 +12,5 @@ func newLiveSource(spec captureSpec) (audio.Source, error) {
 		Channels:      spec.Channels,
 		Dtype:         spec.Dtype,
 		BlockSize:     spec.BlockSize,
-	}, nil), nil // sink=nil: 중간 오류 승격은 후속(Start 실패는 RunInput retry가 흡수)
+	}), nil // 중간 디바이스 분리는 LiveSource.Err()를 통해 RunInput retry/reopen이 흡수(GD-027)
 }

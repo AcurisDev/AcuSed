@@ -85,6 +85,49 @@ func TestCaptureCoreStreamTs(t *testing.T) {
 	}
 }
 
+// resetAdapter는 리샘플러 상태만 새로 만들고 stream_ts 누적 카운터(outSamples)는 보존해야
+// 한다 — 디바이스 reopen(언플러그→재연결) 후에도 stream_ts가 0으로 되돌아가지 않고 단조
+// 증가해야 한다(GD-028).
+func TestCaptureCoreResetAdapterPreservesStreamTs(t *testing.T) {
+	cfg := CaptureConfig{CaptureRateHz: 48000, Channels: 2, Dtype: "int16"}
+	c := newCaptureCore(cfg)
+	blockFrames := 4800 // 0.1s @48k
+	mk := func() []int16 {
+		b := make([]int16, blockFrames*2)
+		for i := range b {
+			b[i] = 100
+		}
+		return b
+	}
+
+	var tss []float64
+	onBlock := func(pcm []float32, ts float64) { tss = append(tss, ts) }
+
+	c.feedInt16(mk(), onBlock) // 세션1 블록1
+	c.feedInt16(mk(), onBlock) // 세션1 블록2
+	beforeReopen := c.outSamples
+
+	c.resetAdapter(cfg) // 디바이스 reopen 시뮬레이션(리샘플러 상태만 새로)
+	if c.outSamples != beforeReopen {
+		t.Fatalf("resetAdapter가 outSamples를 리셋함: got %d, want %d(보존)", c.outSamples, beforeReopen)
+	}
+
+	c.feedInt16(mk(), onBlock) // reopen 이후 블록
+
+	if len(tss) != 3 {
+		t.Fatalf("blocks = %d, want 3", len(tss))
+	}
+	for i := 1; i < len(tss); i++ {
+		if tss[i] <= tss[i-1] {
+			t.Fatalf("stream_ts not monotonic across reopen: %v", tss)
+		}
+	}
+	wantTs := float64(beforeReopen) / float64(EngineSampleRate)
+	if math.Abs(tss[2]-wantTs) > 1e-9 {
+		t.Fatalf("post-reopen ts = %v, want %v (continuity, not reset to 0)", tss[2], wantTs)
+	}
+}
+
 // 합성 디바이스 소스(하드웨어 없음): 48k 스테레오 int16 → RunInput → RingBuffer(16k mono).
 type syntheticCaptureSource struct {
 	core   *captureCore

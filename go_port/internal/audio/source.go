@@ -17,6 +17,18 @@ type Source interface {
 	Stop() error
 }
 
+// ErrSource는 Start() 성공 이후에도 비동기로 실패할 수 있는 소스를 위한 선택적 확장이다
+// (예: 캡처 도중 USB 마이크 분리, GD-027). 소스가 이를 구현하면 RunInput은 실행 중에도
+// Err() 채널을 함께 select해, 전달된 오류를 Start() 실패와 **동일한 경로**(AUDIO_ERROR·
+// backoff·Start() 재호출로 reopen)로 흡수한다. 구현하지 않는 소스(FileSource 등)는
+// 기존과 동일하게 ctx 취소까지만 실행된다.
+type ErrSource interface {
+	Source
+	// Err는 현재 Start() 세션에 대한 채널을 반환한다. 소스가 스스로(Stop() 호출이 아니게)
+	// 멈추면 채널로 오류를 최대 1회 전달한다. Start()가 성공할 때마다 새 채널이어야 한다.
+	Err() <-chan error
+}
+
 // FileSource는 WAV 리플레이 소스다(순수 Go, 결정적 — 테스트/개발 주력).
 // 캡처 경계에서 downmix(→mono) + dtype(int16/float32→float32 [-1,1]) 적응을 마친
 // mono 샘플을 blockSize 청크로 전달한다. stream_ts는 누적 샘플수/sr(샘플카운트 기반, 결정적).

@@ -34,6 +34,8 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-024 | log-mel 프론트엔드 pure-Go 이식(유예 부분해제); backend fft(기본)/matmul(참조); 상수 자산·tolerance 근거 | Accepted |
 | GD-025 | CNN-only(logmel→CNN) ONNX 백엔드(logmel-onnx); fp32 정본 parity·입력 rank 자동배치·fp16은 RKNN 후속 | Accepted |
 | GD-026 | 캡처 경계 적응(resample 안티앨리어싱+downmix+dtype, 순수 Go); stream_ts=출력 샘플카운트; 캡처 config 분리 | Accepted |
+| GD-027 | 캡처 중간 디바이스 분리 복원력: ErrSource(선택적 확장)로 기존 RunInput retry/AUDIO_FATAL 경로에 흡수, sustained 성공 시 연속 실패 카운터 리셋 | Accepted |
+| GD-028 | stream_ts는 LiveSource reopen 넘어 단조 증가(누적 샘플카운터 보존, 리샘플러 상태만 재생성); 불연속은 AUDIO_ERROR로만 표시 | Accepted |
 
 ---
 
@@ -161,6 +163,18 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **LiveSource**: `Source` 구현. 캡처 콜백은 non-blocking(적응 후 onBlock=RingBuffer.Append; 복사·논블록). 디바이스 open 실패는 Start error → 기존 RunInput retry/backoff/AUDIO_FATAL(M5)이 흡수. 중간 분리(언플러그) 승격은 후속(sink 배선).
 - **실기 검증(mac CoreAudio)**: `-tags live`로 실제 mic 캡처 성공 — 48k int16 mono → 16k 적응 → SED → detect(yamnet_scores 발행), 실시간 캡처 타이밍이 구동. `-tags 'onnx live'`로 **mic→logmel-onnx→CNN→detect** 풀 경로도 실동작. THREAD_DIED 없음. (비결정적이라 CI 제외, 수동/tag 게이트.)
 - 근거: go_porting_plan.md §C9, [GD-012](decisions.md)·[GD-026](decisions.md).
+
+## GD-027 — 캡처 중간 디바이스 분리 복원력
+- **Accepted.** 기존 `RunInput`(M5)은 `source.Start()` **최초** 실패만 retry/backoff/AUDIO_FATAL로 흡수했고, **캡처 도중** 디바이스가 사라지는 경우(USB 언플러그 등)는 대응 경로가 없었다(Start 성공 후 ctx.Done()만 대기). 이를 흡수하기 위해 `audio.ErrSource`(선택적 `Source` 확장, `Err() <-chan error`)를 추가했다: 소스가 구현하면 `RunInput`이 실행 중에도 이 채널을 함께 select해, 전달되는 오류를 **Start() 실패와 완전히 동일한 경로**(AUDIO_ERROR emit → attempts++ → MaxRetries 초과 시 AUDIO_FATAL, 아니면 backoff 후 `Start()` 재호출로 reopen)로 처리한다. 미구현 소스(FileSource 등)는 기존과 동일하게 ctx 취소까지만 실행 — 동작 변화 없음.
+- **연속 실패 카운터 리셋**: `RetryPolicy.ResetAfter`(신규 필드, Python 원본에 없는 Go 확장, 0=비활성)만큼 소스가 실패 없이 계속 실행되면 `attempts`를 0으로 리셋한다(`waitRunning` 내부 1회성 타이머). 장시간 서비스에서 드문드문(예: 시간당 1회) 튀는 분리가 누적되어 AUDIO_FATAL로 이어지지 않게 하기 위함. `DefaultRetryPolicy()`는 `ResetAfter=30s`.
+- **LiveSource(tag live) 연결**: malgo `DeviceCallbacks.Stop`(디바이스가 멈추면 항상 호출 — 의도적 Stop()과 하드웨어 상실 모두 포함)을 `errCh`에 연결하되, `LiveSource.Stop()`이 스스로 부른 것이면(`stopping` 플래그) 억제해 정상 종료와 구분한다.
+- **재시도/backoff/이벤트/카운터 로직은 tag 무관**(`waitRunning`/`RunInput`은 순수 Go, malgo 없이 stub `ErrSource`로 단위 테스트 가능 — `scriptedSource`). malgo 특유부(`onStop` 콜백 배선)만 tag `live`.
+- 근거: audio_input_thread.py(원본엔 이 경로 자체가 없음 — Go 전용 하드닝), [GD-013](decisions.md)·[GD-018](decisions.md).
+
+## GD-028 — stream_ts는 LiveSource reopen 넘어 단조 증가
+- **Accepted.** GD-026에서 stream_ts를 "출력(16k) 샘플카운트 누적"으로 정했다(`captureCore.outSamples`). 중간 분리 후 reopen 시 이 카운터를 **그대로 보존**한다 — `LiveSource.core`를 Start() 호출 간 유지하고, reopen 시 `captureCore.resetAdapter()`로 **리샘플러(Adapter) 상태만** 새로 만든다(디바이스가 바뀌었을 수 있어 이전 필터 히스토리를 이어 쓰면 안 됨). `outSamples`를 리셋하거나 다운타임을 벽시계 gap으로 채우지 않는다 — 대신 불연속은 그 순간 발행되는 AUDIO_ERROR 이벤트로만 표시된다. 최초 Start()는 `core == nil`이라 새로 만든다(카운터 0에서 시작).
+- **왜**: RingBuffer/SED/detect의 시간축은 전부 stream_ts 기반(누적, 단조 증가 전제) — reopen 때마다 0으로 되돌리면 그 구간에서 ts 역행·중복이 생겨 다운스트림 계약이 깨진다. 벽시계 기반으로 다운타임을 메우는 대안은 실시간성 없는 결정적 카운터 원칙(GD-026)과 상충해 배제.
+- 근거: [GD-026](decisions.md), [GD-027](decisions.md).
 
 ## GD-026 — 캡처 경계 적응 + stream_ts + config 분리
 - **Accepted.** 디바이스 실제 포맷(48k/스테레오/int16 등)을 **audio 캡처 경계에서 흡수**해 엔진(16k mono float32 고정)에 새어들지 않게 한다(GD-005/§C9). 세 변환은 **순수 Go(tag 무관, 핵심 테스트 자산)**:
