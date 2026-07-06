@@ -18,6 +18,15 @@ type modelSpec struct {
 	SampleRateHz       int
 }
 
+// captureSpec은 live source factory 입력이다.
+type captureSpec struct {
+	Device        string
+	CaptureRateHz int
+	Channels      int
+	Dtype         string
+	BlockSize     int
+}
+
 // newModel은 backend를 선택해 sed.Model을 만든다.
 // onnx/logmel-onnx는 build tag `onnx`에서만 지원(newOnnxModel/newLogMelOnnxModel이 tag별로 분리).
 func newModel(spec modelSpec) (sed.Model, error) {

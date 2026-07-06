@@ -173,7 +173,12 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 }
 
 func main() {
-	wavPath := flag.String("wav", "", "input WAV file (16kHz mono/stereo, PCM16 or float32)")
+	source := flag.String("source", "file", "input source: file (WAV replay) | live (mic capture, needs -tags live)")
+	wavPath := flag.String("wav", "", "input WAV file (16kHz mono/stereo, PCM16 or float32) — source=file")
+	device := flag.String("device", "", "capture device id/name (source=live; empty=default)")
+	captureRate := flag.Int("capture-rate", 48000, "capture sample rate (source=live; resampled to 16k)")
+	captureChannels := flag.Int("capture-channels", 1, "capture channels (source=live; downmixed to mono)")
+	captureDtype := flag.String("capture-dtype", "int16", "capture dtype: int16 | float32 (source=live)")
 	backend := flag.String("backend", "dummy", "SED backend: dummy | onnx | logmel-onnx (onnx/logmel-onnx need -tags onnx)")
 	modelPath := flag.String("model", "", "ONNX model path (backend=onnx: waveform / logmel-onnx: CNN-only)")
 	classMap := flag.String("class-map", "", "class map CSV path (backend=onnx)")
@@ -187,10 +192,6 @@ func main() {
 	outPath := flag.String("out", "", "write events as JSONL to this file (default: log)")
 	timeout := flag.Duration("timeout", 30*time.Second, "safety timeout")
 	flag.Parse()
-
-	if *wavPath == "" {
-		log.Fatal("acu-sed-smoke: -wav is required")
-	}
 
 	settings := config.Default()
 	if *ringSeconds > 0 {
@@ -219,15 +220,33 @@ func main() {
 		}
 	}
 
-	src, err := audio.NewFileSourceFromWAV(*wavPath, settings.AudioSampleRateHz, *blockSize)
-	if err != nil {
-		log.Fatalf("acu-sed-smoke: %v", err)
-	}
-	// 파일 리플레이는 realtime 페이싱이 없어 즉시 링을 채운다 → ring < 파일길이면 오버플로로
-	// 초반 오디오가 유실되고 SED가 resync·윈도우 스킵을 한다. 경고로 surface(강제 종료 아님).
-	if dur := src.DurationSeconds(); settings.RingBufferSeconds < dur {
-		log.Printf("acu-sed-smoke: WARNING ring-buffer-seconds=%.1f < wav duration=%.1f — 초반 오디오 유실/윈도우 스킵 가능. --ring-buffer-seconds를 %.0f 이상으로.",
-			settings.RingBufferSeconds, dur, dur+1)
+	// 입력 소스 선택: file(WAV 리플레이) 또는 live(mic 캡처, -tags live).
+	var src audio.Source
+	if *source == "live" {
+		src, err = newLiveSource(captureSpec{
+			Device: *device, CaptureRateHz: *captureRate, Channels: *captureChannels,
+			Dtype: *captureDtype, BlockSize: *blockSize,
+		})
+		if err != nil {
+			log.Fatalf("acu-sed-smoke: live source: %v", err)
+		}
+		log.Printf("acu-sed-smoke: live capture rate=%d ch=%d dtype=%s → 16k mono (실시간 캡처 타이밍이 구동)",
+			*captureRate, *captureChannels, *captureDtype)
+	} else {
+		if *wavPath == "" {
+			log.Fatal("acu-sed-smoke: -wav is required for source=file")
+		}
+		fsrc, ferr := audio.NewFileSourceFromWAV(*wavPath, settings.AudioSampleRateHz, *blockSize)
+		if ferr != nil {
+			log.Fatalf("acu-sed-smoke: %v", ferr)
+		}
+		// 파일 리플레이는 realtime 페이싱이 없어 즉시 링을 채운다 → ring < 파일길이면 오버플로로
+		// 초반 오디오가 유실되고 SED가 resync·윈도우 스킵을 한다. 경고로 surface(강제 종료 아님).
+		if dur := fsrc.DurationSeconds(); settings.RingBufferSeconds < dur {
+			log.Printf("acu-sed-smoke: WARNING ring-buffer-seconds=%.1f < wav duration=%.1f — 초반 오디오 유실/윈도우 스킵 가능. --ring-buffer-seconds를 %.0f 이상으로.",
+				settings.RingBufferSeconds, dur, dur+1)
+		}
+		src = fsrc
 	}
 
 	// 이벤트 sink: --out JSONL 또는 로그.

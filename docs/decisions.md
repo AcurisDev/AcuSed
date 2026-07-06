@@ -20,7 +20,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-010 | detect 골든 생성 방식 | Accepted |
 | GD-011 | 기준 백엔드 = waveform-input ONNX CPU, 나머지 유예 | Accepted |
 | GD-012 | ONNX Go 바인딩 = onnxruntime_go(CGO), build tag 격리 | Accepted |
-| GD-013 | 라이브 오디오 캡처 라이브러리 | Pending |
+| GD-013 | 라이브 오디오 캡처 라이브러리 = malgo(miniaudio, CGO), build tag `live` 격리 | Accepted |
 | GD-014 | detect 순회 순서 = config 정의 순서 슬라이스(부동소수 SUM parity) | Accepted |
 | GD-015 | detect 반올림: ts는 math.Round, decay_hold는 RoundToEven(Python round 대응) | Accepted |
 | GD-016 | detect 골든에 보조 메커니즘 시나리오 추가(생성기 확장) | Accepted |
@@ -33,6 +33,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-023 | 파일 리플레이는 ring≥파일길이 요구(경고 추가); ComputeLevels rms는 numpy와 ~1e-6 차(허용오차 내) | Accepted |
 | GD-024 | log-mel 프론트엔드 pure-Go 이식(유예 부분해제); backend fft(기본)/matmul(참조); 상수 자산·tolerance 근거 | Accepted |
 | GD-025 | CNN-only(logmel→CNN) ONNX 백엔드(logmel-onnx); fp32 정본 parity·입력 rank 자동배치·fp16은 RKNN 후속 | Accepted |
+| GD-026 | 캡처 경계 적응(resample 안티앨리어싱+downmix+dtype, 순수 Go); stream_ts=출력 샘플카운트; 캡처 config 분리 | Accepted |
 
 ---
 
@@ -106,8 +107,8 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - 근거: go_porting_plan.md §C8, GD-007.
 
 ## GD-019 — FileSource 포맷 적응 정책
-- **Accepted.** FileSource는 **WAV sample_rate가 엔진 sample_rate와 일치**해야 한다(다르면 `NewFileSourceFromWAV` 에러). **resample은 Phase 1 유예**(순수 Go 최소 구현 유지, CGO 금지). 단 **downmix(다채널→mono 평균)와 dtype(PCM int16·IEEE float32 → float32 [-1,1]) 적응은 캡처 경계에서 수행**(엔진 밖, §C9). stream_ts는 누적 샘플수/sr로 주입(결정적, wall-clock 미사용). LiveSource·resample은 GD-013과 함께 후속.
-- 근거: go_porting_plan.md §C9, GD-005.
+- **Accepted (resample은 GD-026에서 해제).** FileSource는 **WAV sample_rate가 엔진 sample_rate와 일치**해야 한다(다르면 `NewFileSourceFromWAV` 에러). FileSource 자체는 downmix(다채널→mono)+dtype(int16·float32→float32 [-1,1])만 하고 **resample은 하지 않는다**(파일은 오프라인 변환 권장). **LiveSource(라이브 캡처)는 resample 필요** → GD-026에서 순수 Go 안티앨리어싱 리샘플러로 해제. stream_ts는 누적 샘플수/sr로 주입(결정적, wall-clock 미사용).
+- 근거: go_porting_plan.md §C9, GD-005, [GD-026](decisions.md).
 
 ## GD-020 — 조립/종료 방식
 - **Accepted.** `Build`는 리소스 생성만. 배선·실행은 `cmd`의 얇은 `runPipeline`에서: 방향 명시 없이(내부 큐) FileSource→input→RingBuffer→sed.Run(DummyModel)→sed_score 소비자, SystemBus 소비자를 `rt.Runner`로 기동. `Runner.Go`는 `defer recover()`로 panic→THREAD_DIED 승격(crash 금지). 종료는 `context.WithCancel` 전파 + `Runner.Wait()`(WaitGroup) 합류. Supervisor 미구현이라 이벤트 소비자는 로그/카운트 최소만(과설계 금지).
@@ -155,6 +156,17 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **크로스컴파일 주의**: CGO라 `GOOS=linux GOARCH=amd64|arm64` 빌드 시 **타깃 C 크로스툴체인(`CC=`)** + 타깃 `libonnxruntime` 필요. 순수 Go 경로(tag 없음)는 종전대로 크로스컴파일 무부담. 오프라인 빌드는 `GOTOOLCHAIN=local` 고려.
 - 근거: go_porting_plan.md §6·§C7, [GD-011](decisions.md), [GD-021](decisions.md).
 
-## GD-013 — 라이브 오디오 캡처 라이브러리 *(Pending)*
-- **Pending.** `malgo`(miniaudio) vs `portaudio` 등. 대개 CGO → 크로스컴파일 영향(GD-012와 함께 판단). Phase 1은 파일 리플레이(`FileSource`, 순수 Go)로 진행 가능해 보류 가능.
-- 근거: go_porting_plan.md §C9.
+## GD-013 — 라이브 오디오 캡처 라이브러리
+- **Accepted.** `github.com/gen2brain/malgo`(miniaudio 바인딩) 채택. 근거: 단일 C 소스로 **크로스플랫폼**(mac CoreAudio / Linux ALSA·PulseAudio / Windows) — portaudio보다 의존성 단순, cgo 빌드 용이. CGO라 **build tag `live`로 격리**(tag 없으면 LiveSource 미포함, FileSource만 = 기본 CGO-free green). 크로스컴파일 시 타깃 C 툴체인 필요(GD-012 ONNX와 동일 제약).
+- **LiveSource**: `Source` 구현. 캡처 콜백은 non-blocking(적응 후 onBlock=RingBuffer.Append; 복사·논블록). 디바이스 open 실패는 Start error → 기존 RunInput retry/backoff/AUDIO_FATAL(M5)이 흡수. 중간 분리(언플러그) 승격은 후속(sink 배선).
+- **실기 검증(mac CoreAudio)**: `-tags live`로 실제 mic 캡처 성공 — 48k int16 mono → 16k 적응 → SED → detect(yamnet_scores 발행), 실시간 캡처 타이밍이 구동. `-tags 'onnx live'`로 **mic→logmel-onnx→CNN→detect** 풀 경로도 실동작. THREAD_DIED 없음. (비결정적이라 CI 제외, 수동/tag 게이트.)
+- 근거: go_porting_plan.md §C9, [GD-012](decisions.md)·[GD-026](decisions.md).
+
+## GD-026 — 캡처 경계 적응 + stream_ts + config 분리
+- **Accepted.** 디바이스 실제 포맷(48k/스테레오/int16 등)을 **audio 캡처 경계에서 흡수**해 엔진(16k mono float32 고정)에 새어들지 않게 한다(GD-005/§C9). 세 변환은 **순수 Go(tag 무관, 핵심 테스트 자산)**:
+  - **resample**: 유리수 폴리페이즈 FIR(`Resampler`), **Kaiser windowed-sinc 안티앨리어싱**(기본 32탭/phase, β=8.6). 안티앨리어싱은 SED 정확도 직결(에일리어싱이 8k 이하로 접혀 오분류). 실측: 통과대역 완벽 보존, 14kHz(>8k Nyquist) **93dB 감쇠**. 스트리밍(블록 간 history) == 단발 비트 동일. 48k→16k 정수 3:1, 44.1k→16k 유리수 160:441 등 처리. 품질/지연 트레이드: 탭 수↑ = 감쇠↑·지연↑(group delay ~ P/2).
+  - **downmix**(다채널→mono 평균), **dtype**(int16→/32768, IEEE float32 통과).
+- **stream_ts = 출력(16k) 샘플카운트/16000**: wall-clock 드리프트/지터를 피하고 RingBuffer 타임라인과 정합(누적 출력 프레임 기반, 결정적).
+- **캡처 config 분리**: `CaptureConfig`(device/capture_rate/channels/dtype/block_size/resample 품질)를 엔진 `Settings`와 **분리** — 플랫폼/배포별 교체(§C9). `--source file|live` + `--capture-*` 플래그.
+- **공유 코어**: `captureCore`(적응+stream_ts)를 LiveSource(tag live)와 합성 디바이스 소스(테스트)가 공유 → 하드웨어 없이 통합 테스트.
+- 근거: go_porting_plan.md §C9, GD-005·GD-019.

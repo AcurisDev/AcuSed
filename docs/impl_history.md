@@ -43,6 +43,25 @@
 
 ---
 
+## 2026-07-06 — 실시간 mic 캡처(LiveSource) + 캡처 경계 적응 (GD-013)
+
+- **성격**: 파일 리플레이 밖 실사용 입력(실시간 mic). 캡처 경계에서 디바이스 포맷을 엔진 고정(16k mono float32)으로 흡수. 결정: [decisions.md](decisions.md) GD-013·GD-026.
+- **대상**: `internal/audio`(Resampler·Adapter·captureCore 순수 Go, LiveSource tag live), `cmd/acu-sed-smoke`(--source).
+- **한 일**:
+  - **A. 캡처 라이브러리(GD-013)**: `github.com/gen2brain/malgo`(miniaudio, 크로스플랫폼 단일 C) 확정, build tag `live` 격리.
+  - **B. 적응 레이어(순수 Go, tag 무관 — 핵심 자산)**: `Resampler`(유리수 폴리페이즈 FIR + **Kaiser windowed-sinc 안티앨리어싱**, 48k/44.1k→16k), `Adapter`(dtype int16→float32·downmix→mono·resample), `captureCore`(적응 + stream_ts).
+  - **C. LiveSource(tag live, CGO)**: malgo 캡처 콜백(non-blocking) → captureCore → onBlock(16k mono). 디바이스 open 실패는 Start error → RunInput retry/AUDIO_FATAL(M5) 흡수.
+  - **D. 러너**: `--source file|live` + `--capture-rate/-channels/-dtype/-device`. tag 없이 live 지정 시 명확한 에러.
+- **파일**: `internal/audio/{resample,capture,live}.go` + `{resample,capture}_test.go`, `cmd/acu-sed-smoke/{source_live,source_nolive}.go` + main/backend 갱신. go.mod에 malgo.
+- **검증**: 기본 게이트 CGO-free 9패키지 `-race` green.
+  - 리샘플러(순수 Go 유닛): 통과대역 완벽 보존, **14kHz(>8k Nyquist) 93dB 안티앨리어싱 감쇠**, 스트리밍==단발 비트 동일, 비율/길이/DC gain/identity.
+  - 적응: int16 스케일링, downmix, 48k 스테레오 int16→16k mono 체인, stream_ts=출력 샘플카운트 단조.
+  - 통합(하드웨어 없음): 합성 48k 스테레오 int16 소스 → RunInput → RingBuffer(16k mono 적재) → ctx 취소 합류(-race).
+  - **실기 스모크(mac CoreAudio, tag live)**: 실제 mic 캡처 성공 — dummy: sed_score 6, 실시간 캡처 타이밍 구동. `-tags 'onnx live'`로 **mic→logmel-onnx→CNN→detect** 풀 경로 실동작(sed_score 10, THREAD_DIED 없음). (비결정적 → CI 제외.)
+  - tag 빌드: `-tags live`, `-tags 'onnx live'` 둘 다 OK.
+- **결정/노트**: GD-013(malgo Accepted), GD-019 갱신(resample 해제→GD-026), GD-026(적응·stream_ts·config 분리). Python/src 무수정.
+- **다음(후속)**: 중간 디바이스 분리(언플러그)→AUDIO_ERROR 승격+reopen, RKNN FP16 백엔드, 크로스컴파일(타깃 CC + miniaudio/libonnxruntime).
+
 ## 2026-07-06 — CNN-only(logmel→CNN) ONNX 백엔드 이식·배선
 
 - **성격**: log-mel 프론트엔드(internal/logmel)를 소비하는 CNN-only ONNX 백엔드 + 러너 배선. RKNN FP16 실배포의 parity 앵커. 결정: [decisions.md](decisions.md) GD-025.
