@@ -32,6 +32,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-022 | detect 스테이지=internal/detect.RunStage(rt 소비), event_output=다타입 Queue[msg.Message], backend factory tag 격리 | Accepted |
 | GD-023 | 파일 리플레이는 ring≥파일길이 요구(경고 추가); ComputeLevels rms는 numpy와 ~1e-6 차(허용오차 내) | Accepted |
 | GD-024 | log-mel 프론트엔드 pure-Go 이식(유예 부분해제); backend fft(기본)/matmul(참조); 상수 자산·tolerance 근거 | Accepted |
+| GD-025 | CNN-only(logmel→CNN) ONNX 백엔드(logmel-onnx); fp32 정본 parity·입력 rank 자동배치·fp16은 RKNN 후속 | Accepted |
 
 ---
 
@@ -115,6 +116,16 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 ## GD-021 — ONNX 모델 경로/자산 관리
 - **Accepted.** 모델 가중치는 **리포에 넣지 않는다**(`.gitignore`가 `Python/src/models/*.onnx` 제외). `go:embed` **금지**(대용량·라이선스·drift). config의 `model_path`/`class_map_path`로 **런타임 경로 로딩**. Phase 1은 기존 `Python/src/models/`를 그대로 가리켜 Python 골든과 **동일 가중치** 사용(drift 방지). 골든 fixture(`testdata/sed_onnx/`)는 결정적 합성 16k mono 입력 + 기대 class_scores만 커밋하고, 사용한 **모델 파일명 + sha256**을 `config.json`에 기록해 재현자가 동일 파일을 쓰게 한다. ORT 공유 라이브러리 경로는 env `ORT_DYLIB_PATH`.
 - 근거: CLAUDE.md 자산 규칙, [GD-012](decisions.md).
+
+## GD-025 — CNN-only(logmel→CNN) ONNX 백엔드
+- **Accepted.** `OnnxYamnetLogMelSedModel`를 `internal/sed/onnx` `LogMelOnnxModel`(sed.Model, tag onnx)로 이식. 경로: pcm → `logmel.Streamer`(CPU, 순수 Go, GD-024) → (96,64) → CNN-only ONNX(model_logmel_in_96x64) → class_scores. 사용자 실배포(Rockchip RKNN)를 위한 portable parity 앵커.
+- **CNN 특성**: waveform 모델과 달리 **(T,C) aggregation 없음** — CNN이 클래스 벡터를 직접 출력. 후처리 = vectorize((1,C)→row0 / (C,)→그대로 / else flat) + class map. 후처리·config는 **tag 밖 순수 Go**로 분리(유닛 테스트 tag 무관).
+- **입력 배치 자동판별**: CNN input rank로 결정(rank 2 → (96,64) = model_logmel_in_96x64 / rank 3 → (1,96,64) = ..._b1_96x64). waveform용 `--force-batch-dim`(기본 true)을 logmel-onnx엔 적용하지 않는다(적용 시 rank 불일치 에러 — 실측 확인).
+- **스트리머 재사용**: 모델이 `logmel.Streamer`를 보유. sed.Run의 연속 hop-정렬 윈도우(0.96s/0.48s)에서 fast-path가 물림(실측 FastRate 0.75, HopFrames 48) — Python OnnxYamnetLogMelSedModel와 동일. 미정렬/overlap 미스매치는 full fallback(정확성 동일).
+- **parity(GD-009)**: fp32 CNN-only 정본. Go(logmel fft→CNN) class_scores vs Python(logmel fft→CNN) **max|Δ|≈1.4e-6 ≤ 1e-4**. end-to-end(FileSource→logmel-onnx→detect→event)가 Phase 1 waveform ONNX 경로와 **동일 이벤트 카운트**(교차 sanity).
+- **fp16(후속)**: 이 리포의 fp16은 **RKNN 전용**(model_logmel_in_96x64_fp16.rknn; fp16 ONNX는 없음). fp16 CNN은 Float16 텐서 I/O + tolerance 완화(~5e-4) 필요 → **RKNN 백엔드 단계에서 배선**(이 fp32 ONNX 경로를 parity 앵커로). Go 인터페이스(LogMelOnnxConfig/sed.Model)는 임의 CNN 모델 경로를 받도록 이미 설계.
+- **backend factory**: `--backend logmel-onnx`(-tags onnx). tag 없이 지정 시 명확한 에러.
+- 근거: sed_model_onnx.py OnnxYamnetLogMelSedModel, smoke_logmel_input_onnx.py, [GD-011](decisions.md)·[GD-012](decisions.md)·[GD-024](decisions.md).
 
 ## GD-024 — log-mel 프론트엔드 pure-Go 이식
 - **Accepted.** `logmel_frontend.py`(yamnet_log_mel_from_waveform, YamnetLogMelStreamer)를 `internal/logmel`(순수 Go, CGO 없음)로 이식. **GD-011 유예의 부분 해제** — waveform→CNN-only(model_logmel_in_96x64, NPU 친화) 경로의 **선처리(log-mel)만** Go로. RKNN/ASR·log-mel exact 비트일치는 여전히 유예.

@@ -43,6 +43,24 @@
 
 ---
 
+## 2026-07-06 — CNN-only(logmel→CNN) ONNX 백엔드 이식·배선
+
+- **성격**: log-mel 프론트엔드(internal/logmel)를 소비하는 CNN-only ONNX 백엔드 + 러너 배선. RKNN FP16 실배포의 parity 앵커. 결정: [decisions.md](decisions.md) GD-025.
+- **대상**: `internal/sed/onnx`(LogMelOnnxModel, tag onnx + 순수 Go 후처리), `cmd/acu-sed-smoke`(backend factory).
+- **한 일**: `OnnxYamnetLogMelSedModel` 이식. pcm → logmel.Streamer(CPU) → (96,64) → CNN ONNX → class_scores.
+  - **A**: `LogMelOnnxModel`(tag onnx) — logmel.Streamer 보유, 입력 rank 자동 배치((96,64)/(1,96,64)), sr 검증, output_0 vectorize + class map. 후처리(`vectorizeScores`)·config(`LogMelOnnxConfig`)는 **tag 밖 순수 Go**(유닛 테스트 tag 무관).
+  - **B**: 골든 생성기 `tools/logmel/gen_logmel_onnx_golden.py`(import-only, OnnxYamnetLogMelSedModel fp32 CNN + 연속 윈도우) → `testdata/sed_logmel/stream_4`.
+  - **C**: `--backend logmel-onnx`(-tags onnx). tag 없이 지정 시 명확한 에러. FileSource→input→ring→sed.Run(logmel-onnx)→sed_score→detect→event end-to-end.
+- **파일**: `internal/sed/onnx/{logmel_config,logmel_model}.go`(+ helpers/golden 테스트), `cmd/acu-sed-smoke/{backend,backend_onnx,backend_noonnx,main}.go` 갱신, `tools/logmel/gen_logmel_onnx_golden.py`, `testdata/sed_logmel/`.
+- **검증**: 기본 게이트 CGO-free 전체 `-race` green.
+  - parity(tag onnx, GD-009): Go(logmel fft→CNN) vs Python class_scores **max|Δ| 1.4e-6 ≤ 1e-4**. **스트리머 fast-path 실작동**(FastRate 0.75, HopFrames 48).
+  - end-to-end: FileSource(12s wav)→logmel-onnx→detect → sed_score 24/class_event 19/severity_change 3/severity_status 21/final WARNING — **Phase 1 waveform ONNX 경로와 동일 카운트**(교차 sanity). THREAD_DIED 없음.
+  - 단위: vectorizeScores(1D/2D/reshape), config 기본값.
+- **발견/수정**: `--force-batch-dim`(기본 true, waveform용)을 logmel-onnx에 적용하면 rank-2 CNN에 (1,96,64)를 넣어 "Invalid rank" 에러 → logmel-onnx는 **입력 rank 자동판별**로 수정(GD-025).
+- **fp16**: 이 리포 fp16은 RKNN 전용(fp16 ONNX 없음) → RKNN 단계에서 배선(fp32 ONNX가 앵커). 인터페이스는 임의 CNN 경로 수용하도록 설계.
+- **결정/노트**: GD-025. Python/src 무수정. 모델/wav 리포 미포함(GD-021).
+- **다음(후속)**: RKNN FP16 백엔드(rknn 런타임, aarch64/CGO, Rockchip) — 이 ONNX 경로를 앵커로. LiveSource(GD-013). 크로스컴파일.
+
 ## 2026-07-02 — log-mel 프론트엔드 pure-Go 이식 (GD-011 유예 부분해제)
 
 - **성격**: Phase 1 마일스톤 아님 — waveform→CNN-only(NPU 친화) 경로용 log-mel 선처리 라이브러리(후속 ONNX/RKNN 백엔드 공유). 상세 결정: [decisions.md](decisions.md) GD-024.

@@ -174,8 +174,8 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 
 func main() {
 	wavPath := flag.String("wav", "", "input WAV file (16kHz mono/stereo, PCM16 or float32)")
-	backend := flag.String("backend", "dummy", "SED backend: dummy | onnx (onnx needs -tags onnx)")
-	modelPath := flag.String("model", "", "ONNX model path (backend=onnx)")
+	backend := flag.String("backend", "dummy", "SED backend: dummy | onnx | logmel-onnx (onnx/logmel-onnx need -tags onnx)")
+	modelPath := flag.String("model", "", "ONNX model path (backend=onnx: waveform / logmel-onnx: CNN-only)")
 	classMap := flag.String("class-map", "", "class map CSV path (backend=onnx)")
 	cfgPath := flag.String("config", "", "event_detection.yaml path (empty = default, no categories)")
 	numSamples := flag.Int("expected-num-samples", 15360, "ONNX fixed input length (backend=onnx)")
@@ -204,6 +204,7 @@ func main() {
 		ExpectedNumSamples: *numSamples,
 		ForceBatchDim:      *forceBatch,
 		Aggregation:        *aggregation,
+		HopSeconds:         settings.SedHopSeconds,
 		SampleRateHz:       settings.AudioSampleRateHz,
 	})
 	if err != nil {

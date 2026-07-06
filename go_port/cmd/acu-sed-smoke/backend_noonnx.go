@@ -12,3 +12,8 @@ import (
 func newOnnxModel(modelSpec) (sed.Model, error) {
 	return nil, errors.New("onnx backend requires building with -tags onnx (CGO + libonnxruntime)")
 }
+
+// newLogMelOnnxModel(tag 없음): logmel-onnx 백엔드는 CGO 빌드가 필요하다.
+func newLogMelOnnxModel(modelSpec) (sed.Model, error) {
+	return nil, errors.New("logmel-onnx backend requires building with -tags onnx (CGO + libonnxruntime)")
+}

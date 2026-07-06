@@ -1,0 +1,8 @@
+{
+  "cnn_model": "model_logmel_in_96x64.onnx",
+  "cnn_model_sha256": "17e48ec5bec86da6cdebc0b20a7f11b325df036932d05575e7a49f17b7ead9bc",
+  "class_map": "yamnet_class_map.csv",
+  "sample_rate": 16000,
+  "window": 15360,
+  "hop": 7680
+}
