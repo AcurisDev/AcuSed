@@ -36,6 +36,9 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-026 | 캡처 경계 적응(resample 안티앨리어싱+downmix+dtype, 순수 Go); stream_ts=출력 샘플카운트; 캡처 config 분리 | Accepted |
 | GD-027 | 캡처 중간 디바이스 분리 복원력: ErrSource(선택적 확장)로 기존 RunInput retry/AUDIO_FATAL 경로에 흡수, sustained 성공 시 연속 실패 카운터 리셋 | Accepted |
 | GD-028 | stream_ts는 LiveSource reopen 넘어 단조 증가(누적 샘플카운터 보존, 리샘플러 상태만 재생성); 불연속은 AUDIO_ERROR로만 표시 | Accepted |
+| GD-029 | sed_score fan-out = rt.RunTee(제네릭, 기본 off); Speech FSM 활성 시에만 raw 큐→tee→{detect,speech} 2개 DROP_OLD 큐로 복제 | Accepted |
+| GD-030 | SegmentCmd 메시지: Python messages.py 정의(segment_type 필드로 type 충돌 회피)를 그대로 이식, Go에서 생산자 최초 배선 | Accepted |
+| GD-031 | Speech FSM(신규 설계): IDLE/SPEECH_CANDIDATE/SPEECH_ACTIVE/SILENCE_CANDIDATE, evidence=ops YAML human_speech 5개 라벨, 히스테리시스+hold+hangover+lookback/lookahead | Accepted |
 
 ---
 
@@ -184,3 +187,47 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **캡처 config 분리**: `CaptureConfig`(device/capture_rate/channels/dtype/block_size/resample 품질)를 엔진 `Settings`와 **분리** — 플랫폼/배포별 교체(§C9). `--source file|live` + `--capture-*` 플래그.
 - **공유 코어**: `captureCore`(적응+stream_ts)를 LiveSource(tag live)와 합성 디바이스 소스(테스트)가 공유 → 하드웨어 없이 통합 테스트.
 - 근거: go_porting_plan.md §C9, GD-005·GD-019.
+
+## GD-029 — sed_score fan-out (Speech FSM 추가 소비자)
+
+- **Accepted.** Phase 2(Speech FSM)에서 sed_score를 detect와 동시에 소비해야 하는데(PRD §6.4/§6.6은 같은 source), 기존 `Wiring.SedScore`는 단일 큐+단일 소비자(`detect.RunStage`가 `TryGet`으로 훔쳐감) 구조라 두 번째 소비자를 그대로 붙이면 프레임을 서로 훔쳐 detect parity가 깨진다.
+- **설계**: `internal/rt`에 제네릭 `RunTee[T any](ctx, in *Queue[T], outs []*Queue[T], streamTsOf func(T) float64, pollTimeout, threadName) error`를 추가한다. `in`의 유일한 소비자로 동작하며, 꺼낸 항목마다 `outs`의 각 큐에 `PutNowait`으로 복제한다(각 큐는 자기 자신의 drop 정책/maxsize 유지). msg 패키지에 대한 지식 없이 재사용 가능하도록 `streamTsOf` 추출 함수를 인자로 받는다(제네릭 T가 필드 접근을 보장 못 하므로).
+- **기본(Speech FSM 비활성) 경로는 완전히 불변**: `sed.Run`이 그대로 `Wiring.SedScore`에 직접 쓰고 `detect.RunStage`가 그대로 직접 읽는다 — 오늘과 동일한 단일 홉. 이는 시험이 아니라 구조로 보장된다: detect 골든 테스트(`TestGoldenParity`)는 큐를 전혀 거치지 않고 `Detector.ProcessScores`를 직접 호출하므로 fan-out 유무와 무관하다.
+- **Speech FSM 활성 시**: `sed.Run`의 출력 대상을 새 "raw" 큐로 바꾸고, `rt.RunTee`가 그 raw 큐의 유일한 소비자가 되어 `Wiring.SedScore`(detect 소비, 기존과 동일 spec)와 신규 `speech` 소비용 큐(동일 spec) 2개로 복제한다. 두 큐 모두 기존과 동일한 DROP_OLD·maxsize를 유지.
+- **기각한 대안**: (1) `sed.Run`이 N개 큐에 직접 multi-put — 이미 검증된 SED 루프를 Phase 2 전용 기능 때문에 건드리게 됨. (2) 범용 pub/sub 브로드캐스터 — 소비자 2개뿐인 현재 요구에 비해 과한 설계.
+- 근거: PRD §6.4/§6.6(같은 source), §5.2(제어 데이터는 drop 허용), [GD-002](decisions.md)(큐 드롭 정책), [GD-007](decisions.md)(채널 backbone).
+
+## GD-030 — SegmentCmd 메시지 스키마
+
+- **Accepted.** PRD §6.4는 출력을 `{start_ts, end_ts, type}`로 서술하지만, 메시지 envelope 자체가 `type`(예: `"segment_cmd"`) 필드를 이미 쓰므로 payload의 세그먼트 종류 필드와 이름이 충돌한다. Python 원본(`Python/src/acu_sed/messages.py`)이 이미 이 문제를 풀어놨다 — `SegmentCmd` TypedDict가 payload 필드명을 `segment_type`(`Literal["speech"]`)으로 정의해 충돌을 피한다(생산자는 없지만 스키마는 정의돼 있음). 새로 발명하지 않고 이 정의를 그대로 이식한다.
+- **Go 스키마**: `Base`(type="segment_cmd"/schema_version=1/stream_ts) + `SegmentType string`(json `segment_type`) + `StartTs`/`EndTs float64` + 선택적 `Reason string`/`Meta map[string]any`(`omitempty`, Python `total=False`와 동일하게 옵션 취급). `NewSegmentCmd(streamTs, m)`으로 정규화.
+- Speech FSM 스테이지는 `segment_type="speech"` + `start_ts`/`end_ts`만 채운다. `Reason`/`Meta`는 스키마 parity를 위해 필드는 두되 지금은 채우지 않는다(투기적 사용 금지).
+- `internal/msg/messages.go` 상단 주석("segment_cmd 생산자 없음")을 실제와 맞게 갱신.
+- 근거: Python/src/acu_sed/messages.py `SegmentCmd`, [GD-003](decisions.md)/DEC-003(메시지 정규화).
+
+## GD-031 — Speech FSM 계약 (신규 설계, 포팅 아님)
+
+- **Accepted.** Speech FSM은 Python 코드 원본이 없다(PRD/todo 문서에만 존재, python_dev_status §10). 상태 4종(IDLE/SPEECH_CANDIDATE/SPEECH_ACTIVE/SILENCE_CANDIDATE)은 PRD §6.4 고정값을 그대로 쓰고, 나머지(evidence·임계값·hold·경계 산출)는 이번에 확정한다.
+- **Speech evidence**: 운영 YAML(`Python/src/configs/event_detection.yaml:1179-1211`)의 `human_speech` 카테고리가 이미 5개 라벨(`Speech`, `Conversation`, `Narration, monologue`, `Babbling`, `Whispering`)로 "대화/음성" 그룹을 정의해뒀다 — 이를 evidence 라벨 집합으로 채택(발명하지 않고 기존 운영 설정을 근거로 사용). 신호 = `EMA(max(class_scores[label] for label in evidence), alpha)`. peak-hold는 쓰지 않는다(임펄스성 아닌 지속음이라 EMA만으로 충분, detect의 gunshot류 peak-hold 근거와 대비됨).
+- **히스테리시스/hold/hangover** (hop=0.48s 단위):
+  | 필드 | 기본값 | 근거 |
+  |---|---|---|
+  | EmaAlpha | 0.25 | 운영 YAML `human_speech` 클래스 값과 동일 |
+  | EnterThreshold | 0.35 | 운영 YAML `human_speech` onset_threshold와 동일 |
+  | ExitThreshold | 0.20 | enter와의 히스테리시스 갭(detect onset/idle 갭 관용구) |
+  | CandidateHoldSteps | 2 (~0.96s) | 1프레임 스퓨리어스 트리거 방지 |
+  | SilenceHangoverSteps | 6 (~2.88s) | 문장 중 호흡 등 짧은 끊김에 세그먼트 분할 방지; detect `AggregateFsmConfig.HoldSteps` 기본값과 동일 관용구 |
+  | LookbackSeconds | 0.5s | 후보 확정 지연(EMA lag) 보정용 시작 경계 당김 |
+  | LookaheadSeconds | 0.2s | hangover 전체를 패딩하지 않고 소량만 종료 경계 늘림 |
+- **상태 전이표**(signal=EMA'd evidence):
+  | From | 조건 | To | 비고 |
+  |---|---|---|---|
+  | IDLE | signal≥Enter | SPEECH_CANDIDATE | candidateTs=현재 프레임 stream_ts |
+  | SPEECH_CANDIDATE | signal<Exit | IDLE | false trigger, 명령 없음 |
+  | SPEECH_CANDIDATE | signal≥Enter & steps≥CandidateHoldSteps | SPEECH_ACTIVE | segStart=candidateTs−Lookback |
+  | SPEECH_ACTIVE | signal<Exit | SILENCE_CANDIDATE | silenceTs=현재 프레임 stream_ts |
+  | SILENCE_CANDIDATE | signal≥Enter | SPEECH_ACTIVE | 재개, segStart 불변(세그먼트 분할 안 함) |
+  | SILENCE_CANDIDATE | signal<Exit & steps≥SilenceHangoverSteps | IDLE | **SegmentCmd 발행**(start=segStart, end=silenceTs+Lookahead) |
+- 모든 ts는 sed_score.stream_ts(단일 timebase, 초) 기준.
+- **알려진 한계(의도적 스코프 제한)**: ctx 취소로 스트림이 SPEECH_ACTIVE/SILENCE_CANDIDATE 도중 종료되면 미완성 세그먼트는 flush 없이 버려진다(사용자 승인 하에 Phase 2 범위 밖으로 확정, 후속 필요 시 별도 GD).
+- 근거: PRD §6.4, todo.md Phase 4, Python/src/configs/event_detection.yaml(운영 human_speech), fsm_analyze.md(히스테리시스/hold/latch 관용구 스타일).

@@ -3,7 +3,8 @@
 //
 // 실제 발행 타입 기준(python_dev_status §6): messages.py 정의와 달리
 // severity_change는 repeat_categories를 포함하고, yamnet_scores는 정의엔 없지만 발행된다.
-// segment_cmd/event는 생산자가 없어(미구현) 제외한다.
+// event는 생산자가 없어(미구현) 제외한다. segment_cmd는 Python 원본엔 생산자가 없었지만(GD-030),
+// 스키마(segment_type 필드로 envelope의 type과 충돌 회피)는 그대로 이식해 Go Speech FSM(GD-031)이 생산한다.
 package msg
 
 import (
@@ -163,6 +164,26 @@ type AsrResult struct {
 // NewAsrResult는 정규화한 asr_result를 반환한다.
 func NewAsrResult(streamTs float64, m AsrResult) AsrResult {
 	m.normalize("asr_result", streamTs)
+	return m
+}
+
+// SegmentCmd는 segment_cmd 메시지다(Speech FSM 발행, GD-030/GD-031).
+// SegmentType은 Python messages.py SegmentCmd 정의를 그대로 따른다 — payload의 세그먼트 종류를
+// "type"이 아닌 "segment_type"으로 둬 envelope 공통 필드 Base.Type과의 충돌을 피한다.
+// Reason/Meta는 Python 쪽 정의(TypedDict total=False)와 스키마 parity를 위해 존재하되 현재
+// Speech FSM 스테이지는 채우지 않는다(옵션 필드, omitempty).
+type SegmentCmd struct {
+	Base
+	SegmentType string         `json:"segment_type"` // 예: "speech"
+	StartTs     float64        `json:"start_ts"`
+	EndTs       float64        `json:"end_ts"`
+	Reason      string         `json:"reason,omitempty"`
+	Meta        map[string]any `json:"meta,omitempty"`
+}
+
+// NewSegmentCmd는 정규화한 segment_cmd를 반환한다.
+func NewSegmentCmd(streamTs float64, m SegmentCmd) SegmentCmd {
+	m.normalize("segment_cmd", streamTs)
 	return m
 }
 

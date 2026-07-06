@@ -21,11 +21,25 @@
 | M6 | `sed/onnx` (ONNX CPU) | ✅ | 2026-07-02 |
 | M7 | `cmd/acu-sed-smoke` 러너 (end-to-end) | ✅ | 2026-07-02 |
 | 오디오 스파이크 | LiveSource(mac/Linux USB) 조기 검증 | ⏸ (GD-013 Pending, Phase 1 밖) | — |
+| Phase 2: Speech FSM | `internal/speech` + `rt.RunTee` fan-out + `msg.SegmentCmd` | ✅ | 2026-07-06 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **유예/미결(Phase 1 밖)**: log-mel exact 이식, RKNN(NPU), ASR / GD-013 LiveSource(Pending) / 신규 설계 영역(Speech FSM·Segment Extractor·ZeroMQ·Supervisor).
 
 ---
+
+## 2026-07-06 — Phase 2: Speech FSM (신규 설계, 포팅 아님)
+
+- **상태**: ✅
+- **대상**: `go_port/internal/speech`(신규), `go_port/internal/rt/tee.go`(신규), `go_port/internal/msg`(SegmentCmd 추가), `cmd/acu-sed-smoke`(옵션 플래그 배선)
+- **한 일**: Speech FSM은 Python 원본 코드가 없는(PRD/todo 문서에만 존재, python_dev_status §10) 신규 설계 영역이라, 착수 전 (A)(B)(C) 계약을 사용자 승인받은 뒤 구현했다.
+  - **(A) sed_score fan-out**: `rt.RunTee[T any](ctx, in, outs, streamTsOf, pollTimeout, threadName)` 제네릭 헬퍼 추가. **기본(Speech FSM 비활성)은 완전히 불변** — `sed.Run`이 `Wiring.SedScore`에 직접 쓰고 `detect.RunStage`가 직접 읽는 오늘과 동일한 단일 홉. `--enable-speech-fsm`일 때만 `sed.Run`의 출력 대상을 새 raw 큐로 바꾸고, tee가 raw의 유일한 소비자가 되어 `Wiring.SedScore`(detect)와 신규 speech 소비 큐로 복제한다. detect 골든 테스트는 큐를 전혀 거치지 않아(`Detector.ProcessScores` 직접 호출) fan-out 유무와 무관 — 구조적으로 회귀 불가능함을 `TestPipelineEndToEndWithSpeechFsm`(fan-out on 상태에서 detect 카운트가 fan-out off 테스트와 동일함)으로도 재확인.
+  - **(B) SegmentCmd 메시지**: Python 원본 `messages.py`가 이미 정의해둔(생산자는 없었음) 스키마를 그대로 이식 — payload 세그먼트 종류를 `type`이 아닌 `segment_type`으로 둬 envelope 공통 필드와의 충돌을 피한다. `Reason`/`Meta`는 옵션(`omitempty`)으로 스키마 parity만 유지, 채우지 않음.
+  - **(C) Speech FSM 계약**: 상태 4종(IDLE/SPEECH_CANDIDATE/SPEECH_ACTIVE/SILENCE_CANDIDATE, PRD §6.4 고정). evidence 라벨은 운영 YAML(`Python/src/configs/event_detection.yaml` `human_speech` 카테고리)의 5개 라벨(Speech/Conversation/Narration, monologue/Babbling/Whispering)을 그대로 채택, 신호=`EMA(max(evidence))`. 히스테리시스(Enter 0.35/Exit 0.20) + hold(CandidateHoldSteps=2)/hangover(SilenceHangoverSteps=6) + lookback(0.5s)/lookahead(0.2s)로 경계 산출. 순수 로직(`fsm.go`, 부작용 없음) + 스테이지(`stage.go`, detect.RunStage와 동일 폴링/취소/panic→THREAD_DIED 관용구).
+- **파일**: `go_port/internal/speech/{config,fsm,stage}.go` + `{fsm,stage}_test.go`(신규 패키지), `go_port/internal/rt/tee.go` + `tee_test.go`(신규), `go_port/internal/msg/messages.go`(SegmentCmd/NewSegmentCmd 추가, 상단 주석 갱신), `go_port/cmd/acu-sed-smoke/main.go`(`--enable-speech-fsm` 플래그, fan-out/speech 스테이지 조건부 배선, segment_cmd 소비자+집계), `main_test.go`/`leak_test.go`(fan-out 회귀 + goroutine 누수 테스트 추가).
+- **검증**: `go build ./... && go vet ./... && gofmt -l(clean) && go test -race ./...` **전부 통과**(`internal/speech`, `internal/rt`, `internal/detect`, `cmd/acu-sed-smoke` 포함). 추가로 `-tags live`, `-tags onnx`(CGO_ENABLED=1), `-tags 'onnx live'` 빌드도 확인. Speech FSM 자체 테스트: 정상 lifecycle(IDLE→CANDIDATE→ACTIVE→SILENCE_CANDIDATE→종료, 세그먼트 1건 + lookback/lookahead 산식 검증), CANDIDATE 조기 탈락(false trigger, 세그먼트 없음), 짧은 끊김 hangover 재활성(세그먼트 미분할, StartTs 보존), evidence=라벨 간 max. 스테이지 테스트: segment_cmd 발행+정규화, segment_cmd_queue full 시 DROP_NEW+QUEUE_FULL 이벤트, ctx 취소 즉시 반환, panic 무해 경로. `rt.RunTee` 테스트: 전체 출력에 복제, 취소 시 즉시 반환. cmd 레벨: fan-out on 상태에서 detect 카운트가 off 상태와 동일(parity 불변 증명) + segment_cmd 1건 + goroutine 누수 없음(20회 반복).
+- **결정/노트**: [GD-029](decisions.md)(fan-out=rt.RunTee, 기본 off) · [GD-030](decisions.md)(SegmentCmd 스키마, segment_type) · [GD-031](decisions.md)(Speech FSM 계약 표). **알려진 한계(승인됨)**: ctx 취소로 SPEECH_ACTIVE/SILENCE_CANDIDATE 도중 스트림이 끝나면 미완성 세그먼트는 flush 없이 버려짐(Phase 2 스코프 밖으로 명시적 확정).
+- **다음**: Segment Extractor Thread(PRD §6.5, segment_cmd 소비 → RingBuffer에서 오디오 추출 → wav 파일)·ZeroMQ 연동은 미착수. Speech FSM의 evidence/임계값은 실측 오디오로 튜닝 여지 있음(현재는 운영 YAML 값 차용, 실측 검증 안 됨).
 
 ## 항목 템플릿 (복사해서 사용)
 

@@ -20,17 +20,20 @@ import (
 	"github.com/acuris/pytogo/internal/msg"
 	"github.com/acuris/pytogo/internal/rt"
 	"github.com/acuris/pytogo/internal/sed"
+	"github.com/acuris/pytogo/internal/speech"
 )
 
 // pipelineOpts는 runPipeline 입력이다(src/model은 주입 → 테스트에서 stub 사용, CGO-free).
 type pipelineOpts struct {
-	settings   config.Settings
-	src        audio.Source
-	model      sed.Model
-	detectCfg  detect.EventDetectionConfig
-	maxWindows int
-	pollSleep  time.Duration
-	onEvent    func(msg.Message) // 이벤트 sink(JSONL/log); nil 허용
+	settings        config.Settings
+	src             audio.Source
+	model           sed.Model
+	detectCfg       detect.EventDetectionConfig
+	maxWindows      int
+	pollSleep       time.Duration
+	onEvent         func(msg.Message) // 이벤트 sink(JSONL/log); nil 허용
+	enableSpeechFsm bool              // GD-029/031: 기본 off. on이면 sed_score를 fan-out해 Speech FSM도 구동.
+	speechCfg       speech.Config
 }
 
 // pipelineResult는 실행 요약이다.
@@ -40,6 +43,7 @@ type pipelineResult struct {
 	SeverityChanges  int
 	SeverityStatuses int
 	YamnetScores     int
+	SegmentCmds      int
 	FinalSeverity    string
 	SystemEvents     []rt.SystemEvent
 	Drops            map[string]rt.DropMetrics
@@ -74,14 +78,38 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 		return audio.RunInput(ctx, w.Ring, opts.src, sink, audio.DefaultRetryPolicy(), "audio_input")
 	})
 
-	// SED + detect는 작업 스테이지: 둘 다 끝나면 종료 신호.
-	// detect 스테이지가 sed_score의 유일한 소비자다(별도 소비자로 훔치지 않음).
+	// SED가 쓰는 sed_score 대상: 기본은 w.SedScore에 직접(detect가 유일 소비자, 오늘과 동일 경로).
+	// Speech FSM 활성화 시에만 raw 큐 + tee로 fan-out한다(GD-029) — detect 소비 경로/parity는 불변.
+	sedOut := w.SedScore
+	var speechIn *rt.Queue[msg.SedScore]
+	if opts.enableSpeechFsm {
+		raw := rt.NewQueue[msg.SedScore](
+			rt.Spec{Name: "sed_score_raw", Maxsize: opts.settings.SedScoreQueueMaxsize, Policy: rt.DropOld},
+			rt.WithMetrics(w.Metrics), rt.WithSystemEventSink(w.Bus.Sink()),
+		)
+		speechIn = rt.NewQueue[msg.SedScore](
+			rt.Spec{Name: "sed_score_speech", Maxsize: opts.settings.SedScoreQueueMaxsize, Policy: rt.DropOld},
+			rt.WithMetrics(w.Metrics), rt.WithSystemEventSink(w.Bus.Sink()),
+		)
+		sedOut = raw
+		runner.Go(ctx, "sed_score_tee", func(ctx context.Context) error {
+			return rt.RunTee(ctx, raw, []*rt.Queue[msg.SedScore]{w.SedScore, speechIn},
+				func(m msg.SedScore) float64 { return m.StreamTs }, opts.pollSleep, "sed_score_tee")
+		})
+	}
+
+	// SED + detect(+speech)는 작업 스테이지: 전부 끝나면 종료 신호.
+	// detect 스테이지가 (fan-out 여부와 무관히) w.SedScore의 유일 소비자다(훔치지 않음).
 	var sedFrames int
 	var work sync.WaitGroup
-	work.Add(2)
+	workCount := 2
+	if opts.enableSpeechFsm {
+		workCount = 3
+	}
+	work.Add(workCount)
 	runner.Go(ctx, "sed", func(ctx context.Context) error {
 		defer work.Done()
-		return sed.Run(ctx, w.Ring, opts.model, w.SedScore, sed.Params{
+		return sed.Run(ctx, w.Ring, opts.model, sedOut, sed.Params{
 			WindowSeconds:  opts.settings.SedWindowSeconds,
 			HopSeconds:     opts.settings.SedHopSeconds,
 			ScoreTimestamp: opts.settings.SedScoreTimestamp,
@@ -105,6 +133,19 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 		mu.Unlock()
 		return err
 	})
+	if opts.enableSpeechFsm {
+		runner.Go(ctx, "speech", func(ctx context.Context) error {
+			defer work.Done()
+			_, err := speech.RunStage(ctx, speechIn, w.SegmentCmd, speech.StageParams{
+				Config:        opts.speechCfg,
+				PollTimeout:   opts.pollSleep,
+				MaxSteps:      opts.maxWindows,
+				ThreadName:    "speech_fsm",
+				OnSystemEvent: w.Bus.Emit,
+			})
+			return err
+		})
+	}
 
 	// event_output 소비자.
 	runner.Go(ctx, "event_consumer", func(ctx context.Context) error {
@@ -113,6 +154,18 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 			case <-ctx.Done():
 				return ctx.Err()
 			case m := <-w.EventOutput.C():
+				collectEvent(m)
+			}
+		}
+	})
+
+	// segment_cmd 소비자(Speech FSM 비활성이면 항상 비어 있음, 배선 비용만 미미하게 존재).
+	runner.Go(ctx, "segment_consumer", func(ctx context.Context) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case m := <-w.SegmentCmd.C():
 				collectEvent(m)
 			}
 		}
@@ -136,9 +189,16 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 	go func() { work.Wait(); cancel() }()
 	runner.Wait()
 
-	// 취소 후 event_output/버스에 남은 항목 배출(소비자가 놓친 것).
+	// 취소 후 event_output/segment_cmd/버스에 남은 항목 배출(소비자가 놓친 것).
 	for {
 		m, ok := w.EventOutput.TryGet()
+		if !ok {
+			break
+		}
+		collectEvent(m)
+	}
+	for {
+		m, ok := w.SegmentCmd.TryGet()
 		if !ok {
 			break
 		}
@@ -167,6 +227,8 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 			res.SeverityStatuses++
 		case msg.YamnetScores:
 			res.YamnetScores++
+		case msg.SegmentCmd:
+			res.SegmentCmds++
 		}
 	}
 	return res
@@ -190,6 +252,7 @@ func main() {
 	maxWindows := flag.Int("max-windows", 20, "stop after this many SED windows / detect steps")
 	blockSize := flag.Int("block-size", 1024, "input block size (frames)")
 	outPath := flag.String("out", "", "write events as JSONL to this file (default: log)")
+	enableSpeechFsm := flag.Bool("enable-speech-fsm", false, "run Speech FSM stage alongside detect (GD-029/031; fans sed_score out to a second consumer)")
 	timeout := flag.Duration("timeout", 30*time.Second, "safety timeout")
 	flag.Parse()
 
@@ -274,10 +337,11 @@ func main() {
 	res := runPipeline(ctx, pipelineOpts{
 		settings: settings, src: src, model: model, detectCfg: detectCfg,
 		maxWindows: *maxWindows, pollSleep: 5 * time.Millisecond, onEvent: onEvent,
+		enableSpeechFsm: *enableSpeechFsm, speechCfg: speech.DefaultConfig(),
 	})
 
-	log.Printf("acu-sed-smoke done: backend=%s sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d final_severity=%s",
-		*backend, res.SedScores, res.ClassEvents, res.SeverityChanges, res.SeverityStatuses, res.YamnetScores, res.FinalSeverity)
+	log.Printf("acu-sed-smoke done: backend=%s sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d segment_cmd=%d final_severity=%s",
+		*backend, res.SedScores, res.ClassEvents, res.SeverityChanges, res.SeverityStatuses, res.YamnetScores, res.SegmentCmds, res.FinalSeverity)
 	for name, d := range res.Drops {
 		if d.DroppedNew > 0 || d.DroppedOld > 0 {
 			log.Printf("  drop[%s]: new=%d old=%d", name, d.DroppedNew, d.DroppedOld)

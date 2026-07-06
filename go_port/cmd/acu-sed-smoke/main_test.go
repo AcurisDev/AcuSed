@@ -9,6 +9,7 @@ import (
 	"github.com/acuris/pytogo/internal/audio"
 	"github.com/acuris/pytogo/internal/config"
 	"github.com/acuris/pytogo/internal/detect"
+	"github.com/acuris/pytogo/internal/speech"
 )
 
 // rampModel은 프레임마다 지정 라벨 점수를 시퀀스대로 반환하는 stub Model.
@@ -31,6 +32,33 @@ func (m *rampModel) Predict(pcm []float32, sampleRate int) (map[string]float64, 
 	}
 	m.i++
 	return map[string]float64{m.label: v}, nil
+}
+
+// dualRampModel은 두 라벨(detect용/speech용)을 각자의 시퀀스대로 동시에 반환하는 stub Model.
+// detect와 Speech FSM을 같은 파이프라인에서 동시에 구동하는 fan-out(GD-029) 회귀 테스트에 쓴다.
+type dualRampModel struct {
+	labelA, labelB   string
+	scoresA, scoresB []float64
+	mu               sync.Mutex
+	i                int
+}
+
+func (m *dualRampModel) at(scores []float64, i int) float64 {
+	if i < len(scores) {
+		return scores[i]
+	}
+	if len(scores) > 0 {
+		return scores[len(scores)-1]
+	}
+	return 0.0
+}
+
+func (m *dualRampModel) Predict(pcm []float32, sampleRate int) (map[string]float64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]float64{m.labelA: m.at(m.scoresA, m.i), m.labelB: m.at(m.scoresB, m.i)}
+	m.i++
+	return out, nil
 }
 
 // 작은 결정적 설정(sr 1000, window/hop 0.01)으로 파이프라인을 빠르게 구동.
@@ -117,6 +145,66 @@ func TestPipelineEndToEndEvents(t *testing.T) {
 		t.Fatalf("unexpected system events: %+v", res.SystemEvents)
 	}
 	// 드롭 없음(cap 충분).
+	for name, d := range res.Drops {
+		if d.DroppedNew > 0 || d.DroppedOld > 0 {
+			t.Fatalf("unexpected drops[%s]: %+v", name, d)
+		}
+	}
+}
+
+// Speech FSM 활성화(fan-out, GD-029) 시에도 detect 결과가 비활성 때와 동일해야 한다(parity 불변 증명) +
+// Speech FSM 자신도 segment_cmd를 정확히 1건 발행해야 한다.
+func TestPipelineEndToEndWithSpeechFsm(t *testing.T) {
+	s := smokeSettings()
+	up := []float64{0.5, 0.5, 0.5, 0.5}
+	xScores := append(up, make([]float64, 12)...)
+	// alpha=1(지연 없음)/hold=hangover=0 이라 enter→confirm→exit→finalize가 4프레임에 끝남.
+	speechScores := append([]float64{0.9, 0.9, 0.3, 0.3}, make([]float64, 12)...)
+
+	model := &dualRampModel{labelA: "X", scoresA: xScores, labelB: "Speech", scoresB: speechScores}
+	samples := make([]float32, 2000)
+	for i := range samples {
+		samples[i] = 0.5
+	}
+	src := audio.NewFileSource(samples, s.AudioSampleRateHz, 64)
+
+	speechCfg := speech.Config{
+		EvidenceLabels: []string{"Speech"}, EmaAlpha: 1.0,
+		EnterThreshold: 0.5, ExitThreshold: 0.4,
+		CandidateHoldSteps: 0, SilenceHangoverSteps: 0,
+		LookbackSeconds: 0, LookaheadSeconds: 0,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	res := runPipeline(ctx, pipelineOpts{
+		settings: s, src: src, model: model, detectCfg: smokeDetectConfig(),
+		maxWindows: 16, pollSleep: time.Millisecond,
+		enableSpeechFsm: true, speechCfg: speechCfg,
+	})
+
+	// detect 쪽 결과는 fan-out 유무와 무관히 TestPipelineEndToEndEvents와 동일해야 한다.
+	if res.SedScores != 16 {
+		t.Fatalf("sed frames = %d, want 16", res.SedScores)
+	}
+	if res.ClassEvents < 3 {
+		t.Fatalf("class_events = %d, want >=3 (fan-out must not change detect behavior)", res.ClassEvents)
+	}
+	if res.SeverityChanges < 3 {
+		t.Fatalf("severity_changes = %d, want >=3 (fan-out must not change detect behavior)", res.SeverityChanges)
+	}
+	if res.FinalSeverity != "NORMAL" {
+		t.Fatalf("final severity = %s, want NORMAL", res.FinalSeverity)
+	}
+
+	// Speech FSM 쪽: 정확히 1개 세그먼트가 confirm→exit lifecycle에서 발행돼야 한다.
+	if res.SegmentCmds != 1 {
+		t.Fatalf("segment_cmds = %d, want 1", res.SegmentCmds)
+	}
+	if len(res.SystemEvents) != 0 {
+		t.Fatalf("unexpected system events: %+v", res.SystemEvents)
+	}
 	for name, d := range res.Drops {
 		if d.DroppedNew > 0 || d.DroppedOld > 0 {
 			t.Fatalf("unexpected drops[%s]: %+v", name, d)
