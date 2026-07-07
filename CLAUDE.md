@@ -70,6 +70,7 @@
 - 파일명: `NNN_<slug>.md` — `NNN`은 3자리 증가 순번(`ls docs/history/`의 기존 최댓값+1, 없으면 `001`). 예: `001_speech_fsm.md`.
 - 내용(콜드 스타트에서 읽고 맥락 복원되게): **한 일 / 변경 파일 / 검증(게이트·테스트 결과) / 결정(GD 링크) / 알려진 한계 / 다음 할 일**.
 - [docs/impl_history.md](docs/impl_history.md)는 **인덱스/현황표로만** 유지한다: 각 실행의 한 줄 요약 + `docs/history/NNN_*.md` 링크 + 상태표 행 갱신. 상세 본문은 `docs/history/`에만 둔다.
+- **[docs/handoff.md](docs/handoff.md)의 "현재 상태"도 반드시 갱신**한다(패키지/상태표·완료·다음 할 일·결정 요약 범위). handoff는 모든 프롬프트가 **맨 먼저 읽는 진입점**이라, 여기가 stale하면 Claude Code가 이미 끝낸 작업을 미완으로 오인한다. 기록 3종(history 신규 · impl_history 인덱스 · handoff 현재상태)을 항상 함께 갱신.
 
 ### 커밋 (슬라이스)
 

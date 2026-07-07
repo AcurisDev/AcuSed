@@ -25,7 +25,8 @@
 | Phase 2: Segment Extractor + ZeroMQ | `internal/segment` + `audio` WAV writer + `-tags zmq` PUSH | ✅ | 2026-07-08 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
-> **유예/미결(Phase 1 밖)**: log-mel exact 이식, RKNN(NPU), ASR / GD-013 LiveSource(Pending) / 신규 설계 영역(Speech FSM·Segment Extractor·ZeroMQ·Supervisor).
+> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
+> **다음/유예**: Supervisor(다음, 프롬프트 003 준비)·통합 러너(main) / log-mel exact, RKNN(NPU), ASR.
 
 ---
 
