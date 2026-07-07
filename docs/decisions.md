@@ -45,6 +45,11 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-035 | RingBuffer 추출 경계: 과거 유실=교집합만 저장(AllowPartial), 빈 교집합만 skip+AUDIO_ERROR; 미래 EndTs=bounded 대기 후 available로 clamp(무한 대기 금지, ctx 존중) | Accepted |
 | GD-036 | Segment WAV writer = 16k mono **PCM16 LE**(`EncodeWAVMono`/`WriteWAVMono`), float32→int16 포화·반올림, `ParseWAVMono`와 int16-grid round-trip | Accepted |
 | GD-037 | 세그먼트 파일 저장 = `.tmp`→(fsync)→`rename()` 원자적; 명명 `seg_<startMs>_<endMs>.wav`(충돌 시 카운터 접미사), 출력 dir·정책은 `segment.Config` | Accepted |
+| GD-038 | Supervisor 정책표(순수 `Decide`): AUDIO_FATAL→Shutdown, THREAD_DIED→치명 스레드(audio_input/sed/event_detection)면 Shutdown·아니면 Continue, QUEUE_FULL/AUDIO_ERROR→Continue | Accepted |
+| GD-039 | Supervisor 재시작 스코프 = graceful-shutdown-only; stage 재시작은 유예(Runner 재시작 부재, PRD §6.8도 shutdown 판단만) | Accepted |
+| GD-040 | AUDIO_ERROR 연속 escalation은 이번 스코프 밖(유예); 오디오 스레드가 backoff→AUDIO_FATAL 승격을 소유 | Accepted |
+| GD-041 | SystemBus 단일 소비자 = Supervisor; UI/집계는 2차 소비 없이 Supervisor `Snapshot()`으로 노출 | Accepted |
+| GD-042 | Shutdown = graceful only(주입받은 cancel 1회 idempotent 호출), os.Exit/panic/강제 종료 금지; 트리거 후 ctx.Done까지 관측·배수 | Accepted |
 
 ---
 
