@@ -22,9 +22,19 @@
 | M7 | `cmd/acu-sed-smoke` 러너 (end-to-end) | ✅ | 2026-07-02 |
 | 오디오 스파이크 | LiveSource(mac/Linux USB) 조기 검증 | ⏸ (GD-013 Pending, Phase 1 밖) | — |
 | Phase 2: Speech FSM | `internal/speech` + `rt.RunTee` fan-out + `msg.SegmentCmd` | ✅ | 2026-07-06 |
+| Phase 2: Segment Extractor + ZeroMQ | `internal/segment` + `audio` WAV writer + `-tags zmq` PUSH | ✅ | 2026-07-08 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **유예/미결(Phase 1 밖)**: log-mel exact 이식, RKNN(NPU), ASR / GD-013 LiveSource(Pending) / 신규 설계 영역(Speech FSM·Segment Extractor·ZeroMQ·Supervisor).
+
+---
+
+## 2026-07-08 — Phase 2: Segment Extractor + ZeroMQ (신규 설계, 포팅 아님)
+
+- **상태**: ✅ · **상세**: [history/002_segment_extractor_zeromq.md](history/002_segment_extractor_zeromq.md)
+- **한 줄**: `segment_cmd`(Speech FSM 생산) 소비자 = `internal/segment` 추출 스테이지 — RingBuffer→원자적 PCM16 WAV(`.tmp`→rename)→`Notifier` 알림. ZeroMQ PUSH는 순수 Go `go-zeromq/zmq4`, `-tags zmq` 뒤(기본 빌드 CGO-free). 추출 로직은 `Notifier` 인터페이스 의존으로 tag-free·`-race` 전면 테스트.
+- **결정**: [GD-033](decisions.md)(ZMQ 순수 Go+tag)·[GD-034](decisions.md)(Notifier 추상화)·[GD-035](decisions.md)(추출 경계: 교집합 저장/미래 clamp)·[GD-036](decisions.md)(PCM16 WAV writer)·[GD-037](decisions.md)(원자적 저장·명명).
+- **검증**: 기본 게이트(`build/vet/gofmt/test -race`) + `-tags zmq/onnx/live` 빌드 불변 전부 green. 상세는 history 002.
 
 ---
 

@@ -39,6 +39,12 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-029 | sed_score fan-out = rt.RunTee(제네릭, 기본 off); Speech FSM 활성 시에만 raw 큐→tee→{detect,speech} 2개 DROP_OLD 큐로 복제 | Accepted |
 | GD-030 | SegmentCmd 메시지: Python messages.py 정의(segment_type 필드로 type 충돌 회피)를 그대로 이식, Go에서 생산자 최초 배선 | Accepted |
 | GD-031 | Speech FSM(신규 설계): IDLE/SPEECH_CANDIDATE/SPEECH_ACTIVE/SILENCE_CANDIDATE, evidence=ops YAML human_speech 5개 라벨, 히스테리시스+hold+hangover+lookback/lookahead | Accepted |
+| GD-032 | 타깃 순서: mac/Linux **CPU 기본 버전 먼저 완성·안정화** → 그다음 RockChip NPU(RKNN fp16) 추가. 배포/백엔드 확장은 CPU 기준선 안정화 후 착수 | Accepted |
+| GD-033 | ZeroMQ 바인딩 = 순수 Go `go-zeromq/zmq4`(CGO-free); 실제 PUSH 소켓은 `-tags zmq` 뒤, 기본 빌드는 no-op notifier로 CGO-free 유지 | Accepted |
+| GD-034 | Segment Extractor는 구체 ZeroMQ가 아닌 `Notifier` 인터페이스에 의존(tag-free·CGO-free 추출 로직 → -race 전면 테스트); ZeroMQ PUSH는 한 구현 | Accepted |
+| GD-035 | RingBuffer 추출 경계: 과거 유실=교집합만 저장(AllowPartial), 빈 교집합만 skip+AUDIO_ERROR; 미래 EndTs=bounded 대기 후 available로 clamp(무한 대기 금지, ctx 존중) | Accepted |
+| GD-036 | Segment WAV writer = 16k mono **PCM16 LE**(`EncodeWAVMono`/`WriteWAVMono`), float32→int16 포화·반올림, `ParseWAVMono`와 int16-grid round-trip | Accepted |
+| GD-037 | 세그먼트 파일 저장 = `.tmp`→(fsync)→`rename()` 원자적; 명명 `seg_<startMs>_<endMs>.wav`(충돌 시 카운터 접미사), 출력 dir·정책은 `segment.Config` | Accepted |
 
 ---
 
@@ -231,3 +237,49 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - 모든 ts는 sed_score.stream_ts(단일 timebase, 초) 기준.
 - **알려진 한계(의도적 스코프 제한)**: ctx 취소로 스트림이 SPEECH_ACTIVE/SILENCE_CANDIDATE 도중 종료되면 미완성 세그먼트는 flush 없이 버려진다(사용자 승인 하에 Phase 2 범위 밖으로 확정, 후속 필요 시 별도 GD).
 - 근거: PRD §6.4, todo.md Phase 4, Python/src/configs/event_detection.yaml(운영 human_speech), fsm_analyze.md(히스테리시스/hold/latch 관용구 스타일).
+
+## GD-032 — 타깃 순서: CPU 기본 버전 먼저, RockChip NPU는 후속
+
+- **결정**: mac/Linux에서 도는 **CPU 기본 버전을 먼저 완성하고 안정화**한 뒤, 그다음에 **RockChip NPU(RKNN fp16) 버전을 추가**한다. 크로스컴파일/배포·NPU 백엔드 확장은 CPU 기준선이 안정화된 후 착수한다.
+- **이유**:
+  - CPU 경로(순수 Go + waveform/logmel ONNX)는 이미 parity 앵커이자 개발·테스트 주력이라 여기서 기능/계약을 먼저 확정하는 게 리스크가 낮다.
+  - RKNN은 Rockchip 보드 + rknn SDK(aarch64/CGO) 하드웨어 의존이고 int8 정확도 붕괴 → fp16 필요 등 별도 변수라, 안정된 CPU 기준선을 대조군으로 두고 CNN 세션만 교체하는 방식이 안전하다(`logmel-onnx` fp32가 대조 앵커).
+  - CGO/크로스툴체인 도입은 기본 빌드 CGO-free 원칙과 배포 복잡도에 영향 → 기준선 확정 후 격리해 붙인다.
+- **범위 함의**: Phase 2(음성 분기)·Supervisor·통합 러너 등 남은 코어는 CPU 기준선 위에서 진행한다. RKNN/ASR 등 하드웨어·별도 워크스트림 착수 시점은 CLAUDE.md 규칙대로 진행 전 사용자 확인.
+- 근거: CLAUDE.md(범위·Go 개발환경 CGO 주의), handoff.md(유예/다음 후속), python_dev_status §1(RKNN 유예).
+
+## GD-033 — ZeroMQ 바인딩 = 순수 Go, `-tags zmq` 게이팅 (Segment Extractor A)
+
+- **Accepted.** ZeroMQ 바인딩은 순수 Go **`github.com/go-zeromq/zmq4`**(CGO-free)를 채택한다. 대안 `github.com/pebbe/zmq4`는 libzmq CGO가 필요해 타깃 C 크로스툴체인(`CC`) 없이는 크로스컴파일이 막힌다 — CLAUDE.md의 "기본 빌드 CGO-free / 크로스컴파일 타깃 Rockchip arm64" 원칙과 정면충돌이라 배제.
+- **빌드 게이팅**: 실제 PUSH 소켓 코드(`notifier_zmq.go`)는 `//go:build zmq` 뒤에 둔다(기존 `-tags onnx`/`-tags live` 관용구와 정합). 기본 빌드는 no-op/collector notifier만 링크해 의존 최소·CGO-free 유지. `go mod tidy`가 tag 파일의 import를 스캔해 zmq4를 direct require로 유지함을 확인.
+- **트레이드오프**: go-zeromq는 순수 Go라 libzmq 대비 일부 최신 소켓 옵션/성능이 뒤질 수 있으나, KWS 알림용 PUSH 한 소켓엔 충분하고 크로스컴파일 단순성이 압도적으로 중요. 순수 Go라 `-tags zmq` 테스트도 CGO-free로 돈다.
+- 근거: CLAUDE.md(핵심 계약·CGO 주의), PRD §6.7(PUSH→PULL KWS 알림), [GD-012](decisions.md)/[GD-013](decisions.md)(tag 격리 관용구).
+
+## GD-034 — Notifier 추상화 (Segment Extractor B)
+
+- **Accepted.** Segment Extractor는 구체 ZeroMQ가 아니라 `Notifier` 인터페이스(`Notify(SegmentFile) error` + `Close() error`)에만 의존한다. ZeroMQ PUSH는 이 인터페이스의 한 구현(`ZmqNotifier`, `-tags zmq`)일 뿐이고, 테스트·기본 러너는 `NoopNotifier`/`CollectorNotifier`를 쓴다.
+- **효과**: 추출·저장 로직(`extractor.go`/`stage.go`)이 tag-free·CGO-free로 유지돼 `go test -race ./...`(태그 없이)로 전면 검증된다. `SegmentFile`은 파일 경로 + 메타(StartTs/EndTs/DurationS/Reason)만 담고 **오디오 데이터 자체는 전달하지 않는다**(PRD §6.7).
+- 근거: PRD §6.7(경로·메타만 전달), [GD-033](decisions.md).
+
+## GD-035 — RingBuffer 추출 경계 정책 (Segment Extractor C)
+
+- **Accepted.** segment_cmd `[StartTs, EndTs]`를 RingBuffer에서 추출할 때:
+  | 상황 | 결정 |
+  |---|---|
+  | 구간이 링 용량 밖으로 **일부** 덮여쓰임(오래된 시작) | `ReadRange(allowPartial=true)`로 **available과의 교집합만 저장**(best-effort). effStart는 available oldest로 clamp. |
+  | 구간이 **완전히** 과거(교집합 없음) / 링이 빔 / 역전·빈 구간 | 저장 **skip** + `AUDIO_ERROR` SystemEvent로 관측(crash 아님). |
+  | EndTs가 아직 **미래**(lookahead>newest available) | `MaxFutureWaitSeconds`까지만 폴링 대기해 채운 뒤, 못 채우면 available newest로 **clamp**. **무한 대기 금지**, ctx 취소 즉시 존중. |
+- **왜**: KWS 세그먼트는 잘린 오디오라도 없는 것보다 낫다(교집합 저장). 그러나 완전히 유실된 세그먼트를 조용히 0바이트로 만들지 않고 SystemEvent로 관측한다. 미래 대기는 실시간·취소 존중 원칙상 bounded여야 한다 — 실사용상 silence confirm 지연(~2.88s) 덕에 lookahead(0.2s)는 대개 이미 채워져 있어 clamp까지 갈 일이 드물다.
+- 모든 ts는 stream_ts 단일 timebase(초). effEnd는 저장한 실제 프레임 수에서 유도(정직).
+- 근거: [ring_buffer] `AvailableWindow`/`ReadRange(allowPartial)`, CLAUDE.md(실시간 non-blocking·graceful shutdown), [GD-031](decisions.md)(lookback/lookahead).
+
+## GD-036 — Segment WAV writer 포맷 (Segment Extractor D)
+
+- **Accepted.** `internal/audio`에 `EncodeWAVMono([]float32,int)[]byte` + `WriteWAVMono(path,...)`를 추가한다. **16k mono PCM16 LE**(KWS 친화, 표준). float32[-1,1]→int16 변환: `clamp(x,-1,1)·32768 → math.Round → int16`(포화 [-32768,32767]). 기존 `ParseWAVMono`(리더, `v/32768`)의 정확한 역이라 **int16 격자(k/32768) 샘플은 무손실 round-trip**, 그 밖은 양자화 오차 ≤ 1/32768(테스트로 증명).
+- 근거: [audio/source.go] `ParseWAVMono`(round-trip 참조), PRD §6.5(wav 생성).
+
+## GD-037 — 원자적 파일 저장·명명 (Segment Extractor E)
+
+- **Accepted.** 세그먼트 저장은 `.tmp`로 write → (`FsyncBeforeRename`이면 fsync) → `os.Rename()`으로 최종 `.wav`(같은 파일시스템 원자적 교체). 소비자(KWS)가 부분 쓰인 파일을 보지 않게 보장(PRD §6.5).
+- **명명**: `<FilePrefix>_<startMs>_<endMs>.wav`(기본 `seg_`, ms는 9자리 zero-pad로 시간순 정렬). 동일 경계 충돌 시 `_<n>` 카운터 접미사로 회피. 출력 dir·prefix·fsync·partial/미래대기 파라미터는 `segment.Config`(엔진 `Settings`와 분리).
+- 근거: PRD §6.5(.tmp→rename), CLAUDE.md(캡처 config 분리 관용구).
