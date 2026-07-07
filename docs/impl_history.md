@@ -23,10 +23,20 @@
 | 오디오 스파이크 | LiveSource(mac/Linux USB) 조기 검증 | ⏸ (GD-013 Pending, Phase 1 밖) | — |
 | Phase 2: Speech FSM | `internal/speech` + `rt.RunTee` fan-out + `msg.SegmentCmd` | ✅ | 2026-07-06 |
 | Phase 2: Segment Extractor + ZeroMQ | `internal/segment` + `audio` WAV writer + `-tags zmq` PUSH | ✅ | 2026-07-08 |
+| Phase 2: Supervisor | `internal/rt` Supervisor(정책 엔진 + graceful shutdown, bus 단일 소비자) | ✅ | 2026-07-08 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
-> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
-> **다음/유예**: Supervisor(다음, 프롬프트 003 준비)·통합 러너(main) / log-mel exact, RKNN(NPU), ASR.
+> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
+> **다음/유예**: 통합 러너(main)·stage 재시작(GD-039 유예)·AUDIO_ERROR escalation(GD-040 유예) / log-mel exact, RKNN(NPU), ASR.
+
+---
+
+## 2026-07-08 — Phase 2: Supervisor (신규 설계, 포팅 아님)
+
+- **상태**: ✅ · **상세**: [history/003_supervisor.md](history/003_supervisor.md)
+- **한 줄**: `SystemBus`의 유일 소비자 = **Supervisor**(`internal/rt`). 순수 함수 `Decide`(정책표) + `Run`/`Snapshot`/`Drain`. AUDIO_FATAL·코어 스테이지 THREAD_DIED → 주입받은 `cancel`을 idempotent 1회 호출해 graceful shutdown(강제 종료 없음). 사이드 브랜치(speech/segment) 사망은 Observe(PRD §8). `cmd/acu-sed-smoke`의 `bus_consumer`를 supervisor 스테이지로 대체.
+- **결정**: [GD-038](decisions.md)(정책표)·[GD-039](decisions.md)(graceful-shutdown-only)·[GD-040](decisions.md)(AUDIO_ERROR escalation 유예)·[GD-041](decisions.md)(bus 단일 소비자)·[GD-042](decisions.md)(shutdown 메커니즘·배치).
+- **검증**: 기본 게이트(`build/vet/gofmt/test -race`, supervisor 테스트 `-count=5` 무플레이크) + `-tags zmq/live/onnx` 빌드 불변 전부 green. 상세는 history 003.
 
 ---
 

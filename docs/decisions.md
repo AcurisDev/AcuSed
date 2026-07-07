@@ -283,3 +283,40 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **Accepted.** 세그먼트 저장은 `.tmp`로 write → (`FsyncBeforeRename`이면 fsync) → `os.Rename()`으로 최종 `.wav`(같은 파일시스템 원자적 교체). 소비자(KWS)가 부분 쓰인 파일을 보지 않게 보장(PRD §6.5).
 - **명명**: `<FilePrefix>_<startMs>_<endMs>.wav`(기본 `seg_`, ms는 9자리 zero-pad로 시간순 정렬). 동일 경계 충돌 시 `_<n>` 카운터 접미사로 회피. 출력 dir·prefix·fsync·partial/미래대기 파라미터는 `segment.Config`(엔진 `Settings`와 분리).
 - 근거: PRD §6.5(.tmp→rename), CLAUDE.md(캡처 config 분리 관용구).
+
+## GD-038 — Supervisor 이벤트→액션 정책표 (Supervisor A)
+
+- **Accepted.** Supervisor(신규 설계, Python 원본 없음 — PRD §6.8 문서에만 존재)의 정책은 순수 함수 `SupervisorConfig.Decide(SystemEvent) SupervisorAction`(Continue|Shutdown, 부작용 없음)으로 둔다.
+
+  | SystemEventKind | Action | 근거 |
+  |---|---|---|
+  | `AUDIO_FATAL` | **Shutdown** | 회복 불가(오디오 스레드가 backoff/retry 소진) → graceful shutdown 트리거. |
+  | `THREAD_DIED` | **치명 스레드면 Shutdown, 아니면 Observe** | Runner에 재시작 없음([GD-039]) → 코어 스테이지 사망 = 파이프라인 열화. 단 KWS/segment 사이드 브랜치 사망은 메인을 내리지 않음(PRD §8). |
+  | `QUEUE_FULL` | **Observe** | 비치명 backpressure(카운트/로그). |
+  | `AUDIO_ERROR` | **Observe** | 비치명. 오디오 스레드가 backoff→`AUDIO_FATAL` 승격을 소유([GD-040] escalation 스코프 밖). |
+
+- **치명 스레드 집합(`CriticalThreads`)**: 기본 `audio_input`/`sed`/`event_detection`(코어 파이프라인). 비치명: `speech_fsm`/`segment_extractor`/`sed_score_tee`/`event_consumer`. Config로 노출해 `Decide`는 순수 유지.
+- **왜**: 재시작이 없는 현 구조에서 코어 스테이지가 죽으면 파이프라인이 조용히 열화되므로 종료가 정직하다. 반면 PRD §8("KWS 지연/중단이 메인 파이프라인에 영향 없어야 함")에 따라 사이드 브랜치 사망은 관측만 한다.
+- 근거: PRD §6.8(Supervisor 책임), PRD §7(강제 종료 ❌·stop 전파), PRD §8, [runner.go]/[event.go](decisions.md).
+
+## GD-039 — 재시작 스코프: graceful-shutdown-only (Supervisor B)
+
+- **Accepted.** 이번 슬라이스는 **graceful-shutdown-only**로 한정한다. stage 재시작은 범위 밖 — `Runner`엔 재시작 기능이 없고(THREAD_DIED는 발행 후 프로세스 유지가 전부), PRD §6.8도 "shutdown 판단"만 명시한다. stage 재시작(팩토리 추적·재spawn)은 필요 시 별도 GD/프롬프트로 유예.
+- **왜**: "최소·명확한 정책 엔진"(CLAUDE.md·runner.go 주석 과설계 금지) 원칙. 재시작은 Runner 구조 변경을 요구해 슬라이스가 커진다.
+- 근거: PRD §6.8, [runner.go](decisions.md)(재시작 부재), CLAUDE.md(과설계 금지).
+
+## GD-040 — AUDIO_ERROR escalation 유예 (Supervisor C)
+
+- **Accepted.** `AUDIO_ERROR`는 **Observe만** 한다. "짧은 창에서 N회 초과 → Shutdown" escalation은 이번 슬라이스에 넣지 않는다(명시적 스코프 아웃). 이유: (1) `Decide`를 순수·무상태로 유지해 단위 테스트가 쉽고, (2) 오디오 입력 스레드가 이미 backoff→`AUDIO_FATAL` 승격을 소유(handoff "LiveSource 하드닝")해 supervisor escalation은 부분 중복. 향후 필요하면 `SupervisorConfig`에 창/임계 파라미터를 더해 재개(별도 GD).
+- 근거: CLAUDE.md(과설계 금지·비차단), handoff.md(LiveSource 하드닝: 연속 초과 시 AUDIO_FATAL), [GD-038].
+
+## GD-041 — SystemBus 단일 소비자 = Supervisor (Supervisor D)
+
+- **Accepted.** Supervisor가 `SystemBus`의 **유일 소비자**가 된다(GD-029 sed_score와 동형: 두 소비자가 같은 채널을 get하면 서로 훔친다). `cmd/acu-sed-smoke`의 기존 `bus_consumer`(단순 수집)를 Supervisor 스테이지로 **대체**한다. UI/집계/테스트가 봐야 할 관측 이벤트는 버스를 2차 소비하지 않고 Supervisor가 노출하는 **스냅샷**(`Snapshot()`: 처리한 이벤트 목록 + kind별 카운트 + ShutdownTriggered, 동시성 안전)으로 제공한다. 취소 후 잔여 이벤트는 `Drain(bus)`로 배수해 스냅샷에 반영(결정성).
+- 근거: [GD-029](decisions.md)(단일 소비자 채널 훔침 방지), event.go(`C()`/`TryGet()`).
+
+## GD-042 — Shutdown 메커니즘: graceful only, idempotent (Supervisor E)
+
+- **Accepted.** Supervisor는 생성 시 주입받은 `shutdown func()`(= root context의 `cancel`)을 호출해 종료를 트리거한다. `os.Exit`·`panic`·강제 종료 금지(PRD §7). 치명 판단은 **정확히 1회**만 트리거(idempotent: `triggered` 플래그, 락 밖 호출로 재진입/데드락 회피), 트리거 후에도 `ctx.Done`까지 계속 이벤트를 관측·배수한다. `shutdown` 호출은 파일 write 완료(파이프라인 각 스테이지의 ctx 존중)를 존중하는 graceful 전파.
+- **배치**: Supervisor는 `internal/rt`에 둔다(`SystemBus`/`Runner`/`SystemEvent`와 강결합·co-locate, import cycle 없음). 신규 `internal/supervisor` 도메인 분리 대신 rt 코어에 co-locate.
+- 근거: PRD §7(강제 종료 ❌·파일 write 완료 후 종료), CLAUDE.md(context 전파 graceful shutdown), [GD-007](decisions.md)(채널 backbone+context).
