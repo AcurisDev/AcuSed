@@ -45,6 +45,7 @@
 
 ## 범위
 
+- **타깃 순서(GD-032)**: mac/Linux **CPU 기본 버전을 먼저 완성·안정화**한 뒤 **RockChip NPU(RKNN fp16)를 추가**한다. 크로스컴파일/배포·NPU 백엔드 확장은 CPU 기준선 안정화 후 착수(`logmel-onnx` fp32가 RKNN 대조 앵커). Phase 2·Supervisor·통합 러너 등 남은 코어도 CPU 기준선 위에서 진행.
 - **Phase 1(대상)**: 런타임 코어, RingBuffer, SED loop, Event Detection, 메시지, ONNX CPU 백엔드.
 - **유예**: log-mel exact 이식, RKNN(NPU), ASR.
 - **미구현(포팅 아님, 신규 설계)**: Speech FSM, Segment Extractor, ZeroMQ, Supervisor. → 상세는 [docs/python_dev_status.md](docs/python_dev_status.md) §10.
@@ -56,5 +57,29 @@
 - 각 포팅 단위마다 parity 검증 자산(테스트/replay/fixture)을 함께 만든다. 테스트 전략은 [docs/test_plan.md](docs/test_plan.md) 참조. detect 골든 생성기: `tools/golden/gen_detect_golden.py`(원본 import만, 시나리오는 smoke_phase4에서 착안) → `go_port/testdata/detect/`. SED+ONNX 골든은 M6에서 `smoke_phase3_file_sed_onnx.py` 기반으로 추가.
 - 변경 전 `go build ./... && go vet ./... && go test ./...`.
 - **결정 로그**: 확정/미결 결정은 [docs/decisions.md](docs/decisions.md)(GD-xxx) 참조. 새 결정은 여기에 추가하고, 기존 결정을 바꿀 땐 Superseded 처리(조용히 수정 금지).
-- **구현 히스토리**: 각 페이즈(마일스톤) 완료 시 [docs/impl_history.md](docs/impl_history.md)에 한 일·검증·결정·다음을 기록하고 현황 표를 갱신한다.
+- **구현 히스토리**: 아래 "작업 기록·커밋·프롬프트 규칙" 참조(프롬프트 실행 단위로 `docs/history/`에 기록).
 - 불확실한 스코프 결정(RKNN/ASR 착수 시점 등)은 진행 전 사용자에게 확인한다.
+
+## 작업 기록·커밋·프롬프트 규칙
+
+작업은 **프롬프트 실행 단위**(= 한 컨텍스트에서 끝낼 수 있는 작업 슬라이스)로 진행한다. 각 단위는 다음을 반드시 남긴다.
+
+### 히스토리 기록 (프롬프트 실행 단위)
+
+- 프롬프트 실행이 끝나면, 그 실행 내용을 **`docs/history/` 폴더에 자기완결형 한 파일**로 남긴다. (더 이상 한 파일에 누적하지 않는다.)
+- 파일명: `NNN_<slug>.md` — `NNN`은 3자리 증가 순번(`ls docs/history/`의 기존 최댓값+1, 없으면 `001`). 예: `001_speech_fsm.md`.
+- 내용(콜드 스타트에서 읽고 맥락 복원되게): **한 일 / 변경 파일 / 검증(게이트·테스트 결과) / 결정(GD 링크) / 알려진 한계 / 다음 할 일**.
+- [docs/impl_history.md](docs/impl_history.md)는 **인덱스/현황표로만** 유지한다: 각 실행의 한 줄 요약 + `docs/history/NNN_*.md` 링크 + 상태표 행 갱신. 상세 본문은 `docs/history/`에만 둔다.
+
+### 커밋 (슬라이스)
+
+- 작업을 **논리적 슬라이스로 커밋**한다(무관한 변경을 뭉친 대형 단일 커밋 지양). 각 슬라이스는 그 자체로 `go build/vet/test` green인 자족 상태.
+- 프롬프트 실행의 산출물에는 **생성한 `docs/history/NNN_*.md`와 `impl_history.md` 인덱스 갱신을 커밋에 포함**한다(문서만 별도 슬라이스로 두어도 됨).
+- 이 작업과 **무관한 미추적/기존 파일은 스테이징하지 않는다.** 커밋 후 해시를 보고한다.
+
+### 프롬프트 작성 (핸드오프 견딤 + 단위 분할)
+
+- 각 프롬프트는 `/clear`·`/compact` 이후 **콜드 스타트에서 단독 실행 가능한 자기완결형**으로 쓴다: 상단 오리엔테이션(무엇을·왜) → 읽을 파일 지목 → 착수 전 계약 확인 → 구현 → 검증 게이트 → **§기록(`docs/history/` 생성 + 인덱스 갱신)** → **§커밋(슬라이스)**.
+- 큰 작업은 **한 컨텍스트에서 끝낼 크기의 단위로 잘라** 여러 프롬프트로 만든다. 한 프롬프트 = 한 슬라이스 = 한 `docs/history/` 파일 = 한(또는 소수) 논리 커밋.
+- 프롬프트 파일은 [docs/prompts/](docs/prompts/)에 두고, 복사 편하게 **단일 코드블록**으로.
+- **파일명은 실행 순서를 드러내도록 `NNN_<slug>.md` 프리픽스로 넘버링**한다(`NNN`=`ls docs/prompts/`의 기존 최댓값+1, 없으면 001). **프롬프트 번호는 그 실행이 남길 `docs/history/NNN_*.md` 번호와 동일하게** 맞춘다(1 프롬프트 = 같은 번호의 1 history 파일). 예: `docs/prompts/002_segment_extractor_zeromq.md` → 실행 후 `docs/history/002_segment_extractor_zeromq.md`.
