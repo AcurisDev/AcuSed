@@ -9,8 +9,10 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/acuris/pytogo/internal/msg"
 	"github.com/acuris/pytogo/internal/rt"
 	"github.com/acuris/pytogo/internal/sed"
+	"github.com/acuris/pytogo/internal/segment"
 	"github.com/acuris/pytogo/internal/speech"
 )
 
@@ -34,6 +37,7 @@ type pipelineOpts struct {
 	onEvent         func(msg.Message) // 이벤트 sink(JSONL/log); nil 허용
 	enableSpeechFsm bool              // GD-029/031: 기본 off. on이면 sed_score를 fan-out해 Speech FSM도 구동.
 	speechCfg       speech.Config
+	segmentCfg      segment.Config // GD-032~036: segment_cmd 소비자(추출·WAV 저장). OutputDir="" → pid 기반 임시 dir.
 }
 
 // pipelineResult는 실행 요약이다.
@@ -159,16 +163,26 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 		}
 	})
 
-	// segment_cmd 소비자(Speech FSM 비활성이면 항상 비어 있음, 배선 비용만 미미하게 존재).
-	runner.Go(ctx, "segment_consumer", func(ctx context.Context) error {
-		for {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case m := <-w.SegmentCmd.C():
-				collectEvent(m)
-			}
-		}
+	// segment_cmd 소비자 = 실제 Segment Extractor 스테이지(GD-032~036). Speech FSM이 발행한 명령을
+	// RingBuffer에서 추출해 원자적 WAV로 저장하고 Notifier로 알린다. 기본 러너는 CollectorNotifier로
+	// 집계만 한다(ZeroMQ PUSH는 -tags zmq에서만). Speech FSM 비활성이면 큐가 비어 idle.
+	segCfg := opts.segmentCfg
+	if segCfg.SampleRateHz == 0 {
+		segCfg = segment.DefaultConfig()
+		segCfg.OutputDir = opts.segmentCfg.OutputDir
+	}
+	if segCfg.OutputDir == "" {
+		segCfg.OutputDir = filepath.Join(os.TempDir(), fmt.Sprintf("acu_segments_%d", os.Getpid()))
+	}
+	segNotifier := &segment.CollectorNotifier{}
+	runner.Go(ctx, "segment_extractor", func(ctx context.Context) error {
+		_, err := segment.RunStage(ctx, w.SegmentCmd, w.Ring, segNotifier, segment.StageParams{
+			Config:        segCfg,
+			PollTimeout:   opts.pollSleep,
+			ThreadName:    "segment_extractor",
+			OnSystemEvent: w.Bus.Emit,
+		})
+		return err
 	})
 
 	// SystemBus 소비자.
@@ -197,12 +211,18 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 		}
 		collectEvent(m)
 	}
+	// 취소 시점에 큐에 남았던 segment_cmd는 추출 스테이지가 못 잡았을 수 있으므로 여기서 동기 추출한다
+	// (집계 결정성). ctx는 이미 취소됐으니 미래 대기 없는 별도 background로 처리(링은 정적).
 	for {
 		m, ok := w.SegmentCmd.TryGet()
 		if !ok {
 			break
 		}
-		collectEvent(m)
+		if cmd, ok := m.(msg.SegmentCmd); ok {
+			if sf, err := segment.Extract(context.Background(), cmd, w.Ring, segCfg); err == nil {
+				_ = segNotifier.Notify(sf)
+			}
+		}
 	}
 	for {
 		ev, ok := w.Bus.TryGet()
@@ -215,7 +235,8 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 	}
 
 	// 요약 집계. SedScores = detect가 처리한 프레임 수(= 소비한 sed_score 수).
-	res := pipelineResult{FinalSeverity: "NORMAL", Drops: w.Metrics.Snapshot(), SystemEvents: sysEvents, SedScores: sedFrames}
+	// SegmentCmds = 실제로 추출·저장된 세그먼트 수(Segment Extractor가 소비하므로 event_output엔 안 흐름).
+	res := pipelineResult{FinalSeverity: "NORMAL", Drops: w.Metrics.Snapshot(), SystemEvents: sysEvents, SedScores: sedFrames, SegmentCmds: segNotifier.Count()}
 	for _, m := range events {
 		switch v := m.(type) {
 		case msg.ClassEvent:
@@ -227,8 +248,6 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 			res.SeverityStatuses++
 		case msg.YamnetScores:
 			res.YamnetScores++
-		case msg.SegmentCmd:
-			res.SegmentCmds++
 		}
 	}
 	return res
@@ -253,6 +272,7 @@ func main() {
 	blockSize := flag.Int("block-size", 1024, "input block size (frames)")
 	outPath := flag.String("out", "", "write events as JSONL to this file (default: log)")
 	enableSpeechFsm := flag.Bool("enable-speech-fsm", false, "run Speech FSM stage alongside detect (GD-029/031; fans sed_score out to a second consumer)")
+	segmentDir := flag.String("segment-dir", "", "output dir for extracted speech segment WAVs (empty = temp dir; Segment Extractor, GD-032~036)")
 	timeout := flag.Duration("timeout", 30*time.Second, "safety timeout")
 	flag.Parse()
 
@@ -338,6 +358,7 @@ func main() {
 		settings: settings, src: src, model: model, detectCfg: detectCfg,
 		maxWindows: *maxWindows, pollSleep: 5 * time.Millisecond, onEvent: onEvent,
 		enableSpeechFsm: *enableSpeechFsm, speechCfg: speech.DefaultConfig(),
+		segmentCfg: func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = *segmentDir; return c }(),
 	})
 
 	log.Printf("acu-sed-smoke done: backend=%s sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d segment_cmd=%d final_severity=%s",

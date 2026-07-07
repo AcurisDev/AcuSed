@@ -9,6 +9,7 @@ import (
 	"github.com/acuris/pytogo/internal/audio"
 	"github.com/acuris/pytogo/internal/config"
 	"github.com/acuris/pytogo/internal/detect"
+	"github.com/acuris/pytogo/internal/segment"
 	"github.com/acuris/pytogo/internal/speech"
 )
 
@@ -178,10 +179,13 @@ func TestPipelineEndToEndWithSpeechFsm(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	segCfg := segment.DefaultConfig()
+	segCfg.OutputDir = t.TempDir()
+
 	res := runPipeline(ctx, pipelineOpts{
 		settings: s, src: src, model: model, detectCfg: smokeDetectConfig(),
 		maxWindows: 16, pollSleep: time.Millisecond,
-		enableSpeechFsm: true, speechCfg: speechCfg,
+		enableSpeechFsm: true, speechCfg: speechCfg, segmentCfg: segCfg,
 	})
 
 	// detect 쪽 결과는 fan-out 유무와 무관히 TestPipelineEndToEndEvents와 동일해야 한다.
