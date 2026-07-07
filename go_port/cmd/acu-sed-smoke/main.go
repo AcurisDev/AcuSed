@@ -63,7 +63,11 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 
 	var mu sync.Mutex
 	var events []msg.Message
-	var sysEvents []rt.SystemEvent
+
+	// Supervisor = SystemBus의 유일 소비자(GD-041). 치명 이벤트(AUDIO_FATAL / 코어 스테이지 THREAD_DIED)
+	// 시 cancel을 1회 호출해 graceful shutdown을 트리거한다(강제 종료 없음, GD-042). 관측 이벤트는
+	// 스냅샷으로 노출한다(버스를 2차 소비하지 않음).
+	sup := rt.NewSupervisor(rt.DefaultSupervisorConfig(), cancel)
 
 	collectEvent := func(m msg.Message) {
 		mu.Lock()
@@ -185,18 +189,9 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 		return err
 	})
 
-	// SystemBus 소비자.
-	runner.Go(ctx, "bus_consumer", func(ctx context.Context) error {
-		for {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case ev := <-w.Bus.C():
-				mu.Lock()
-				sysEvents = append(sysEvents, ev)
-				mu.Unlock()
-			}
-		}
+	// SystemBus 소비자 = Supervisor(유일 소비자). 치명 이벤트면 cancel()로 graceful shutdown 트리거.
+	runner.Go(ctx, "supervisor", func(ctx context.Context) error {
+		return sup.Run(ctx, w.Bus)
 	})
 
 	// sed+detect 완료 → 취소 → 나머지 stage 합류.
@@ -224,19 +219,13 @@ func runPipeline(parent context.Context, opts pipelineOpts) pipelineResult {
 			}
 		}
 	}
-	for {
-		ev, ok := w.Bus.TryGet()
-		if !ok {
-			break
-		}
-		mu.Lock()
-		sysEvents = append(sysEvents, ev)
-		mu.Unlock()
-	}
+	// 취소 후 버스에 남은 시스템 이벤트는 Supervisor가 배수해 스냅샷에 반영한다(단일 소비자 유지).
+	sup.Drain(w.Bus)
 
 	// 요약 집계. SedScores = detect가 처리한 프레임 수(= 소비한 sed_score 수).
 	// SegmentCmds = 실제로 추출·저장된 세그먼트 수(Segment Extractor가 소비하므로 event_output엔 안 흐름).
-	res := pipelineResult{FinalSeverity: "NORMAL", Drops: w.Metrics.Snapshot(), SystemEvents: sysEvents, SedScores: sedFrames, SegmentCmds: segNotifier.Count()}
+	// SystemEvents = Supervisor가 관측한 이벤트 스냅샷.
+	res := pipelineResult{FinalSeverity: "NORMAL", Drops: w.Metrics.Snapshot(), SystemEvents: sup.Snapshot().Events, SedScores: sedFrames, SegmentCmds: segNotifier.Count()}
 	for _, m := range events {
 		switch v := m.(type) {
 		case msg.ClassEvent:

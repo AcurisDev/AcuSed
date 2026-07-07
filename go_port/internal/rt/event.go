@@ -22,7 +22,7 @@ type SystemEvent struct {
 
 // SystemBus는 SystemEvent 발행/수신 버스다(내부 큐는 DROP_OLD, full 이벤트 미발행).
 // 대응: Python acu_sed/system_bus.py SystemEventBus.
-// 직접 호출 대신 Supervisor(미구현)가 C()/TryGet()으로 관측한다.
+// 직접 호출 대신 Supervisor가 유일 소비자로서 C()/TryGet()으로 관측한다(supervisor.go).
 type SystemBus struct {
 	q *Queue[SystemEvent]
 }

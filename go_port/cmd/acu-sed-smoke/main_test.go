@@ -9,9 +9,19 @@ import (
 	"github.com/acuris/pytogo/internal/audio"
 	"github.com/acuris/pytogo/internal/config"
 	"github.com/acuris/pytogo/internal/detect"
+	"github.com/acuris/pytogo/internal/rt"
 	"github.com/acuris/pytogo/internal/segment"
 	"github.com/acuris/pytogo/internal/speech"
 )
+
+// panicModel은 Predict마다 panic해 코어 스테이지(sed) THREAD_DIED를 유발한다.
+// (sed.Run은 panic을 recover해 THREAD_DIED로 승격 후 루프를 계속하므로, Supervisor의
+// 치명 판단(→ graceful shutdown)으로만 파이프라인이 접혀야 한다.)
+type panicModel struct{}
+
+func (panicModel) Predict(pcm []float32, sampleRate int) (map[string]float64, error) {
+	panic("boom")
+}
 
 // rampModel은 프레임마다 지정 라벨 점수를 시퀀스대로 반환하는 stub Model.
 // (DummyModel=0.0은 이벤트를 못 내므로 wiring 검증엔 이 stub을 쓴다.)
@@ -213,6 +223,43 @@ func TestPipelineEndToEndWithSpeechFsm(t *testing.T) {
 		if d.DroppedNew > 0 || d.DroppedOld > 0 {
 			t.Fatalf("unexpected drops[%s]: %+v", name, d)
 		}
+	}
+}
+
+// 코어 스테이지(sed) THREAD_DIED → Supervisor가 치명 판단 → graceful shutdown 트리거 →
+// 파이프라인이 ctx 타임아웃 전에 스스로 접혀야 한다(강제 종료·행 없음, THREAD_DIED 관측).
+func TestPipelineSupervisorShutdownOnCriticalThreadDied(t *testing.T) {
+	s := smokeSettings()
+	src := audio.NewFileSource(make([]float32, 4000), s.AudioSampleRateHz, 64)
+
+	// ctx 타임아웃(10s)은 넉넉히 — Supervisor가 고장 나면 detect가 maxWindows(거대)까지 폴링해
+	// 가드(3s)에 걸려 실패한다. Supervisor가 동작하면 ms 단위로 접힌다.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	done := make(chan pipelineResult, 1)
+	go func() {
+		done <- runPipeline(ctx, pipelineOpts{
+			settings: s, src: src, model: panicModel{}, detectCfg: smokeDetectConfig(),
+			maxWindows: 1000000, pollSleep: time.Millisecond,
+		})
+	}()
+
+	var res pipelineResult
+	select {
+	case res = <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("pipeline did not collapse after critical THREAD_DIED (supervisor shutdown failed / hang)")
+	}
+
+	var sawThreadDied bool
+	for _, ev := range res.SystemEvents {
+		if ev.Kind == rt.ThreadDied {
+			sawThreadDied = true
+		}
+	}
+	if !sawThreadDied {
+		t.Fatalf("expected THREAD_DIED system event in snapshot, got %+v", res.SystemEvents)
 	}
 }
 

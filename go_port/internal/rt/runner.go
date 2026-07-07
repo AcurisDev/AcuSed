@@ -8,7 +8,8 @@ import (
 
 // Runner는 goroutine stage 러너다(대응: threading_runtime.py ManagedThread + stop_event → context).
 // 각 stage는 panic 시 crash 대신 THREAD_DIED SystemEvent로 승격되고, context 취소로 graceful 종료한다.
-// Wait로 전 stage 합류(WaitGroup). Supervisor는 미구현이라 최소 골격만 둔다(과설계 금지).
+// Wait로 전 stage 합류(WaitGroup). THREAD_DIED는 Supervisor(supervisor.go)가 관측·판단한다.
+// Runner 자체엔 stage 재시작 기능이 없다(graceful-shutdown-only, GD-039) — 재시작은 후속.
 type Runner struct {
 	bus *SystemBus
 	wg  sync.WaitGroup
