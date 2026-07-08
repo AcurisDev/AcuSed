@@ -1,0 +1,22 @@
+[
+  {
+    "scenario": "sine_440",
+    "num_samples": 16000,
+    "num_frames": 101
+  },
+  {
+    "scenario": "multi_tone",
+    "num_samples": 20000,
+    "num_frames": 126
+  },
+  {
+    "scenario": "white_noise",
+    "num_samples": 12000,
+    "num_frames": 76
+  },
+  {
+    "scenario": "speech_like",
+    "num_samples": 24000,
+    "num_frames": 151
+  }
+]

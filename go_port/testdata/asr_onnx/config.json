@@ -1,0 +1,10 @@
+{
+  "model_file": "iitp_model.onnx",
+  "model_sha256": "6c5d4fe7d958e05f84d63e3eb998244ca917fa9692b90cfb43cd985a5b662461",
+  "labels_file": "iitp_model.labels.json",
+  "labels_sha256": "8fde50a3e34533e6bb1a6c5c4d7931a0717cbeae0ff77b6349f4a4f718305d52",
+  "num_labels": 501,
+  "sample_rate_hz": 16000,
+  "top_k": 3,
+  "confidence_threshold": 0.0
+}
