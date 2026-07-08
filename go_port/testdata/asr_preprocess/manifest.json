@@ -1,0 +1,37 @@
+[
+  {
+    "scenario": "basic_trim",
+    "in_samples": 22000,
+    "out_samples": 16256
+  },
+  {
+    "scenario": "all_silence",
+    "in_samples": 3000,
+    "out_samples": 3000
+  },
+  {
+    "scenario": "sub_frame",
+    "in_samples": 300,
+    "out_samples": 300
+  },
+  {
+    "scenario": "noise_gate",
+    "in_samples": 2148,
+    "out_samples": 2148
+  },
+  {
+    "scenario": "normalize_peak",
+    "in_samples": 500,
+    "out_samples": 500
+  },
+  {
+    "scenario": "all_on",
+    "in_samples": 22000,
+    "out_samples": 16256
+  },
+  {
+    "scenario": "tail_boundary",
+    "in_samples": 4600,
+    "out_samples": 4600
+  }
+]

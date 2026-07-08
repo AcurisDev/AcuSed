@@ -1,0 +1,10 @@
+{
+  "sample_rate_hz": 16000,
+  "normalize_peak": true,
+  "noise_gate_enabled": true,
+  "noise_gate_threshold_db": -30.0,
+  "trim_silence": true,
+  "trim_threshold_db": -45.0,
+  "trim_margin_s": 0.3,
+  "trim_frame_length": 512
+}
