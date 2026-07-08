@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/acuris/pytogo/internal/app"
+	"github.com/acuris/pytogo/internal/asr"
 	"github.com/acuris/pytogo/internal/audio"
 	"github.com/acuris/pytogo/internal/config"
 	"github.com/acuris/pytogo/internal/detect"
@@ -43,7 +44,10 @@ func main() {
 	blockSize := flag.Int("block-size", 1024, "input block size (frames)")
 	outPath := flag.String("out", "", "write events as JSONL to this file (default: log)")
 	enableSpeechFsm := flag.Bool("enable-speech-fsm", false, "run Speech FSM stage alongside detect (GD-029/031; fans sed_score out to a second consumer)")
-	enableAsr := flag.Bool("enable-asr", false, "run ASR stage (DummyAsrModel; detect forwards human_speech class_event → asr_trigger; GD-048~052)")
+	enableAsr := flag.Bool("enable-asr", false, "run ASR stage (detect forwards human_speech class_event → asr_trigger; GD-048~052)")
+	asrBackend := flag.String("asr-backend", "dummy", "ASR backend: dummy | onnx (onnx needs -tags onnx; OnnxNemoAsrModel mel→ONNX→top-K, GD-061~065)")
+	asrModelPath := flag.String("asr-model", "", "ASR ONNX model path (asr-backend=onnx; empty = OnnxNemoConfig default)")
+	asrLabels := flag.String("asr-labels", "", "ASR labels JSON path (asr-backend=onnx; empty = sidecar <stem>.labels.json)")
 	segmentDir := flag.String("segment-dir", "", "output dir for extracted speech segment WAVs (empty = temp dir; Segment Extractor, GD-032~036)")
 	timeout := flag.Duration("timeout", 30*time.Second, "safety timeout")
 	flag.Parse()
@@ -72,6 +76,21 @@ func main() {
 		detectCfg, err = detect.LoadConfigFromYAML(*cfgPath)
 		if err != nil {
 			log.Fatalf("acu-sed-smoke: load config: %v", err)
+		}
+	}
+
+	// ASR 모델(tag 팩토리, GD-064): 기본 dummy(nil → app이 DummyAsrModel). --asr-backend onnx면
+	// OnnxNemoAsrModel(=-tags onnx 필요). enable-asr가 아니면 구성하지 않는다.
+	var asrModel asr.AsrModel
+	if *enableAsr && *asrBackend != "" && *asrBackend != "dummy" {
+		asrModel, err = app.NewAsrModel(app.AsrModelSpec{
+			Backend:      *asrBackend,
+			ModelPath:    *asrModelPath,
+			LabelsPath:   *asrLabels,
+			SampleRateHz: settings.AudioSampleRateHz,
+		})
+		if err != nil {
+			log.Fatalf("acu-sed-smoke: asr backend: %v", err)
 		}
 	}
 
@@ -132,6 +151,7 @@ func main() {
 		EnableSpeechFsm: *enableSpeechFsm, SpeechCfg: speech.DefaultConfig(),
 		SegmentCfg: func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = *segmentDir; return c }(),
 		EnableAsr:  *enableAsr,
+		AsrModel:   asrModel,
 	})
 
 	log.Printf("acu-sed-smoke done: backend=%s sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d segment_cmd=%d asr_result=%d final_severity=%s",

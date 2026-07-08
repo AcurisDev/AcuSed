@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/acuris/pytogo/internal/app"
+	"github.com/acuris/pytogo/internal/asr"
 	"github.com/acuris/pytogo/internal/audio"
 	"github.com/acuris/pytogo/internal/config"
 	"github.com/acuris/pytogo/internal/detect"
@@ -56,6 +57,9 @@ type options struct {
 	outPath         string
 	enableSpeechFsm bool
 	enableAsr       bool
+	asrBackend      string
+	asrModel        string
+	asrLabels       string
 	segmentDir      string
 	zmqEndpoint     string
 	zmqBind         bool
@@ -84,7 +88,10 @@ func parseFlags(args []string) (options, error) {
 	fs.IntVar(&o.blockSize, "block-size", 1024, "input block size (frames)")
 	fs.StringVar(&o.outPath, "out", "", "write events as JSONL to this file (default: log)")
 	fs.BoolVar(&o.enableSpeechFsm, "enable-speech-fsm", false, "run Speech FSM + Segment Extractor stages (GD-029~037)")
-	fs.BoolVar(&o.enableAsr, "enable-asr", false, "run ASR stage (DummyAsrModel skeleton; detect forwards human_speech class_event → asr_trigger; GD-048~052)")
+	fs.BoolVar(&o.enableAsr, "enable-asr", false, "run ASR stage (detect forwards human_speech class_event → asr_trigger; GD-048~052)")
+	fs.StringVar(&o.asrBackend, "asr-backend", "dummy", "ASR backend: dummy | onnx (onnx needs -tags onnx; OnnxNemoAsrModel mel→ONNX→top-K, GD-061~065)")
+	fs.StringVar(&o.asrModel, "asr-model", "", "ASR ONNX model path (asr-backend=onnx; empty = OnnxNemoConfig default)")
+	fs.StringVar(&o.asrLabels, "asr-labels", "", "ASR labels JSON path (asr-backend=onnx; empty = sidecar <stem>.labels.json)")
 	fs.StringVar(&o.segmentDir, "segment-dir", "", "output dir for extracted speech segment WAVs (empty = temp dir)")
 	fs.StringVar(&o.zmqEndpoint, "zmq-endpoint", "", "ZeroMQ PUSH endpoint for segment notify (needs -tags zmq; empty = collector)")
 	fs.BoolVar(&o.zmqBind, "zmq-bind", true, "bind the ZeroMQ socket (KWS connects); false = connect (source=zmq)")
@@ -114,6 +121,21 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	})
 	if err != nil {
 		return app.Result{}, err
+	}
+
+	// ASR 모델(tag 팩토리, GD-064): 기본 dummy(nil → app이 DummyAsrModel). --asr-backend onnx면
+	// OnnxNemoAsrModel(=-tags onnx 필요). enable-asr가 아니면 구성하지 않는다.
+	var asrModel asr.AsrModel
+	if o.enableAsr && o.asrBackend != "" && o.asrBackend != "dummy" {
+		asrModel, err = app.NewAsrModel(app.AsrModelSpec{
+			Backend:      o.asrBackend,
+			ModelPath:    o.asrModel,
+			LabelsPath:   o.asrLabels,
+			SampleRateHz: settings.AudioSampleRateHz,
+		})
+		if err != nil {
+			return app.Result{}, err
+		}
 	}
 
 	detectCfg := detect.DefaultConfig()
@@ -175,6 +197,7 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		SegmentCfg: func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = o.segmentDir; return c }(),
 		Notifier:   notifier,
 		EnableAsr:  o.enableAsr,
+		AsrModel:   asrModel,
 	})
 	return res, nil
 }
