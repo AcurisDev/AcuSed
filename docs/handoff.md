@@ -51,9 +51,9 @@ parity 기준(GD-009): 상태전이 시퀀스·프레임 **정확 일치** + 수
 
 - **타깃 순서(GD-032)**: mac/Linux **CPU 기본 버전 먼저 완성·안정화** → 그다음 RockChip NPU(RKNN fp16). 아래 남은 코어도 CPU 기준선 위에서 진행.
 - **Phase 2 신규설계 완료** — Speech FSM·Segment Extractor·ZeroMQ·Supervisor·통합 러너(`cmd/acu-sed`) 완료. **ASR end-to-end 완료**: 골격(1/3, GD-048~052)·전처리(2/3, GD-053~055)·mel(3a/4, GD-056~060)·ONNX(3b/4, GD-061~065). **다음은 GD-032 순서: 크로스컴파일/배포 → RKNN fp16 NPU.** 유예: stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047).
-- **RKNN FP16 백엔드** — 실배포 타깃(Rockchip NPU). 음성모델은 int8 정확도 붕괴 → **fp16**. log-mel은 CPU 전처리, CNN만 NPU fp16. **Rockchip 보드 + rknn SDK(aarch64/CGO) 필요**라 유예. `logmel-onnx`(CNN-only ONNX fp32)가 이미 **parity 앵커** — RKNN 착수 시 CNN 세션만 교체해 대조.
-- **크로스컴파일/배포** — 타깃 Linux arm64(Rockchip): `GOOS/GOARCH` + 타깃 CC 크로스툴체인 + 타깃 `libonnxruntime`/miniaudio. `GOTOOLCHAIN=local` 오프라인.
-- **잔여 하드닝** — log-mel exact 이식.
+- **(다음) 크로스컴파일/배포** — 타깃 Linux arm64(Rockchip): `GOOS/GOARCH` + 타깃 CC 크로스툴체인 + 타깃 `libonnxruntime`/miniaudio. `GOTOOLCHAIN=local` 오프라인. CPU 기준선(현재 완성)을 타깃 보드에 올리는 단계.
+- **잔여 하드닝(선택)** — log-mel exact 이식, 실측 오디오로 Speech FSM/ASR 임계값 튜닝, stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047).
+- **RKNN FP16 백엔드 (★맨 마지막★ — 사용자 지시로 최후로 미룸)** — 실배포 NPU. 음성모델 int8 정확도 붕괴 → **fp16**. log-mel은 CPU 전처리, CNN만 NPU fp16. **Rockchip 보드 + rknn SDK(aarch64/CGO) 필요**. `logmel-onnx`(CNN-only ONNX fp32)가 이미 **parity 앵커** — RKNN 착수 시 CNN 세션만 교체해 대조.
 
 ## 작업 방식 메모 (상세 규칙은 CLAUDE.md "작업 기록·커밋·프롬프트 규칙")
 
