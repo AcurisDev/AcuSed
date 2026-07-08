@@ -63,6 +63,11 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-053 | ASR 전처리 exact 포팅(006): `StandardPreprocessor`=preprocess_for_asr 1:1(copy→gate?→trim?→normalize?); RMS/dBFS는 float64 누산, PCM 입출력 float32; 꼬리 프레임·margin 절단·all-silence 원본반환 충실 | Accepted |
 | GD-054 | ASR 전처리 골든: `tools/golden/gen_asr_preprocess_golden.py`(Python import만) → `go_port/testdata/asr_preprocess/<scn>/`(config/input/expected, PCM=base64 float32 LE); 7 시나리오; 대조=샘플 ±1e-6 + 길이/인덱스 정확일치 | Accepted |
 | GD-055 | ASR 전처리 배선: app/러너 ASR 경로 기본 Preprocessor를 `StandardPreprocessor`로 교체(IdentityPreprocessor는 테스트/폴백 유지); PreprocessConfig zero(TrimFrameLength=0)면 DefaultPreprocessConfig로 방어적 폴백 | Accepted |
+| GD-056 | ASR mel 기준 구현 = **torchaudio**(librosa fallback은 py310 미설치·프로덕션 경로 아님). 골든 앵커·자산 모두 torchaudio에서 추출 | Accepted |
+| GD-057 | ASR mel 자산 = torchaudio 추출 커밋(`internal/asr/assets/`: hann(320) + slaney filterbank(257×64), float32 LE, sha256 PROVENANCE); slaney mel 수학 재구현 회피 | Accepted |
+| GD-058 | ASR mel 수치 parity: pre-emphasis→center reflect pad(256)→hann offset 96→rfft512→power→mel matmul→log(+2⁻²⁴)→per-freq z-score(ss clamp guard/denom). float64 누산·최종 float32. tolerance **±1e-3**(실측 real ~4e-5, silence noise floor ~4.5e-4) | Accepted |
+| GD-059 | ASR mel 출력 계약: `ComputeMel(wav []float32, sr int) (feats []float32, nMels, T int, err error)`, feats=[1,64,T] 배치 제거 row-major([mel*T+t]); 입력 ≤256 샘플은 error(reflect pad 불가, torch도 crash 구간·min_segment 가드) | Accepted |
+| GD-060 | ASR mel 골든: `tools/golden/gen_asr_mel_golden.py`(torchaudio 호출) → `testdata/asr_mel/<scn>/`; 6 시나리오; silence는 bit-zero 대신 노이즈 플로어(bit-zero면 torch z-score가 float32 mean 반올림 잡음만 내는 degenerate) | Accepted |
 
 ---
 
@@ -443,3 +448,39 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **Accepted.** app/러너 ASR 경로(`internal/app.pipeline`)의 기본 `Preprocessor`를 `IdentityPreprocessor`에서 **`StandardPreprocessor`로 교체**(EnableAsr 기본 경로). `IdentityPreprocessor`는 **테스트/폴백용으로 유지**([GD-048](decisions.md) 골격 기본 → 상위 스택 실전 전처리로 승격).
 - **PreprocessConfig 폴백**: `opts.AsrPreprocessConfig`가 zero(`TrimFrameLength==0`)면 `DefaultPreprocessConfig()`(trim_silence=true, frame_length=512) 채택. 이유: zero면 `n/frameLength` 나눗셈 위험 + 전처리 무효화. `AsrConfig` 폴백([GD-052](decisions.md) 배선)과 동형 방어.
 - 근거: [GD-048](decisions.md)(골격은 Identity 기본), [GD-053](decisions.md)(exact 전처리), CLAUDE.md(과설계 금지·기본 CGO-free — 전처리는 순수 Go).
+
+## GD-056 — ASR mel 기준 구현 = torchaudio (ASR 3a A)
+
+- **Accepted.** `asr_model._compute_mel_features`는 `try torchaudio → except librosa`이지만, **py310에 librosa가 미설치**라 torchaudio(2.9.1)가 항상 성공한다 → **프로덕션 경로 = torchaudio**. 실제 ONNX 모델이 먹는 입력도 torchaudio 산출이므로 골든 앵커·자산을 **torchaudio로 확정**. torchaudio-vs-librosa 실측은 librosa 부재로 불가(설치는 사용자 환경 변경이라 하지 않음) — "모델이 실제 먹는 입력 = torchaudio"라는 더 강한 근거로 대체.
+- 근거: `asr_model.py`(폴백 순서), CLAUDE.md(exact 포팅=실동작 동등성), [GD-024](decisions.md)(FFT tolerance parity 방식).
+
+## GD-057 — ASR mel 상수 자산 = torchaudio 추출 커밋 (ASR 3a B)
+
+- **Accepted.** hann 윈도우(320, `periodic=False` 대칭)와 slaney mel filterbank(257×64, `[freq][mel]` row-major)를 `_compute_mel_features`와 **동일 파라미터**의 `torchaudio.transforms.MelSpectrogram`에서 추출해 `go_port/internal/asr/assets/`에 float32 LE로 커밋(`asr_hann_320.bin`·`asr_mel_fb_257x64.bin` + sha256 `PROVENANCE.txt`). slaney mel scale·정규화 수학을 Go에서 재구현하지 않아 parity 리스크 제거([internal/logmel] embed 관용구 동일). Go는 embed 로드 후 float64로 승격해 계산.
+- **FFT**: `internal/asr/mel_fft.go`에 512 radix-2 DIT FFT를 **자체 포함**(logmel `fft512`는 unexported·YAMNet 상수 결합이라 재사용 대신 복제 — 패키지 디커플). numpy rfft/torch.stft 대응 성질 유지.
+- 근거: [GD-021](decisions.md)(자산 런타임 로딩·sha256), [GD-024](decisions.md)(pure-Go FFT), `internal/logmel/logmel.go`(embed+PROVENANCE 관례).
+
+## GD-058 — ASR mel 수치 parity 파이프라인·tolerance (ASR 3a C)
+
+- **Accepted.** `_compute_mel_features`(torchaudio) 1:1 이식:
+  1. **pre-emphasis**: `y[0]` 보존, `y[i]=wav[i]-0.97*wav[i-1]`(float64).
+  2. **center reflect pad** `n_fft//2=256`(torch `center=True, pad_mode="reflect"`) — 좌 `padded[j]=y[pad-j]`, 우 `padded[pad+n-1+m]=y[n-1-m]`.
+  3. **프레임**: `hop=160`, 프레임 길이 `n_fft=512`; 대칭 hann(320)을 **offset `(512-320)/2=96`**에 배치(torch.stft가 win<n_fft를 중앙 배치 — 실측 검증: offset 96 power diff 1.8e-5 vs offset 0의 91% 오차).
+  4. **rfft512 → power** `|·|²`(magnitude 아님).
+  5. **slaney mel matmul** `mel[m]=Σ_k power[k]·fb[k][m]`.
+  6. `log(mel + 2⁻²⁴)`.
+  7. **per-frequency(mel row) z-score**: `mean=Σ/T`; `std=sqrt( clamp(Σ(x-mean)², 2⁻²⁴) / max(T-1,1) )`; `(x-mean)/(std+1e-5)`. (torch는 **합(ss)을 clamp** 후 나눔 — librosa는 var를 clamp; torchaudio 기준이라 ss-clamp.)
+- **정밀도**: numpy/torch 대응은 **float64 누산, 최종 float32**. torch.stft vs 순수 Go rfft(power ~1.8e-5)가 log·z-score로 증폭 → **tolerance ±1e-3**(GD-009보다 느슨, GD-024 방식). 실측: real 신호 max abs diff ~1-4e-5, silence(노이즈 플로어) ~4.5e-4.
+- 근거: `asr_model.py` `_compute_mel_features`, [GD-009](decisions.md)/[GD-024](decisions.md), 실측(offset·tolerance).
+
+## GD-059 — ASR mel 출력 계약·짧은 입력 (ASR 3a D)
+
+- **Accepted.** 공개 함수 `ComputeMel(wav []float32, sr int) (feats []float32, nMels, T int, err error)`. `feats`는 torch `[1,64,T]`에서 배치 제거한 **row-major `[mel*T + t]`**(길이 `nMels*T`), `nMels=64`, `T=1+n//160`. 008(OnnxNemoAsrModel)이 소비.
+- **짧은 입력**: `n ≤ 256`이면 center reflect pad(256)가 불가하므로 **error**(원본 torchaudio도 이 구간 crash → 계약 밖). 실사용은 ASR `min_segment_seconds`(0.5s=8000)로 가드돼 도달하지 않음. `sr`은 자산이 16k 고정이라 참조만(계약 유지).
+- 근거: 실측(reflect pad `pad<len` 요구 → `n>256`), asr_thread `min_segment` 가드, `asr_model.py` 출력 shape.
+
+## GD-060 — ASR mel 골든 생성·검증 (ASR 3a E)
+
+- **Accepted.** `tools/golden/gen_asr_mel_golden.py`가 `_compute_mel_features`(torchaudio 경로)를 **호출만** 해 결정적 합성 웨이브폼의 feats를 `go_port/testdata/asr_mel/<scn>/`에 덤프(wav 입력·feats 기대, float32 LE base64) + 동일 스크립트가 자산 추출. Go 테스트가 로드→비교(±1e-3, shape 정확일치) + 자산 sha256 PROVENANCE 검증.
+- **6 시나리오**: `sine_440`·`multi_tone`·`white_noise`·`silence`·`speech_like`·`short_gt_win`(전부 >256; reflect pad 제약). **silence는 bit-zero가 아닌 노이즈 플로어(≈-80 dBFS)** — bit-zero면 log-mel이 완전 상수라 torch z-score가 **float32 mean 반올림 잡음(±0.03)**만 내는 degenerate 케이스이고 pure-Go float64 reduction은 정확히 0을 내 발산(현실 묵음은 노이즈 플로어라 이 경로가 더 대표적). 이 float32-reduction 발산은 알려진 한계로 문서화.
+- 근거: `tools/golden/README.md`(골든 관례), [GD-058](decisions.md)(tolerance), 실측(bit-zero silence 발산 원인).

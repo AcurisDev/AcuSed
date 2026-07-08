@@ -27,10 +27,20 @@
 | Phase 2: 통합 러너 | `internal/app`(조립부 추출) + `cmd/acu-sed`(생산 entrypoint, 시그널·exit code) | ✅ | 2026-07-08 |
 | ASR 골격(1/3) | `internal/asr`(포팅: 상태기계+DummyAsrModel+Identity) + detect 트리거 훅 + `--enable-asr` | ✅ | 2026-07-08 |
 | ASR 전처리(2/3) | `internal/asr` `StandardPreprocessor`(preprocess_for_asr exact) + 골든 7종 parity ±1e-6 + 기본 배선 | ✅ | 2026-07-08 |
+| ASR mel(3a/4) | `internal/asr` `ComputeMel`(_compute_mel_features torchaudio exact) + 자산 embed + 골든 6종 parity ±1e-3 | ✅ | 2026-07-08 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
-> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
-> **다음/유예**: ASR 007(OnnxNemoAsrModel: mel+ONNX+CTC) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact, RKNN(NPU), 크로스컴파일·배포(Rockchip arm64).
+> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
+> **다음/유예**: ASR 008(OnnxNemoAsrModel: mel→ONNX→softmax→라벨, -tags onnx) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact, RKNN(NPU), 크로스컴파일·배포(Rockchip arm64).
+
+---
+
+## 2026-07-08 — ASR (3a/4) mel feature exact 포팅 (포팅)
+
+- **상태**: ✅ · **상세**: [history/007_asr_mel.md](history/007_asr_mel.md)
+- **한 줄**: `asr_model._compute_mel_features`(torchaudio 경로)를 순수 Go **`ComputeMel`**(`internal/asr`)로 exact 이식 — pre-emphasis→center reflect pad(256)→hann(320) offset 96→rfft512→power→slaney mel(257×64)→log(+2⁻²⁴)→per-freq z-score→feats[1,64,T]. 착수 전 실측으로 기준=torchaudio(librosa 미설치)·윈도우 offset 96·≤256 error 확정. hann·filterbank는 torchaudio 추출 커밋 자산(sha256 PROVENANCE), 512 FFT는 asr 자체 포함. 골든 6종(torchaudio) ±1e-3(실 신호 ~1e-5, silence 노이즈플로어 4.5e-4). 런타임 배선 변경 없음(008이 소비).
+- **결정**: [GD-056](decisions.md)(기준=torchaudio)·[GD-057](decisions.md)(자산·FFT)·[GD-058](decisions.md)(파이프라인·tolerance)·[GD-059](decisions.md)(시그니처·≤256 error)·[GD-060](decisions.md)(골든·silence).
+- **검증**: 기본 게이트(`build/vet/gofmt/test -race`) 전 패키지 green + `-tags zmq/live/onnx` 불변 + 골든 6종·자산 sha256 통과. 상세는 history 007.
 
 ---
 
