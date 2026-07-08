@@ -155,6 +155,12 @@ func Run(parent context.Context, opts Options) Result {
 	if asrCfg.TriggerCategory == "" {
 		asrCfg = asr.DefaultConfig()
 	}
+	// PreprocessConfig 미지정(zero) → DefaultPreprocessConfig(trim_silence=true, frame_length=512).
+	// zero면 TrimFrameLength=0이라 나눗셈 위험 + 전처리 무효화되므로 방어적으로 기본값 채택.
+	asrPrepCfg := opts.AsrPreprocessConfig
+	if asrPrepCfg.TrimFrameLength == 0 {
+		asrPrepCfg = asr.DefaultPreprocessConfig()
+	}
 	detectParams := detect.StageParams{
 		Config:        opts.DetectCfg,
 		PollTimeout:   pollSleep,
@@ -233,9 +239,9 @@ func Run(parent context.Context, opts Options) Result {
 			asrModel = asr.DummyAsrModel{}
 		}
 		runner.Go(ctx, "asr", func(ctx context.Context) error {
-			_, err := asr.RunStage(ctx, w.AsrTrigger, w.Ring, asrModel, asr.IdentityPreprocessor{}, w.AsrOutput, asr.StageParams{
+			_, err := asr.RunStage(ctx, w.AsrTrigger, w.Ring, asrModel, asr.StandardPreprocessor{}, w.AsrOutput, asr.StageParams{
 				Config:           asrCfg,
-				PreprocessConfig: opts.AsrPreprocessConfig,
+				PreprocessConfig: asrPrepCfg,
 				SampleRateHz:     opts.Settings.AudioSampleRateHz,
 				ThreadName:       "asr_thread",
 				OnSystemEvent:    w.Bus.Emit,
