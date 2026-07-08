@@ -1,0 +1,93 @@
+package app
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/acuris/pytogo/internal/asr"
+	"github.com/acuris/pytogo/internal/audio"
+	"github.com/acuris/pytogo/internal/detect"
+)
+
+// human_speech 카테고리 detect 설정 — asr_trigger forward 대상. (smokeDetectConfig의 category만 human_speech로.)
+func asrDetectConfig() detect.EventDetectionConfig {
+	c := smokeDetectConfig()
+	c.Categories[0].Name = "human_speech"
+	c.Categories[0].Classes[0].Label = "Speech"
+	return c
+}
+
+// --enable-asr end-to-end: detect가 human_speech class_event를 asr_trigger로 forward → ASR 스테이지가
+// DummyAsrModel로 asr_result 1건 발행. (트리거 배선 + ASR 스테이지 배선 스모크.)
+func TestPipelineWithAsr(t *testing.T) {
+	s := smokeSettings()
+	// FileSource는 realtime 페이싱이 없어 sed가 순간에 모든 윈도우를 쏟아낸다. 기본 sed_score_queue는
+	// DROP_OLD라 초반 고득점 프레임이 detect가 소비하기 전 드롭될 수 있으므로(라이브 mic에선 안 생기는
+	// 테스트 artifact), 큐를 키워 초반 ONSET 프레임 유실을 막는다.
+	s.SedScoreQueueMaxsize = 4096
+	// Speech: 4프레임 상승(ONSET/ACTIVE) 후 하강 → DECAY/IDLE class_event 유발.
+	up := []float64{0.5, 0.5, 0.5, 0.5}
+	scores := append(up, make([]float64, 12)...)
+	model := &rampModel{label: "Speech", scores: scores}
+	samples := make([]float32, 2000)
+	for i := range samples {
+		samples[i] = 0.5
+	}
+	src := audio.NewFileSource(samples, s.AudioSampleRateHz, 64)
+
+	// 빠른 finalize용 작은 ASR config(tail=0, cooldown=0, 짧은 timeout/min).
+	asrCfg := asr.DefaultConfig()
+	asrCfg.TriggerCategory = "human_speech"
+	asrCfg.LookbackSeconds = 0.0
+	asrCfg.TailMarginSeconds = 0.0
+	asrCfg.CooldownSeconds = 0.0
+	asrCfg.MinSegmentSeconds = 0.01
+	asrCfg.CollectTimeoutSeconds = 0.05
+	asrCfg.PollTimeoutS = 0.002
+
+	// MaxWindows 크게 → sed/detect가 스스로 끝나지 않고 ctx 타임아웃으로만 종료(ASR 처리 시간 확보).
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	res := Run(ctx, Options{
+		Settings: s, Src: src, Model: model, DetectCfg: asrDetectConfig(),
+		MaxWindows: 100000, PollSleep: time.Millisecond,
+		EnableAsr: true, AsrConfig: asrCfg,
+	})
+
+	if res.AsrResults < 1 {
+		t.Fatalf("asr_results = %d, want >=1 (trigger→ASR→asr_result)", res.AsrResults)
+	}
+	// ASR 활성이 detect 경로를 깨지 않아야 한다(class_event는 여전히 발행됨 = 트리거 소스).
+	if res.ClassEvents < 1 {
+		t.Fatalf("class_events = %d, want >=1 (asr trigger source)", res.ClassEvents)
+	}
+	if len(res.SystemEvents) != 0 {
+		t.Fatalf("unexpected system events: %+v", res.SystemEvents)
+	}
+}
+
+// --enable-asr 비활성(기본)에서는 asr_result 0 + ASR 스테이지 미배선(회귀 방지).
+func TestPipelineAsrDisabledByDefault(t *testing.T) {
+	s := smokeSettings()
+	up := []float64{0.5, 0.5, 0.5, 0.5}
+	scores := append(up, make([]float64, 12)...)
+	model := &rampModel{label: "Speech", scores: scores}
+	samples := make([]float32, 2000)
+	for i := range samples {
+		samples[i] = 0.5
+	}
+	src := audio.NewFileSource(samples, s.AudioSampleRateHz, 64)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	res := Run(ctx, Options{
+		Settings: s, Src: src, Model: model, DetectCfg: asrDetectConfig(),
+		MaxWindows: 16, PollSleep: time.Millisecond,
+	})
+	if res.AsrResults != 0 {
+		t.Fatalf("asr_results = %d, want 0 (ASR off by default)", res.AsrResults)
+	}
+}

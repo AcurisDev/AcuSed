@@ -43,6 +43,7 @@ func main() {
 	blockSize := flag.Int("block-size", 1024, "input block size (frames)")
 	outPath := flag.String("out", "", "write events as JSONL to this file (default: log)")
 	enableSpeechFsm := flag.Bool("enable-speech-fsm", false, "run Speech FSM stage alongside detect (GD-029/031; fans sed_score out to a second consumer)")
+	enableAsr := flag.Bool("enable-asr", false, "run ASR stage (DummyAsrModel; detect forwards human_speech class_event → asr_trigger; GD-048~052)")
 	segmentDir := flag.String("segment-dir", "", "output dir for extracted speech segment WAVs (empty = temp dir; Segment Extractor, GD-032~036)")
 	timeout := flag.Duration("timeout", 30*time.Second, "safety timeout")
 	flag.Parse()
@@ -130,10 +131,11 @@ func main() {
 		MaxWindows: *maxWindows, PollSleep: 5 * time.Millisecond, OnEvent: onEvent,
 		EnableSpeechFsm: *enableSpeechFsm, SpeechCfg: speech.DefaultConfig(),
 		SegmentCfg: func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = *segmentDir; return c }(),
+		EnableAsr:  *enableAsr,
 	})
 
-	log.Printf("acu-sed-smoke done: backend=%s sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d segment_cmd=%d final_severity=%s",
-		*backend, res.SedScores, res.ClassEvents, res.SeverityChanges, res.SeverityStatuses, res.YamnetScores, res.SegmentCmds, res.FinalSeverity)
+	log.Printf("acu-sed-smoke done: backend=%s sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d segment_cmd=%d asr_result=%d final_severity=%s",
+		*backend, res.SedScores, res.ClassEvents, res.SeverityChanges, res.SeverityStatuses, res.YamnetScores, res.SegmentCmds, res.AsrResults, res.FinalSeverity)
 	for name, d := range res.Drops {
 		if d.DroppedNew > 0 || d.DroppedOld > 0 {
 			log.Printf("  drop[%s]: new=%d old=%d", name, d.DroppedNew, d.DroppedOld)

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/acuris/pytogo/internal/asr"
 	"github.com/acuris/pytogo/internal/audio"
 	"github.com/acuris/pytogo/internal/config"
 	"github.com/acuris/pytogo/internal/detect"
@@ -26,17 +27,21 @@ import (
 
 // Options는 Run 입력이다(src/model/notifier는 주입 → 테스트에서 stub 사용, CGO-free).
 type Options struct {
-	Settings        config.Settings
-	Src             audio.Source
-	Model           sed.Model
-	DetectCfg       detect.EventDetectionConfig
-	MaxWindows      int               // <=0 이면 무제한(prod). >0 이면 그만큼 처리 후 작업 완료로 종료(smoke).
-	PollSleep       time.Duration     // 스테이지 폴링 간격(0이면 5ms 기본).
-	OnEvent         func(msg.Message) // 이벤트 sink(JSONL/log); nil 허용.
-	EnableSpeechFsm bool              // GD-029/031: 기본 off. on이면 sed_score를 fan-out해 Speech FSM도 구동.
-	SpeechCfg       speech.Config
-	SegmentCfg      segment.Config   // GD-032~036: OutputDir="" → pid 기반 임시 dir.
-	Notifier        segment.Notifier // nil이면 CollectorNotifier(집계) 기본. prod는 NewNotifier로 주입.
+	Settings            config.Settings
+	Src                 audio.Source
+	Model               sed.Model
+	DetectCfg           detect.EventDetectionConfig
+	MaxWindows          int               // <=0 이면 무제한(prod). >0 이면 그만큼 처리 후 작업 완료로 종료(smoke).
+	PollSleep           time.Duration     // 스테이지 폴링 간격(0이면 5ms 기본).
+	OnEvent             func(msg.Message) // 이벤트 sink(JSONL/log); nil 허용.
+	EnableSpeechFsm     bool              // GD-029/031: 기본 off. on이면 sed_score를 fan-out해 Speech FSM도 구동.
+	SpeechCfg           speech.Config
+	SegmentCfg          segment.Config   // GD-032~036: OutputDir="" → pid 기반 임시 dir.
+	Notifier            segment.Notifier // nil이면 CollectorNotifier(집계) 기본. prod는 NewNotifier로 주입.
+	EnableAsr           bool             // GD-048~052: 기본 off. on이면 detect가 trigger_category class_event를 asr_trigger로 forward + ASR 스테이지 구동.
+	AsrModel            asr.AsrModel     // nil이면 DummyAsrModel 기본.
+	AsrConfig           asr.Config       // 빈 값이면 DefaultConfig.
+	AsrPreprocessConfig asr.PreprocessConfig
 }
 
 // Result는 실행 요약이다.
@@ -47,6 +52,7 @@ type Result struct {
 	SeverityStatuses  int
 	YamnetScores      int
 	SegmentCmds       int
+	AsrResults        int
 	FinalSeverity     string
 	SystemEvents      []rt.SystemEvent
 	Drops             map[string]rt.DropMetrics
@@ -144,15 +150,25 @@ func Run(parent context.Context, opts Options) Result {
 			OnSystemEvent:  w.Bus.Emit,
 		})
 	})
+	// ASR 활성 시 detect가 trigger_category class_event를 asr_trigger 큐로도 forward한다(가산, event_output 불변).
+	asrCfg := opts.AsrConfig
+	if asrCfg.TriggerCategory == "" {
+		asrCfg = asr.DefaultConfig()
+	}
+	detectParams := detect.StageParams{
+		Config:        opts.DetectCfg,
+		PollTimeout:   pollSleep,
+		MaxSteps:      opts.MaxWindows,
+		ThreadName:    "event_detection",
+		OnSystemEvent: w.Bus.Emit,
+	}
+	if opts.EnableAsr {
+		detectParams.AsrTrigger = w.AsrTrigger
+		detectParams.AsrTriggerCategory = asrCfg.TriggerCategory
+	}
 	runner.Go(ctx, "detect", func(ctx context.Context) error {
 		defer work.Done()
-		n, err := detect.RunStage(ctx, w.SedScore, w.EventOutput, detect.StageParams{
-			Config:        opts.DetectCfg,
-			PollTimeout:   pollSleep,
-			MaxSteps:      opts.MaxWindows,
-			ThreadName:    "event_detection",
-			OnSystemEvent: w.Bus.Emit,
-		})
+		n, err := detect.RunStage(ctx, w.SedScore, w.EventOutput, detectParams)
 		mu.Lock()
 		sedFrames = n
 		mu.Unlock()
@@ -208,6 +224,40 @@ func Run(parent context.Context, opts Options) Result {
 		return err
 	})
 
+	// ASR 스테이지(GD-048~052): asr_trigger 소비 → RingBuffer에서 speech 구간 읽기 → 전처리 → transcribe →
+	// asr_result 발행. 기본 off. detect/speech/segment와 동일 취소/panic 관용구. 작업 스테이지 아님(ctx까지 상시).
+	var asrResults int
+	if opts.EnableAsr {
+		asrModel := opts.AsrModel
+		if asrModel == nil {
+			asrModel = asr.DummyAsrModel{}
+		}
+		runner.Go(ctx, "asr", func(ctx context.Context) error {
+			_, err := asr.RunStage(ctx, w.AsrTrigger, w.Ring, asrModel, asr.IdentityPreprocessor{}, w.AsrOutput, asr.StageParams{
+				Config:           asrCfg,
+				PreprocessConfig: opts.AsrPreprocessConfig,
+				SampleRateHz:     opts.Settings.AudioSampleRateHz,
+				ThreadName:       "asr_thread",
+				OnSystemEvent:    w.Bus.Emit,
+			})
+			return err
+		})
+		runner.Go(ctx, "asr_consumer", func(ctx context.Context) error {
+			for {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case m := <-w.AsrOutput.C():
+					if _, ok := m.(msg.AsrResult); ok {
+						mu.Lock()
+						asrResults++
+						mu.Unlock()
+					}
+				}
+			}
+		})
+	}
+
 	// SystemBus 소비자 = Supervisor(유일 소비자). 치명 이벤트면 cancel()로 graceful shutdown 트리거.
 	runner.Go(ctx, "supervisor", func(ctx context.Context) error {
 		return sup.Run(ctx, w.Bus)
@@ -239,6 +289,20 @@ func Run(parent context.Context, opts Options) Result {
 			}
 		}
 	}
+	// 취소 후 asr_output에 남은 결과 배출(소비자가 놓친 것).
+	if opts.EnableAsr {
+		for {
+			m, ok := w.AsrOutput.TryGet()
+			if !ok {
+				break
+			}
+			if _, ok := m.(msg.AsrResult); ok {
+				mu.Lock()
+				asrResults++
+				mu.Unlock()
+			}
+		}
+	}
 	// 취소 후 버스에 남은 시스템 이벤트는 Supervisor가 배수해 스냅샷에 반영한다(단일 소비자 유지).
 	sup.Drain(w.Bus)
 
@@ -252,6 +316,7 @@ func Run(parent context.Context, opts Options) Result {
 		ShutdownTriggered: snap.ShutdownTriggered,
 		SedScores:         sedFrames,
 		SegmentCmds:       segNotifier.Count(),
+		AsrResults:        asrResults,
 	}
 	for _, m := range events {
 		switch v := m.(type) {

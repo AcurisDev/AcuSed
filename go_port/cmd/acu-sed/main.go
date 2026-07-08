@@ -55,6 +55,7 @@ type options struct {
 	blockSize       int
 	outPath         string
 	enableSpeechFsm bool
+	enableAsr       bool
 	segmentDir      string
 	zmqEndpoint     string
 	zmqBind         bool
@@ -83,6 +84,7 @@ func parseFlags(args []string) (options, error) {
 	fs.IntVar(&o.blockSize, "block-size", 1024, "input block size (frames)")
 	fs.StringVar(&o.outPath, "out", "", "write events as JSONL to this file (default: log)")
 	fs.BoolVar(&o.enableSpeechFsm, "enable-speech-fsm", false, "run Speech FSM + Segment Extractor stages (GD-029~037)")
+	fs.BoolVar(&o.enableAsr, "enable-asr", false, "run ASR stage (DummyAsrModel skeleton; detect forwards human_speech class_event → asr_trigger; GD-048~052)")
 	fs.StringVar(&o.segmentDir, "segment-dir", "", "output dir for extracted speech segment WAVs (empty = temp dir)")
 	fs.StringVar(&o.zmqEndpoint, "zmq-endpoint", "", "ZeroMQ PUSH endpoint for segment notify (needs -tags zmq; empty = collector)")
 	fs.BoolVar(&o.zmqBind, "zmq-bind", true, "bind the ZeroMQ socket (KWS connects); false = connect (source=zmq)")
@@ -172,6 +174,7 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		EnableSpeechFsm: o.enableSpeechFsm, SpeechCfg: speech.DefaultConfig(),
 		SegmentCfg: func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = o.segmentDir; return c }(),
 		Notifier:   notifier,
+		EnableAsr:  o.enableAsr,
 	})
 	return res, nil
 }
@@ -209,8 +212,8 @@ func main() {
 	if res.ShutdownTriggered {
 		reason = "치명(Supervisor graceful shutdown)"
 	}
-	log.Printf("acu-sed done (%s): sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d segment_cmd=%d final_severity=%s",
-		reason, res.SedScores, res.ClassEvents, res.SeverityChanges, res.SeverityStatuses, res.YamnetScores, res.SegmentCmds, res.FinalSeverity)
+	log.Printf("acu-sed done (%s): sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d segment_cmd=%d asr_result=%d final_severity=%s",
+		reason, res.SedScores, res.ClassEvents, res.SeverityChanges, res.SeverityStatuses, res.YamnetScores, res.SegmentCmds, res.AsrResults, res.FinalSeverity)
 	for name, d := range res.Drops {
 		if d.DroppedNew > 0 || d.DroppedOld > 0 {
 			log.Printf("  drop[%s]: new=%d old=%d", name, d.DroppedNew, d.DroppedOld)

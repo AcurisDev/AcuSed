@@ -21,6 +21,10 @@ type StageParams struct {
 	MaxSteps      int // <=0 이면 무제한(Python None). >0 이면 그만큼 처리 후 종료.
 	ThreadName    string
 	OnSystemEvent func(rt.SystemEvent)
+	// AsrTrigger가 nil이 아니면 AsrTriggerCategory 카테고리의 class_event를 이 큐로도 추가 발행한다
+	// (Python event_detection_thread의 asr_trigger_queue forward). event_output 경로는 불변(가산 발행).
+	AsrTrigger         *rt.Queue[msg.Message]
+	AsrTriggerCategory string
 }
 
 // RunStage는 sed_score를 소비해 EventDetector로 처리하고 event_output에 발행한다.
@@ -82,14 +86,19 @@ func (d *Detector) stageStep(sc msg.SedScore, out *rt.Queue[msg.Message], p Stag
 	// class_event.
 	if p.Config.EmitClassEvents {
 		for _, t := range cts {
-			out.PutNowait(msg.NewClassEvent(t.StreamTs, msg.ClassEvent{
+			ev := msg.NewClassEvent(t.StreamTs, msg.ClassEvent{
 				Label:         t.Label,
 				Category:      t.Category,
 				PrevState:     t.PrevState.String(),
 				NewState:      t.NewState.String(),
 				SmoothedScore: t.SmoothedScore,
 				RawScore:      t.RawScore,
-			}), t.StreamTs, p.ThreadName)
+			})
+			out.PutNowait(ev, t.StreamTs, p.ThreadName)
+			// asr_trigger forward: trigger_category class_event를 ASR 큐로도 발행(가산, event_output 불변).
+			if p.AsrTrigger != nil && t.Category == p.AsrTriggerCategory {
+				p.AsrTrigger.PutNowait(ev, t.StreamTs, p.ThreadName)
+			}
 		}
 	}
 
