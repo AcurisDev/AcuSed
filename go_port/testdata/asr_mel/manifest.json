@@ -1,0 +1,32 @@
+[
+  {
+    "scenario": "sine_440",
+    "num_samples": 8000,
+    "num_frames": 51
+  },
+  {
+    "scenario": "multi_tone",
+    "num_samples": 6400,
+    "num_frames": 41
+  },
+  {
+    "scenario": "white_noise",
+    "num_samples": 4800,
+    "num_frames": 31
+  },
+  {
+    "scenario": "silence",
+    "num_samples": 4000,
+    "num_frames": 26
+  },
+  {
+    "scenario": "speech_like",
+    "num_samples": 5600,
+    "num_frames": 36
+  },
+  {
+    "scenario": "short_gt_win",
+    "num_samples": 320,
+    "num_frames": 3
+  }
+]

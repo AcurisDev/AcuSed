@@ -1,0 +1,6 @@
+ASR mel 상수 자산 provenance (GD-057)
+source: torchaudio.transforms.MelSpectrogram (torch 2.9.1, torchaudio 2.9.1)
+params: sr=16000 win_length=320 hop=160 n_fft=512 n_mels=64 f_min=0.0 f_max=sr/2 mel_scale=slaney norm=slaney window=hann(periodic=False)
+asr_hann_320.bin: float32[320] little-endian, sha256 ac6e8ab352477ae4694a602a79f9b81936251b73e0d8cfd06512a1dc054ccb36
+asr_mel_fb_257x64.bin: float32[257*64] row-major [freq][mel] little-endian, sha256 596482fcc5c030d81b86584b58ab12272720e11e5a7a323d71c53f01a67306a6
+생성: tools/golden/gen_asr_mel_golden.py (Python 원본 import/호출만).
