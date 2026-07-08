@@ -1,0 +1,223 @@
+// Command acu-sed — 생산 entrypoint(신규 설계, 포팅 아님 — Python엔 통합 러너 없음).
+// 조립·수명주기는 internal/app.Run이 담당하고, 이 main은 얇게 유지한다: 플래그 파싱 →
+// signal.NotifyContext(SIGINT/SIGTERM)로 root context → backend/source/notifier 팩토리(tag 격리) →
+// app.Run → Result → exit code(os.Exit는 여기서 1회만).
+//
+// 종료 트리거 3소스가 하나의 context cancel로 수렴한다(강제 종료 없음, GD-043):
+//
+//	① OS 시그널(SIGINT/SIGTERM) → root cancel,
+//	② Supervisor 치명 이벤트(AUDIO_FATAL / 코어 스테이지 THREAD_DIED) → 내부 cancel(GD-042),
+//	③ (bounded) 작업 완료 — 생산 러너는 unbounded 기본이라 보통 ①/②로 종료.
+//
+// Exit code(GD-044): 정상/시그널 종료=0, Supervisor 치명 shutdown=1(Result.ShutdownTriggered).
+//
+// 기본 빌드는 CGO-free(dummy backend, no-op/collector notifier). onnx는 -tags onnx,
+// live 캡처는 -tags live, ZeroMQ PUSH는 -tags zmq에서만 링크된다.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/acuris/pytogo/internal/app"
+	"github.com/acuris/pytogo/internal/audio"
+	"github.com/acuris/pytogo/internal/config"
+	"github.com/acuris/pytogo/internal/detect"
+	"github.com/acuris/pytogo/internal/msg"
+	"github.com/acuris/pytogo/internal/segment"
+	"github.com/acuris/pytogo/internal/speech"
+)
+
+// options는 파싱된 플래그다(run 입력). main과 테스트가 공유.
+type options struct {
+	source          string
+	wav             string
+	device          string
+	captureRate     int
+	captureChannels int
+	captureDtype    string
+	backend         string
+	modelPath       string
+	classMap        string
+	cfgPath         string
+	numSamples      int
+	forceBatch      bool
+	aggregation     string
+	ringSeconds     float64
+	blockSize       int
+	outPath         string
+	enableSpeechFsm bool
+	segmentDir      string
+	zmqEndpoint     string
+	zmqBind         bool
+	timeout         time.Duration
+}
+
+var errNoWav = errors.New("-wav is required for source=file")
+
+func parseFlags(args []string) (options, error) {
+	fs := flag.NewFlagSet("acu-sed", flag.ContinueOnError)
+	var o options
+	fs.StringVar(&o.source, "source", "live", "input source: live (mic capture, needs -tags live) | file (WAV replay)")
+	fs.StringVar(&o.wav, "wav", "", "input WAV file (16kHz mono/stereo, PCM16 or float32) — source=file")
+	fs.StringVar(&o.device, "device", "", "capture device id/name (source=live; empty=default)")
+	fs.IntVar(&o.captureRate, "capture-rate", 48000, "capture sample rate (source=live; resampled to 16k)")
+	fs.IntVar(&o.captureChannels, "capture-channels", 1, "capture channels (source=live; downmixed to mono)")
+	fs.StringVar(&o.captureDtype, "capture-dtype", "int16", "capture dtype: int16 | float32 (source=live)")
+	fs.StringVar(&o.backend, "backend", "dummy", "SED backend: dummy | onnx | logmel-onnx (onnx/logmel-onnx need -tags onnx)")
+	fs.StringVar(&o.modelPath, "model", "", "ONNX model path (backend=onnx: waveform / logmel-onnx: CNN-only)")
+	fs.StringVar(&o.classMap, "class-map", "", "class map CSV path (backend=onnx)")
+	fs.StringVar(&o.cfgPath, "config", "", "event_detection.yaml path (empty = default, no categories)")
+	fs.IntVar(&o.numSamples, "expected-num-samples", 15360, "ONNX fixed input length (backend=onnx)")
+	fs.BoolVar(&o.forceBatch, "force-batch-dim", true, "feed ONNX as (1,N) (backend=onnx)")
+	fs.StringVar(&o.aggregation, "aggregation", "max", "ONNX time-axis aggregation: max | mean")
+	fs.Float64Var(&o.ringSeconds, "ring-buffer-seconds", 0, "ring buffer capacity seconds (0 = settings default)")
+	fs.IntVar(&o.blockSize, "block-size", 1024, "input block size (frames)")
+	fs.StringVar(&o.outPath, "out", "", "write events as JSONL to this file (default: log)")
+	fs.BoolVar(&o.enableSpeechFsm, "enable-speech-fsm", false, "run Speech FSM + Segment Extractor stages (GD-029~037)")
+	fs.StringVar(&o.segmentDir, "segment-dir", "", "output dir for extracted speech segment WAVs (empty = temp dir)")
+	fs.StringVar(&o.zmqEndpoint, "zmq-endpoint", "", "ZeroMQ PUSH endpoint for segment notify (needs -tags zmq; empty = collector)")
+	fs.BoolVar(&o.zmqBind, "zmq-bind", true, "bind the ZeroMQ socket (KWS connects); false = connect (source=zmq)")
+	fs.DurationVar(&o.timeout, "timeout", 0, "safety timeout (0 = unbounded; run until signal/fatal)")
+	if err := fs.Parse(args); err != nil {
+		return o, err
+	}
+	return o, nil
+}
+
+// run은 옵션으로 파이프라인을 조립·실행한다(테스트 가능 — ctx는 호출자가 준다). setup 실패는 error로 반환한다.
+func run(ctx context.Context, o options) (app.Result, error) {
+	settings := config.Default()
+	if o.ringSeconds > 0 {
+		settings.RingBufferSeconds = o.ringSeconds
+	}
+
+	model, err := app.NewModel(app.ModelSpec{
+		Backend:            o.backend,
+		ModelPath:          o.modelPath,
+		ClassMapPath:       o.classMap,
+		ExpectedNumSamples: o.numSamples,
+		ForceBatchDim:      o.forceBatch,
+		Aggregation:        o.aggregation,
+		HopSeconds:         settings.SedHopSeconds,
+		SampleRateHz:       settings.AudioSampleRateHz,
+	})
+	if err != nil {
+		return app.Result{}, err
+	}
+
+	detectCfg := detect.DefaultConfig()
+	if o.cfgPath != "" {
+		detectCfg, err = detect.LoadConfigFromYAML(o.cfgPath)
+		if err != nil {
+			return app.Result{}, err
+		}
+	}
+
+	var src audio.Source
+	if o.source == "file" {
+		if o.wav == "" {
+			return app.Result{}, errNoWav
+		}
+		src, err = audio.NewFileSourceFromWAV(o.wav, settings.AudioSampleRateHz, o.blockSize)
+		if err != nil {
+			return app.Result{}, err
+		}
+	} else {
+		src, err = app.NewLiveSource(app.CaptureSpec{
+			Device: o.device, CaptureRateHz: o.captureRate, Channels: o.captureChannels,
+			Dtype: o.captureDtype, BlockSize: o.blockSize,
+		})
+		if err != nil {
+			return app.Result{}, err
+		}
+		log.Printf("acu-sed: live capture rate=%d ch=%d dtype=%s → 16k mono", o.captureRate, o.captureChannels, o.captureDtype)
+	}
+
+	// segment notifier: 기본 collector, -tags zmq + --zmq-endpoint면 ZmqNotifier(GD-045).
+	notifier, err := app.NewNotifier(ctx, o.zmqEndpoint, o.zmqBind)
+	if err != nil {
+		return app.Result{}, err
+	}
+	defer notifier.Close()
+
+	// 이벤트 sink: --out JSONL 또는 로그.
+	var onEvent func(msg.Message)
+	if o.outPath != "" {
+		f, ferr := os.Create(o.outPath)
+		if ferr != nil {
+			return app.Result{}, ferr
+		}
+		defer f.Close()
+		bw := bufio.NewWriter(f)
+		defer bw.Flush()
+		enc := json.NewEncoder(bw)
+		onEvent = func(m msg.Message) { _ = enc.Encode(m) }
+	}
+
+	log.Printf("acu-sed: start backend=%s source=%s speech_fsm=%v (unbounded=%v) — SIGINT/SIGTERM으로 graceful 종료",
+		o.backend, o.source, o.enableSpeechFsm, o.timeout == 0)
+
+	res := app.Run(ctx, app.Options{
+		Settings: settings, Src: src, Model: model, DetectCfg: detectCfg,
+		MaxWindows: 0, PollSleep: 5 * time.Millisecond, OnEvent: onEvent,
+		EnableSpeechFsm: o.enableSpeechFsm, SpeechCfg: speech.DefaultConfig(),
+		SegmentCfg: func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = o.segmentDir; return c }(),
+		Notifier:   notifier,
+	})
+	return res, nil
+}
+
+// exitCode는 Result를 프로세스 exit code로 매핑한다(GD-044): 치명 shutdown=1, 그 외=0.
+func exitCode(res app.Result) int {
+	if res.ShutdownTriggered {
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	o, err := parseFlags(os.Args[1:])
+	if err != nil {
+		os.Exit(2)
+	}
+
+	// root context: OS 시그널이 곧 graceful shutdown 트리거(→ 전 스테이지 ctx 취소). 선택적 --timeout.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if o.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, o.timeout)
+		defer cancel()
+	}
+
+	res, err := run(ctx, o)
+	if err != nil {
+		log.Printf("acu-sed: setup error: %v", err)
+		os.Exit(2)
+	}
+
+	reason := "완료/시그널"
+	if res.ShutdownTriggered {
+		reason = "치명(Supervisor graceful shutdown)"
+	}
+	log.Printf("acu-sed done (%s): sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d segment_cmd=%d final_severity=%s",
+		reason, res.SedScores, res.ClassEvents, res.SeverityChanges, res.SeverityStatuses, res.YamnetScores, res.SegmentCmds, res.FinalSeverity)
+	for name, d := range res.Drops {
+		if d.DroppedNew > 0 || d.DroppedOld > 0 {
+			log.Printf("  drop[%s]: new=%d old=%d", name, d.DroppedNew, d.DroppedOld)
+		}
+	}
+	for _, ev := range res.SystemEvents {
+		log.Printf("  system_event: kind=%s ts=%.3f detail=%v", ev.Kind, ev.StreamTs, ev.Detail)
+	}
+	os.Exit(exitCode(res))
+}
