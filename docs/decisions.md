@@ -60,6 +60,9 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-050 | ASR 구간 경계 포팅: start=max(0,onset−lookback), tail_margin 대기 후 end=min(buffer_newest, start+max_audio), ReadRange(allowPartial), actual_speech<min_segment면 스킵 | Accepted |
 | GD-051 | ASR 상태기계 = 순수 Machine(monotonic 시계 주입, 결정적 테스트) + I/O 스테이지; pending_reentry/get_trigger_active(optional) 충실 포팅; lastAsrEnd 초기값=큰 음수(Python monotonic 효과 재현) | Accepted |
 | GD-052 | ASR 발행/배선: msg.AsrResult→AsrOutput(stream_ts=segment_latest), app `--enable-asr`(기본 off) 조건부 배선, 디버그 WAV는 DebugWavDir 옵션(기본 off) | Accepted |
+| GD-053 | ASR 전처리 exact 포팅(006): `StandardPreprocessor`=preprocess_for_asr 1:1(copy→gate?→trim?→normalize?); RMS/dBFS는 float64 누산, PCM 입출력 float32; 꼬리 프레임·margin 절단·all-silence 원본반환 충실 | Accepted |
+| GD-054 | ASR 전처리 골든: `tools/golden/gen_asr_preprocess_golden.py`(Python import만) → `go_port/testdata/asr_preprocess/<scn>/`(config/input/expected, PCM=base64 float32 LE); 7 시나리오; 대조=샘플 ±1e-6 + 길이/인덱스 정확일치 | Accepted |
+| GD-055 | ASR 전처리 배선: app/러너 ASR 경로 기본 Preprocessor를 `StandardPreprocessor`로 교체(IdentityPreprocessor는 테스트/폴백 유지); PreprocessConfig zero(TrimFrameLength=0)면 DefaultPreprocessConfig로 방어적 폴백 | Accepted |
 
 ---
 
@@ -414,3 +417,29 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **배선**: `internal/app.Run`에 `--enable-asr`(기본 off) — on이면 detect가 asr_trigger를 forward하고 ASR 스테이지 + asr_output 소비자를 구동. ASR 스테이지는 작업 스테이지 아님(ctx까지 상시, 취소 후 asr_output 잔여 배수). smoke/prod 러너 모두 `--enable-asr` 노출.
 - **디버그 WAV**: `Config.DebugWavDir`가 비어있지 않으면 raw/processed WAV 저장(`audio.WriteWAVMono` 재사용, best-effort). 기본 off. 대응: asr_thread `_save_debug_wav`.
 - 근거: asr_thread.py PROCESSING 발행부·_save_debug_wav, [GD-036](decisions.md)(WAV writer), CLAUDE.md(예외→system event 승격).
+
+## GD-053 — ASR 전처리 exact 포팅 (ASR 2/3 A)
+
+- **Accepted.** `asr_preprocess.preprocess_for_asr`를 `StandardPreprocessor`로 1:1 이식(신규 구현 대체 금지). 파이프라인·함수 경계 그대로:
+  - **파이프라인**: `copy` → (`noise_gate_enabled`) `noiseGate` → (`trim_silence`) `trimSilence` → (`normalize_peak`) `normalizePeak`. 입력 슬라이스는 변형 안 함(Python 시작 `pcm.copy()` 대응).
+  - **수치 순서(numpy 대응)**: RMS=`sqrt(mean(x**2))`·dBFS=`20*log10(max(linear,1e-10))`는 **float64** 누산, PCM 입출력은 **float32**. FFT 없음(RMS·슬라이싱)이라 parity 리스크 낮음.
+  - **`rmsEnergyFrames`**: `num_frames = n // frame_length`; **0이면** 전체 mono 단일 RMS 1개, 아니면 `num_frames*frame_length`까지만 프레임화(**꼬리 샘플은 에너지 계산에서 버려짐**).
+  - **`noiseGate`**: 프레임별 RMS<임계면 0. **꼬리 프레임(tail_start<n)은 별도 판정·zeroing**. num_frames=0이면 전체 단일 RMS로 전량 0/원본. 반환은 copy.
+  - **`trimSilence`**: `above=frames(dBFS>=threshold)`; **없으면 원본 그대로 반환**(전부 묵음 → ASR 모델이 판단). `margin_samples=int(margin_s*sr)`(0 방향 절단), `start=max(0, first*fl - margin)`, `end=min(len, (last+1)*fl + margin)` 슬라이스.
+  - **`normalizePeak`**: `peak=max(abs)`; `peak<1e-10`면 그대로, 아니면 `pcm/peak`(float32/float32).
+  - 엔진은 mono float32 고정([GD-005](decisions.md))이라 Python의 `(frames,channels)` 분기는 mono 경로만 옮긴다(계약은 동등).
+- **mel feature(`_compute_mel_features`)는 007(OnnxNemoAsrModel) 소속**이라 이번 범위 밖(전처리는 FFT 없음).
+- 근거: `asr_preprocess.py`, CLAUDE.md(exact 포팅=계산·순서·경계 동등성), [GD-009](decisions.md)(parity 기준), [GD-024](decisions.md)(numpy 대응 float64 순서).
+
+## GD-054 — ASR 전처리 골든 생성·검증 (ASR 2/3 B)
+
+- **Accepted.** `tools/golden/gen_asr_preprocess_golden.py`가 Python `preprocess_for_asr`를 **import만** 해(원본 불변) 결정적 합성 PCM 시나리오의 (입력·config·출력)을 `go_port/testdata/asr_preprocess/<scenario>/`에 덤프. PCM은 **base64(float32 LE bytes)**로 비트 정확 재현(트리밍/게이팅 출력은 슬라이스·0·나눗셈이라 사실상 exact). conda `py310` 실행(CLAUDE.md).
+- **대조 기준**: 출력 샘플 **±1e-6** + **길이/인덱스 정확일치**([GD-009](decisions.md)). 잡음/음성 레벨을 임계에서 크게(-13 vs -80 dBFS, 임계 -30/-45) 떨어뜨려 boolean 판정 flip을 배제 → 출력은 exact.
+- **7 시나리오**: ①`basic_trim`(trim만, margin<묵음이라 실제 길이 축소) ②`all_silence`(전부 묵음→원본 반환) ③`sub_frame`(num_frames=0) ④`noise_gate`(프레임+꼬리 zeroing) ⑤`normalize_peak`(peak→1.0) ⑥`all_on`(3단계 조합) ⑦`tail_boundary`(n이 frame_length 배수 아님, trim 에너지 꼬리 버림).
+- 근거: `tools/golden/README.md`(골든 관례: Python import만·원본 불변), [GD-009](decisions.md), [GD-053](decisions.md).
+
+## GD-055 — ASR 전처리 배선 (ASR 2/3 C)
+
+- **Accepted.** app/러너 ASR 경로(`internal/app.pipeline`)의 기본 `Preprocessor`를 `IdentityPreprocessor`에서 **`StandardPreprocessor`로 교체**(EnableAsr 기본 경로). `IdentityPreprocessor`는 **테스트/폴백용으로 유지**([GD-048](decisions.md) 골격 기본 → 상위 스택 실전 전처리로 승격).
+- **PreprocessConfig 폴백**: `opts.AsrPreprocessConfig`가 zero(`TrimFrameLength==0`)면 `DefaultPreprocessConfig()`(trim_silence=true, frame_length=512) 채택. 이유: zero면 `n/frameLength` 나눗셈 위험 + 전처리 무효화. `AsrConfig` 폴백([GD-052](decisions.md) 배선)과 동형 방어.
+- 근거: [GD-048](decisions.md)(골격은 Identity 기본), [GD-053](decisions.md)(exact 전처리), CLAUDE.md(과설계 금지·기본 CGO-free — 전처리는 순수 Go).

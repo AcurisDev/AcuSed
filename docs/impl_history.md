@@ -26,10 +26,20 @@
 | Phase 2: Supervisor | `internal/rt` Supervisor(정책 엔진 + graceful shutdown, bus 단일 소비자) | ✅ | 2026-07-08 |
 | Phase 2: 통합 러너 | `internal/app`(조립부 추출) + `cmd/acu-sed`(생산 entrypoint, 시그널·exit code) | ✅ | 2026-07-08 |
 | ASR 골격(1/3) | `internal/asr`(포팅: 상태기계+DummyAsrModel+Identity) + detect 트리거 훅 + `--enable-asr` | ✅ | 2026-07-08 |
+| ASR 전처리(2/3) | `internal/asr` `StandardPreprocessor`(preprocess_for_asr exact) + 골든 7종 parity ±1e-6 + 기본 배선 | ✅ | 2026-07-08 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
-> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
-> **다음/유예**: ASR 006(전처리 exact)·007(OnnxNemoAsrModel) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact, RKNN(NPU), 크로스컴파일·배포(Rockchip arm64).
+> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
+> **다음/유예**: ASR 007(OnnxNemoAsrModel: mel+ONNX+CTC) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact, RKNN(NPU), 크로스컴파일·배포(Rockchip arm64).
+
+---
+
+## 2026-07-08 — ASR (2/3) 전처리 exact 포팅 (포팅)
+
+- **상태**: ✅ · **상세**: [history/006_asr_preprocess.md](history/006_asr_preprocess.md)
+- **한 줄**: `asr_preprocess.preprocess_for_asr`를 **`StandardPreprocessor`**(`internal/asr`)로 exact 1:1 이식 — `copy→noiseGate?→trimSilence?→normalizePeak?`, RMS/dBFS는 float64·PCM은 float32(FFT 없음). Python import만으로 골든 7 시나리오(`testdata/asr_preprocess/`, PCM=base64 float32 LE) 생성·대조(샘플 ±1e-6·길이 정확일치). app/러너 기본 Preprocessor를 Identity→Standard로 교체(Identity는 테스트/폴백 유지), PreprocessConfig zero면 DefaultPreprocessConfig 폴백.
+- **결정**: [GD-053](decisions.md)(exact 포팅)·[GD-054](decisions.md)(골든 생성·검증)·[GD-055](decisions.md)(배선).
+- **검증**: 기본 게이트(`build/vet/gofmt/test -race`) 전 패키지 green + `-tags zmq/live/onnx` 불변 + 골든 7종 통과. 상세는 history 006.
 
 ---
 

@@ -12,7 +12,7 @@ Python 실시간 오디오 SED(Sound Event Detection) 엔진 `acu_sed`(`Python/s
 
 ## 현재 상태 (2026-07-08 기준)
 
-**Phase 1(M0~M7) 완료 + LiveSource 하드닝 완료 + Phase 2 신규설계 4건(Speech FSM, Segment Extractor+ZeroMQ, Supervisor, 통합 러너) 완료 + ASR 골격(1/3) 포팅 완료.** 기본 빌드는 CGO-free, ONNX는 `-tags onnx`, 라이브 캡처는 `-tags live`, ZeroMQ PUSH는 `-tags zmq`(순수 Go).
+**Phase 1(M0~M7) 완료 + LiveSource 하드닝 완료 + Phase 2 신규설계 4건(Speech FSM, Segment Extractor+ZeroMQ, Supervisor, 통합 러너) 완료 + ASR 골격(1/3)·전처리(2/3) 포팅 완료.** 기본 빌드는 CGO-free, ONNX는 `-tags onnx`, 라이브 캡처는 `-tags live`, ZeroMQ PUSH는 `-tags zmq`(순수 Go).
 
 | 영역 | 패키지 | 상태 |
 |---|---|---|
@@ -28,7 +28,8 @@ Python 실시간 오디오 SED(Sound Event Detection) 엔진 `acu_sed`(`Python/s
 | **Supervisor** | `internal/rt` (SystemBus 유일 소비자 → 정책 Decide → graceful shutdown=cancel, os.Exit 금지) | ✅ 신규설계 GD-038~042 |
 | **공유 조립부** | `internal/app` (`Run(ctx, Options) Result` — 전 스테이지 배선 + backend/source/notifier tag 팩토리, bounded/unbounded) | ✅ 신규설계 GD-043 |
 | **생산 러너** | `cmd/acu-sed` (unbounded 기본, `signal.NotifyContext(SIGINT/SIGTERM)` graceful, exit code: 정상 0/치명 1/setup 2) | ✅ 신규설계 GD-044~047 |
-| **ASR 골격(1/3)** | `internal/asr` (포팅: 순수 Machine 상태기계 + RunStage + DummyAsrModel + Identity 전처리; detect asr_trigger 훅; `--enable-asr`) | ✅ 포팅 GD-048~052 (전처리 exact=006·OnnxNemoAsrModel=007 유예) |
+| **ASR 골격(1/3)** | `internal/asr` (포팅: 순수 Machine 상태기계 + RunStage + DummyAsrModel; detect asr_trigger 훅; `--enable-asr`) | ✅ 포팅 GD-048~052 |
+| **ASR 전처리(2/3)** | `internal/asr` (`StandardPreprocessor` = preprocess_for_asr exact: copy→noiseGate?→trimSilence?→normalizePeak?, RMS/dBFS float64) | ✅ 포팅 GD-053~055, 골든 7종 parity ±1e-6 (OnnxNemoAsrModel=007 유예) |
 | 스모크 러너 | `cmd/acu-sed-smoke` (bounded `--max-windows`/`--timeout`, `app.Run` 얇은 호출자) | ✅ end-to-end |
 
 실환경 검증: 실제 wav + ORT 1.22로 Python 레퍼런스와 이벤트 시퀀스 parity OK(최대차 3.77e-6), RTF ~0.005. mac mic → logmel-onnx → CNN → detect 실동작 확인. 상세: [validation_phase1.md](validation_phase1.md).
@@ -42,12 +43,12 @@ go build ./... && go vet ./... && gofmt -l ./ && go test -race ./...   # 기본(
 #       go build -tags live ./... / -tags 'onnx live' ./...   (malgo/miniaudio, 실기)
 ```
 
-parity 기준(GD-009): 상태전이 시퀀스·프레임 **정확 일치** + 수치 **±1e-4**. 골든은 `go_port/testdata/`(detect·sed_onnx·sed_logmel·logmel), 생성기는 `tools/`(Python **import만**, 원본 불변).
+parity 기준(GD-009): 상태전이 시퀀스·프레임 **정확 일치** + 수치 **±1e-4**(ASR 전처리는 **±1e-6 + 길이/인덱스 정확일치**). 골든은 `go_port/testdata/`(detect·sed_onnx·sed_logmel·logmel·asr_preprocess), 생성기는 `tools/`(Python **import만**, 원본 불변).
 
 ## 다음 할 일 / 유예 (착수 전 사용자 확인)
 
 - **타깃 순서(GD-032)**: mac/Linux **CPU 기본 버전 먼저 완성·안정화** → 그다음 RockChip NPU(RKNN fp16). 아래 남은 코어도 CPU 기준선 위에서 진행.
-- **Phase 2 신규설계 완료** — Speech FSM·Segment Extractor·ZeroMQ·Supervisor·통합 러너(`cmd/acu-sed`) 완료. **ASR 골격(1/3, GD-048~052) 완료** — 다음은 **ASR 006(전처리 exact 이식)** → **007(OnnxNemoAsrModel: mel+ONNX, tag 격리)**. 유예: stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047).
+- **Phase 2 신규설계 완료** — Speech FSM·Segment Extractor·ZeroMQ·Supervisor·통합 러너(`cmd/acu-sed`) 완료. **ASR 골격(1/3, GD-048~052)·전처리(2/3, GD-053~055) 완료** — 다음은 **ASR 007(OnnxNemoAsrModel: mel feature + ONNX + CTC, tag 격리 GD-021 관용구)**. 유예: stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047).
 - **RKNN FP16 백엔드** — 실배포 타깃(Rockchip NPU). 음성모델은 int8 정확도 붕괴 → **fp16**. log-mel은 CPU 전처리, CNN만 NPU fp16. **Rockchip 보드 + rknn SDK(aarch64/CGO) 필요**라 유예. `logmel-onnx`(CNN-only ONNX fp32)가 이미 **parity 앵커** — RKNN 착수 시 CNN 세션만 교체해 대조.
 - **크로스컴파일/배포** — 타깃 Linux arm64(Rockchip): `GOOS/GOARCH` + 타깃 CC 크로스툴체인 + 타깃 `libonnxruntime`/miniaudio. `GOTOOLCHAIN=local` 오프라인.
 - **잔여 하드닝** — log-mel exact 이식.
@@ -56,9 +57,9 @@ parity 기준(GD-009): 상태전이 시퀀스·프레임 **정확 일치** + 수
 
 - **프롬프트 작성**: VS Code Claude Code를 태스크마다 compact/clear하며 쓰므로, 각 구현 프롬프트는 콜드 스타트 전제 **자기완결형**으로, 복사 편하게 **단일 코드블록**으로 만든다. 프롬프트 파일은 `docs/prompts/NNN_<slug>.md`(실행순서 넘버링, history 번호와 일치).
 - **작업 단위 = 프롬프트 실행 단위.** 각 실행 완료 시: ①`docs/history/NNN_<slug>.md`에 자기완결형 기록 신규 생성, ②`impl_history.md`는 **인덱스/현황표만** 갱신, ③**이 handoff.md "현재 상태"도 갱신**(진입점이 stale해지지 않게), ④논리 슬라이스로 커밋(히스토리 문서 포함).
-- 새 결정은 `decisions.md`에 GD-xxx로 추가(현재 **GD-037**까지). 기존 결정 변경 시 조용히 고치지 말고 Superseded 처리.
+- 새 결정은 `decisions.md`에 GD-xxx로 추가(현재 **GD-055**까지). 기존 결정 변경 시 조용히 고치지 말고 Superseded 처리.
 - 착수 전 Python 원본을 읽어 계약을 이해하고, "동등해 보이는 새 구현"으로 대체하지 않는다. 신규설계(Python 원본 없음)는 골든 대신 합성 시나리오로 검증하고 착수 전 계약을 사용자 승인.
 
 ## 결정 로그 요약
 
-GD-001~047(전문 [decisions.md](decisions.md)). 핵심: GD-005(16k mono float32 고정)·GD-007(채널 backbone+context)·GD-009(parity 기준)·GD-011(waveform ONNX CPU 기준선)·GD-012(onnxruntime_go CGO, tag onnx)·GD-013(malgo, tag live)·GD-024(log-mel pure-Go)·GD-025(logmel-onnx)·GD-026(캡처 적응·resample·stream_ts)·GD-027/028(LiveSource 중간 분리 복원력·reopen stream_ts 단조)·GD-029(sed_score fan-out=RunTee)·GD-030(SegmentCmd 메시지)·GD-031(Speech FSM 계약)·**GD-032(타깃 순서: CPU 먼저→RKNN 후속)**·GD-033~037(Segment Extractor: ZMQ 순수Go+tag·Notifier 추상화·추출 경계·PCM16 WAV·원자적 저장)·GD-038~042(Supervisor: 정책표·graceful-shutdown-only·escalation 유예·단일 소비자·idempotent cancel)·GD-043~047(통합 러너: 조립부 internal/app·exit code·notifier tag 격리·unbounded 플래그·종료 3소스 단일 cancel)·GD-048~052(ASR 골격: 인터페이스·detect 트리거 훅·구간 경계·상태기계 parity·발행/배선).
+GD-001~055(전문 [decisions.md](decisions.md)). 핵심: GD-005(16k mono float32 고정)·GD-007(채널 backbone+context)·GD-009(parity 기준)·GD-011(waveform ONNX CPU 기준선)·GD-012(onnxruntime_go CGO, tag onnx)·GD-013(malgo, tag live)·GD-024(log-mel pure-Go)·GD-025(logmel-onnx)·GD-026(캡처 적응·resample·stream_ts)·GD-027/028(LiveSource 중간 분리 복원력·reopen stream_ts 단조)·GD-029(sed_score fan-out=RunTee)·GD-030(SegmentCmd 메시지)·GD-031(Speech FSM 계약)·**GD-032(타깃 순서: CPU 먼저→RKNN 후속)**·GD-033~037(Segment Extractor: ZMQ 순수Go+tag·Notifier 추상화·추출 경계·PCM16 WAV·원자적 저장)·GD-038~042(Supervisor: 정책표·graceful-shutdown-only·escalation 유예·단일 소비자·idempotent cancel)·GD-043~047(통합 러너: 조립부 internal/app·exit code·notifier tag 격리·unbounded 플래그·종료 3소스 단일 cancel)·GD-048~052(ASR 골격: 인터페이스·detect 트리거 훅·구간 경계·상태기계 parity·발행/배선)·GD-053~055(ASR 전처리 exact: preprocess_for_asr 1:1·골든 ±1e-6·StandardPreprocessor 기본 배선).
