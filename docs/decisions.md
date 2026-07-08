@@ -68,6 +68,11 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-058 | ASR mel 수치 parity: pre-emphasis→center reflect pad(256)→hann offset 96→rfft512→power→mel matmul→log(+2⁻²⁴)→per-freq z-score(ss clamp guard/denom). float64 누산·최종 float32. tolerance **±1e-3**(실측 real ~4e-5, silence noise floor ~4.5e-4) | Accepted |
 | GD-059 | ASR mel 출력 계약: `ComputeMel(wav []float32, sr int) (feats []float32, nMels, T int, err error)`, feats=[1,64,T] 배치 제거 row-major([mel*T+t]); 입력 ≤256 샘플은 error(reflect pad 불가, torch도 crash 구간·min_segment 가드) | Accepted |
 | GD-060 | ASR mel 골든: `tools/golden/gen_asr_mel_golden.py`(torchaudio 호출) → `testdata/asr_mel/<scn>/`; 6 시나리오; silence는 bit-zero 대신 노이즈 플로어(bit-zero면 torch z-score가 float32 mean 반올림 잡음만 내는 degenerate) | Accepted |
+| GD-061 | ASR 분류 순수 로직(008) tag-free 분리: `softmaxF32`·`topK`·`mapLabel`·`formatTopText`·`classify`(`internal/asr/classify.go`)는 CGO 없이 -race 단위 테스트. `OnnxNemoAsrModel`(세션 보유)만 `//go:build onnx`. top-K tie-break=**확률 desc·동점 index asc**(안정; numpy argsort는 미정이나 501-클래스 float 정확 동점 사실상 없음, 골든 top1 정확일치로 대조) | Accepted |
+| GD-062 | ASR ONNX I/O 계약: 입력 2개를 `GetInputOutputInfo`로 발견(이름 하드코딩 금지), **DataType로 판별**(int64→`processed_signal_length`[1], float32→`processed_signal`[1,64,T]=ComputeMel). 출력 `logits`[1,C], `NewDynamicAdvancedSession`+매 호출 dynamic shape. 실측 모델: C=501, feats [batch,64,time]/length [batch] int64 | Accepted |
+| GD-063 | ASR 라벨·모델 로딩: `OnnxNemoConfig`(ModelPath·LabelsPath·Providers·Language(ko)·TopK(3)·ConfidenceThreshold(0.0)·ExpectedSampleRateHz(16000)); labels JSON `{"labels":[...]}`, LabelsPath 비면 sidecar `<stem>.labels.json`; 모델·ORT dylib 미커밋/env(GD-021), 라벨 sidecar는 소형 텍스트라 추적 유지 | Accepted |
+| GD-064 | ASR 모델 tag 팩토리(sed 백엔드 동형): `app.NewAsrModel`(`backend_asr.go` + `backend_asr_onnx.go`/`_noonnx.go`); 기본 `DummyAsrModel`(CGO-free), `--asr-backend onnx`(+`--asr-model`/`--asr-labels`)면 `OnnxNemoAsrModel`(tag 없으면 친절한 error); `--enable-asr` 경로에 `opts.AsrModel` 주입 | Accepted |
+| GD-065 | ASR ONNX end-to-end 골든: `tools/golden/gen_asr_onnx_golden.py`(Python `OnnxNemoAsrModel` 호출) → `testdata/asr_onnx/<scn>/`(logits/probs/topk/top1/text, model+labels sha256); 4 시나리오; Go tag onnx 테스트가 대조: **top1 인덱스·라벨 정확일치 + probs ±1e-3 + confidence ±1e-3**(실측 probs 1.3e-6·logits 2e-4, 모델 saturate). 모델/ORT 없으면 skip | Accepted |
 
 ---
 
@@ -484,3 +489,34 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **Accepted.** `tools/golden/gen_asr_mel_golden.py`가 `_compute_mel_features`(torchaudio 경로)를 **호출만** 해 결정적 합성 웨이브폼의 feats를 `go_port/testdata/asr_mel/<scn>/`에 덤프(wav 입력·feats 기대, float32 LE base64) + 동일 스크립트가 자산 추출. Go 테스트가 로드→비교(±1e-3, shape 정확일치) + 자산 sha256 PROVENANCE 검증.
 - **6 시나리오**: `sine_440`·`multi_tone`·`white_noise`·`silence`·`speech_like`·`short_gt_win`(전부 >256; reflect pad 제약). **silence는 bit-zero가 아닌 노이즈 플로어(≈-80 dBFS)** — bit-zero면 log-mel이 완전 상수라 torch z-score가 **float32 mean 반올림 잡음(±0.03)**만 내는 degenerate 케이스이고 pure-Go float64 reduction은 정확히 0을 내 발산(현실 묵음은 노이즈 플로어라 이 경로가 더 대표적). 이 float32-reduction 발산은 알려진 한계로 문서화.
 - 근거: `tools/golden/README.md`(골든 관례), [GD-058](decisions.md)(tolerance), 실측(bit-zero silence 발산 원인).
+
+## GD-061 — ASR 분류 순수 로직 tag-free 분리·tie-break (ASR 3b A)
+
+- **Accepted.** `OnnxNemoAsrModel.transcribe`의 softmax→top-K→라벨→텍스트 부분을 **CGO 없는 순수 함수**로 분리(`internal/asr/classify.go`, tag-free): `softmaxF32`(`x-=max; exp; /=sum`, float32 — `_softmax` 대응), `topK`(상위 k 인덱스), `mapLabel`(thr 미만→`unknown`; idx<len→labels[idx]; else `class_{idx}`), `formatTopText`(`"{label} | top{k}: name(p:.3f), …"`), 진입점 `classify`. ONNX 세션(`nemo.go`)만 `//go:build onnx`. 순수 로직은 `classify_test.go`로 -race 단위 검증(수치 안정성·경계·tie-break).
+- **tie-break**: numpy `argsort(-probs)`는 불안정 정렬(quicksort)이라 동점 확률 순서 미정. Go는 재현성을 위해 **확률 desc·동점 시 index asc**(`sort.SliceStable`)로 확정. 실 모델(501 클래스 float 확률)은 정확 동점이 사실상 없어 Python과 갈리지 않으며, 골든의 top1 인덱스·라벨 **정확일치**로 대조해 확인(실측 4 시나리오 전부 일치).
+- 근거: `asr_model.py`(`_softmax`·transcribe), [GD-009](decisions.md), 실측(golden top1 일치).
+
+## GD-062 — ASR ONNX I/O 계약 (ASR 3b B)
+
+- **Accepted.** 입력 2개를 `ort.GetInputOutputInfo`로 발견하고 이름을 하드코딩하지 않는다(sed/onnx 관용구). 각 입력의 **DataType로 종류 판별**: `TensorElementDataTypeInt64`→length 입력(`processed_signal_length`, shape `[1]={T}`), 그 외(float32)→feature 입력(`processed_signal`, shape `[1,64,T]`=`ComputeMel` feats). 출력 `logits[1,C]`. `NewDynamicAdvancedSession`(inputNames 순서 보존) + 매 호출 dynamic shape 텐서. 실측 모델(`iitp_model.onnx`): `processed_signal` float32 `[batch,64,time]`, `processed_signal_length` int64 `[batch]`, `logits` float32 `[batch,501]`.
+- `inferLogits`가 mel→텐서 구성→run→logits[C] 복사(내부 C 버퍼 해제 전)를 담당하고 `Transcribe`가 이를 `classify`에 넘긴다(테스트도 `inferLogits`로 raw logits 대조).
+- 근거: `asr_model.py` transcribe(inputs dict), 실측 onnx I/O(`onnx.load` inspect), `internal/sed/onnx/model_onnx.go`(세션 관용구).
+
+## GD-063 — ASR 라벨·모델 경로 로딩 (ASR 3b C)
+
+- **Accepted.** `OnnxNemoConfig`(tag-free, `nemo_config.go`): `ModelPath`·`LabelsPath`·`Providers`·`ExpectedSampleRateHz`(16000)·`Language`("ko")·`TopK`(3)·`ConfidenceThreshold`(0.0) — `OnnxNemoAsrConfig` 대응. `loadLabels`는 JSON `{"labels":[...]}`를 읽고, `LabelsPath`가 비면 sidecar `<model_stem>.labels.json`(Python `with_suffix("").with_suffix(".labels.json")` 대응)을 자동 탐색; 파일 없으면 error.
+- 모델(`iitp_model.onnx`)·ORT dylib은 **미커밋/로컬**(GD-021, `ORT_DYLIB_PATH`). 라벨 sidecar(`iitp_model.labels.json`, 501개)는 소형 텍스트라 **추적 유지**(gitignore 예외 확인). 골든 `config.json`에 model+labels **sha256** 기록.
+- 근거: `asr_model.py` `OnnxNemoAsrConfig`/`_load_labels`, [GD-021](decisions.md), `.gitignore`(라벨 추적).
+
+## GD-064 — ASR 모델 tag 팩토리·배선 (ASR 3b D)
+
+- **Accepted.** sed 백엔드 팩토리와 동형으로 tag 격리: `app.NewAsrModel(AsrModelSpec)`(`backend_asr.go`, tag-free 스위치) → 기본/`dummy`는 `DummyAsrModel`(CGO-free), `onnx`는 `newOnnxAsrModel`(`backend_asr_onnx.go` `//go:build onnx` → `asr.NewOnnxNemoAsrModel` / `backend_asr_noonnx.go` `//go:build !onnx` → 친절한 error). cmd(`acu-sed`·`acu-sed-smoke`)에 `--asr-backend`(dummy|onnx)·`--asr-model`·`--asr-labels` 플래그, `--enable-asr` && backend≠dummy일 때만 모델 구성해 `opts.AsrModel` 주입(nil이면 app이 Dummy 기본).
+- **ORT env 협조**: asr `ensureEnv`는 `ort.IsInitialized()` 가드 후 `InitializeEnvironment`(재호출 시 에러라 SED onnx + ASR onnx 병용 대비). cmd는 SED 모델을 먼저 구성하므로 sed/onnx가 env를 선점 → asr는 스킵(순서 의존, 알려진 한계).
+- 근거: `internal/app/backend*.go`(tag 팩토리 관용구), `onnxruntime_go`(InitializeEnvironment 단일 초기화), `pipeline.go`(AsrModel 주입 지점).
+
+## GD-065 — ASR ONNX end-to-end 골든·검증 (ASR 3b E)
+
+- **Accepted.** `tools/golden/gen_asr_onnx_golden.py`가 Python `OnnxNemoAsrModel`(`_ensure_session`→세션 run + `_compute_mel_features`·`_softmax`)을 **호출만** 해 결정적 합성 16k mono PCM(≥0.75s, min_segment 가드)의 `logits`/`probs`/`topk_idx`/`top1`/`text`/`confidence`를 `go_port/testdata/asr_onnx/<scn>/`에 덤프(float32 LE base64) + `config.json`에 model/labels **sha256**·클래스 수·top_k. 모델은 미커밋(기대 출력만 커밋).
+- **4 시나리오**: `sine_440`·`multi_tone`·`white_noise`·`speech_like`. Go tag onnx 테스트(`nemo_onnx_test.go`)가 대조: **top1 인덱스·라벨 정확일치 + probs 벡터 ±1e-3 + confidence ±1e-3**, logits는 gross-error 가드(±2.0). 모델 sha256이 골든과 다르거나 모델/ORT 부재 시 **skip**. 실측: probs max diff **1.3e-6**, logits **2.0e-4**, confidence **1.3e-6**(모델이 top1으로 saturate해 mel ±1e-3 차가 softmax로 흡수 — ±1e-3 tolerance는 넉넉한 상한).
+- **top-K 순서 주의**: 확률이 saturate(top1≈1.0)하면 top2·top3는 near-zero라 순서가 불안정해질 수 있어 **전체 텍스트 완전일치는 강제하지 않고** top1 인덱스·라벨·probs·confidence로 대조.
+- 근거: `tools/golden/README.md`, [GD-011](decisions.md)/[GD-021](decisions.md)(모델 sha256·미커밋), 실측(tolerance·saturation).

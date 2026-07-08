@@ -28,10 +28,20 @@
 | ASR 골격(1/3) | `internal/asr`(포팅: 상태기계+DummyAsrModel+Identity) + detect 트리거 훅 + `--enable-asr` | ✅ | 2026-07-08 |
 | ASR 전처리(2/3) | `internal/asr` `StandardPreprocessor`(preprocess_for_asr exact) + 골든 7종 parity ±1e-6 + 기본 배선 | ✅ | 2026-07-08 |
 | ASR mel(3a/4) | `internal/asr` `ComputeMel`(_compute_mel_features torchaudio exact) + 자산 embed + 골든 6종 parity ±1e-3 | ✅ | 2026-07-08 |
+| ASR ONNX(3b/4) | `internal/asr` `OnnxNemoAsrModel`(mel→ONNX→softmax→top-K 라벨, -tags onnx) + classify 순수 로직 + tag 팩토리·플래그 + 골든 4종 parity(top1 정확·probs ±1e-3) — **ASR end-to-end 완료** | ✅ | 2026-07-08 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
-> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
-> **다음/유예**: ASR 008(OnnxNemoAsrModel: mel→ONNX→softmax→라벨, -tags onnx) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact, RKNN(NPU), 크로스컴파일·배포(Rockchip arm64).
+> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
+> **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+
+---
+
+## 2026-07-08 — ASR (3b/4, 마지막) OnnxNemoAsrModel exact 포팅 (포팅)
+
+- **상태**: ✅ · **상세**: [history/008_asr_onnx_nemo.md](history/008_asr_onnx_nemo.md)
+- **한 줄**: `asr_model.OnnxNemoAsrModel`(+`_softmax`)을 exact 이식해 **ASR end-to-end 완성**. 순수 로직(softmax/top-K/라벨/텍스트)은 `internal/asr/classify.go`(tag-free, -race)로, ONNX 세션은 `nemo.go`(`//go:build onnx`)로 분리 — `ComputeMel`(007)→`GetInputOutputInfo`+DataType로 발견한 `processed_signal`[1,64,T]·`processed_signal_length`[1] int64→`NewDynamicAdvancedSession` run→`logits`[1,501]→classify→`msg.AsrResult`. `app.NewAsrModel` tag 팩토리 + cmd `--asr-backend/--asr-model/--asr-labels`. 착수 전 `onnx.load` 실측으로 I/O·501 클래스 확정 후 사용자 승인.
+- **결정**: [GD-061](decisions.md)(순수 로직·tie-break)·[GD-062](decisions.md)(I/O 발견·dynamic shape)·[GD-063](decisions.md)(config·sidecar 라벨)·[GD-064](decisions.md)(tag 팩토리·env 협조)·[GD-065](decisions.md)(골든·tolerance).
+- **검증**: 기본 게이트(`build/vet/gofmt/test -race`) 전 패키지 green + `-tags onnx` 빌드/`-tags live/zmq/'onnx live'` 불변 + tag onnx 골든 4종 통과(top1 인덱스·라벨 정확일치, probs 1.3e-6·logits 2e-4·confidence 1.3e-6 ≪ ±1e-3). 모델/ORT 없으면 skip. 상세는 history 008.
 
 ---
 
