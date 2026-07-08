@@ -24,10 +24,20 @@
 | Phase 2: Speech FSM | `internal/speech` + `rt.RunTee` fan-out + `msg.SegmentCmd` | ✅ | 2026-07-06 |
 | Phase 2: Segment Extractor + ZeroMQ | `internal/segment` + `audio` WAV writer + `-tags zmq` PUSH | ✅ | 2026-07-08 |
 | Phase 2: Supervisor | `internal/rt` Supervisor(정책 엔진 + graceful shutdown, bus 단일 소비자) | ✅ | 2026-07-08 |
+| Phase 2: 통합 러너 | `internal/app`(조립부 추출) + `cmd/acu-sed`(생산 entrypoint, 시그널·exit code) | ✅ | 2026-07-08 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
-> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
-> **다음/유예**: 통합 러너(main)·stage 재시작(GD-039 유예)·AUDIO_ERROR escalation(GD-040 유예) / log-mel exact, RKNN(NPU), ASR.
+> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
+> **다음/유예**: stage 재시작(GD-039 유예)·AUDIO_ERROR escalation(GD-040 유예)·주기적 상태 출력(GD-047 유예) / log-mel exact, RKNN(NPU), ASR, 크로스컴파일·배포(Rockchip arm64).
+
+---
+
+## 2026-07-08 — Phase 2: 통합 러너 / 생산 entrypoint `cmd/acu-sed` (신규 설계, 포팅 아님)
+
+- **상태**: ✅ · **상세**: [history/004_integrated_runner.md](history/004_integrated_runner.md)
+- **한 줄**: 전 스테이지 배선을 `cmd/acu-sed-smoke`의 `runPipeline`에서 재사용 패키지 **`internal/app`**(`Run(ctx, Options) Result`, bounded/unbounded 파라미터화 + backend/source/notifier tag 팩토리 co-locate)로 추출하고, 그 위에 상시 구동 생산 entrypoint **`cmd/acu-sed`**(unbounded 기본, `signal.NotifyContext(SIGINT/SIGTERM)` graceful shutdown, 치명→exit 1/정상→0/setup→2)를 얹었다. smoke는 얇은 호출자로 축소(동작·테스트 불변).
+- **결정**: [GD-043](decisions.md)(조립부 internal/app)·[GD-044](decisions.md)(exit code)·[GD-045](decisions.md)(notifier tag 격리)·[GD-046](decisions.md)(unbounded 플래그)·[GD-047](decisions.md)(종료 3소스 단일 cancel).
+- **검증**: 기본 게이트(`build/vet/gofmt/test -race`, app/cmd `-count=3` 무플레이크) + `-tags zmq/live/onnx` 빌드 불변 + 실 바이너리 graceful exit 0. 조립부 테스트 이전 후에도 회귀 없음. 상세는 history 004.
 
 ---
 

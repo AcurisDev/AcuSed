@@ -50,6 +50,11 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-040 | AUDIO_ERROR 연속 escalation은 이번 스코프 밖(유예); 오디오 스레드가 backoff→AUDIO_FATAL 승격을 소유 | Accepted |
 | GD-041 | SystemBus 단일 소비자 = Supervisor; UI/집계는 2차 소비 없이 Supervisor `Snapshot()`으로 노출 | Accepted |
 | GD-042 | Shutdown = graceful only(주입받은 cancel 1회 idempotent 호출), os.Exit/panic/강제 종료 금지; 트리거 후 ctx.Done까지 관측·배수 | Accepted |
+| GD-043 | 공유 조립부 = `internal/app.Run(ctx, Options) Result`(runPipeline 이전); bounded(MaxWindows>0)/unbounded(<=0) 파라미터화, backend/source/notifier tag 팩토리도 app으로 co-locate | Accepted |
+| GD-044 | Exit code: 정상/시그널 종료=0, Supervisor 치명 shutdown(Result.ShutdownTriggered)=1, setup 오류=2; os.Exit는 main 끝 1회만 | Accepted |
+| GD-045 | 생산 러너 notifier = tag 격리 `app.NewNotifier`(기본 CollectorNotifier, `-tags zmq`+endpoint면 ZmqNotifier); backend/source 팩토리와 동일 관용구, 기본 빌드 CGO-free | Accepted |
+| GD-046 | `cmd/acu-sed` 플래그 표면 = unbounded 기본(`--max-windows` 없음, `--timeout` 0=무제한); source/backend/model/config/ring/speech-fsm/segment-dir/zmq-endpoint 등 | Accepted |
+| GD-047 | 종료 트리거 3소스(OS 시그널·Supervisor 치명·작업 완료)가 단일 context cancel로 수렴; root ctx=signal.NotifyContext(SIGINT/SIGTERM), 강제 종료 없음 | Accepted |
 
 ---
 
@@ -325,3 +330,40 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **Accepted.** Supervisor는 생성 시 주입받은 `shutdown func()`(= root context의 `cancel`)을 호출해 종료를 트리거한다. `os.Exit`·`panic`·강제 종료 금지(PRD §7). 치명 판단은 **정확히 1회**만 트리거(idempotent: `triggered` 플래그, 락 밖 호출로 재진입/데드락 회피), 트리거 후에도 `ctx.Done`까지 계속 이벤트를 관측·배수한다. `shutdown` 호출은 파일 write 완료(파이프라인 각 스테이지의 ctx 존중)를 존중하는 graceful 전파.
 - **배치**: Supervisor는 `internal/rt`에 둔다(`SystemBus`/`Runner`/`SystemEvent`와 강결합·co-locate, import cycle 없음). 신규 `internal/supervisor` 도메인 분리 대신 rt 코어에 co-locate.
 - 근거: PRD §7(강제 종료 ❌·파일 write 완료 후 종료), CLAUDE.md(context 전파 graceful shutdown), [GD-007](decisions.md)(채널 backbone+context).
+
+## GD-043 — 공유 조립부 추출 = `internal/app` (통합 러너 A)
+
+- **Accepted.** 전 스테이지 배선(audio_input→sed→detect→(+speech→segment)→supervisor)이 `cmd/acu-sed-smoke`의 `runPipeline`에 갇혀 있어 생산 러너가 재사용 못 했다. 이 조립 로직을 신규 패키지 **`internal/app`**로 추출한다: `app.Run(ctx, Options) Result`. goroutine 구성·`Runner`(panic→THREAD_DIED)·`Supervisor`(버스 단일 소비자)·`work.Wait()→cancel()` 수렴은 **오늘 로직 그대로 이전**(동등해 보이는 새 구현 아님).
+- **bounded/unbounded 파라미터화**: `Options.MaxWindows>0`=bounded(smoke: 그만큼 처리 후 작업 완료로 cancel), `<=0`=unbounded(prod: sed/detect가 스스로 끝나지 않아 시그널/치명 cancel로만 종료). `work.Wait()→cancel()`는 unbounded에서 ctx 취소 후에야 반환하므로 idempotent no-op — **같은 코드가 두 모드 처리**.
+- **팩토리 co-locate**: backend(`NewModel`)·source(`NewLiveSource`)·notifier(`NewNotifier`) tag 격리 팩토리를 `internal/app`으로 이동해 두 cmd(smoke·prod)가 공유(중복 제거). tag 파일(`//go:build onnx|live|zmq`)은 패키지 단위로 컴파일되므로 cmd는 팩토리 호출만 하면 된다.
+- **smoke 동작·테스트 불변**: smoke는 `app.Run` 호출자로 리팩터, 카운트/집계 결과 동일. 파이프라인 조립 테스트(카운트·fan-out parity·goroutine 누수·onnx e2e)는 `internal/app`으로 이동해 추출 후에도 green(회귀 없음 증명). `SegmentCmds` 집계는 주입 notifier를 감싸는 `countingNotifier`로 Collector/Zmq 무관하게 정확.
+- 근거: [GD-020](decisions.md)(조립 얇게·Runner·context+WaitGroup 종료의 자연스러운 다음 단계), [GD-041](decisions.md)/[GD-042](decisions.md)(Supervisor 배선), CLAUDE.md(기존 스테이지 재사용).
+
+## GD-044 — Exit code 정책 (통합 러너 B)
+
+- **Accepted.** `cmd/acu-sed`의 종료 코드:
+
+  | 종료 사유 | 판별 | exit |
+  |---|---|---|
+  | 정상 완료(bounded 작업 끝) | `Result.ShutdownTriggered=false` | 0 |
+  | OS 시그널(SIGINT/SIGTERM) | `Result.ShutdownTriggered=false` | 0 |
+  | Supervisor 치명 shutdown(AUDIO_FATAL/코어 THREAD_DIED) | `Result.ShutdownTriggered=true` | 1 |
+  | setup 오류(백엔드/소스/설정 로드 실패) | `run()`이 error 반환 | 2 |
+
+- `os.Exit`는 `main` 끝에서 **1회만**(exit code 목적). 파이프라인 중간에 os.Exit/panic 금지 — 시그널·치명·완료 모두 context cancel로 수렴해 graceful 종료(파일 write 완료 존중, PRD §7). `run(ctx, o) (Result, error)` 헬퍼로 로직을 분리해 exit code 매핑(`exitCode`)과 함께 단위 테스트 가능하게 유지.
+- 근거: PRD §7(강제 종료 ❌), [GD-042](decisions.md)(ShutdownTriggered), CLAUDE.md(과설계 금지·테스트 가능한 얇은 main).
+
+## GD-045 — 생산 러너 notifier tag 격리 (통합 러너 C)
+
+- **Accepted.** segment 스테이지 Notifier를 생산 러너에서 tag 격리 팩토리 `app.NewNotifier(ctx, endpoint, bind)`로 선택한다: 기본(`endpoint=""` 또는 tag 없음)=`CollectorNotifier`(집계), `-tags zmq`+`--zmq-endpoint`=`ZmqNotifier`(PUSH). backend/source 팩토리와 동일한 `//go:build zmq`/`!zmq` 관용구([GD-033](decisions.md)/[GD-034](decisions.md)). tag 없이 endpoint를 주면 "requires -tags zmq" 에러로 안내. 기본 빌드 CGO-free 유지(go-zeromq는 순수 Go라 zmq 빌드도 CGO-free).
+- 근거: [GD-033](decisions.md)/[GD-034](decisions.md)(ZMQ tag 격리·Notifier 추상화), [GD-012](decisions.md)/[GD-013](decisions.md)(tag 격리 팩토리 관용구).
+
+## GD-046 — `cmd/acu-sed` 플래그 표면 = unbounded 기본 (통합 러너 D)
+
+- **Accepted.** 생산 러너는 **unbounded 기본**: `--max-windows` 플래그 없음, `--timeout` 기본 `0`(무제한, 시그널/치명으로만 종료). smoke의 플래그 집합을 참고하되 생산 기본값으로 조정 — `--source`(기본 `live`), device/capture-*, backend/model/class-map/config(detect yaml), ring-buffer-seconds, enable-speech-fsm, segment-dir, block-size, out(JSONL), `--zmq-endpoint`/`--zmq-bind`(-tags zmq). smoke는 반대로 `--max-windows`(기본 20)·`--timeout`(기본 30s)로 bounded 유지.
+- 근거: CLAUDE.md(생산 러너 실시간 상시 구동), [GD-043](decisions.md)(bounded/unbounded 파라미터화).
+
+## GD-047 — 종료 트리거 3소스 단일 cancel 수렴 (통합 러너 E)
+
+- **Accepted.** 종료 트리거 3소스가 **하나의 context cancel로 수렴**한다: ①OS 시그널(root ctx = `signal.NotifyContext(ctx, SIGINT, SIGTERM)`), ②Supervisor 치명 이벤트(내부 cancel, [GD-042](decisions.md)), ③(bounded) 작업 완료(`work.Wait()→cancel()`). 어느 소스든 전 스테이지가 `ctx.Done()`으로 graceful 종료하고 `Runner.Wait()`로 합류한다. 강제 종료·os.Exit 중간 사용 금지(마지막 exit code만). 관측/로깅은 최소·구조적(시작 요약·시스템 이벤트·종료 사유+exit code); 주기적 상태 출력은 이번 스코프 밖(필요 시 후속 `--status-every`).
+- 근거: PRD §7·§8(강제 종료 ❌·입력 지연 최소화·KWS 격리), [GD-007](decisions.md)(채널 backbone+context), CLAUDE.md(graceful shutdown).
