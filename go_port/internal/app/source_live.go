@@ -1,11 +1,11 @@
 //go:build live
 
-package main
+package app
 
 import "github.com/acuris/pytogo/internal/audio"
 
-// newLiveSource(tag live): miniaudio 캡처 소스를 만든다(디바이스 포맷 → 16k mono float32 적응).
-func newLiveSource(spec captureSpec) (audio.Source, error) {
+// NewLiveSource(tag live): miniaudio 캡처 소스를 만든다(디바이스 포맷 → 16k mono float32 적응).
+func NewLiveSource(spec CaptureSpec) (audio.Source, error) {
 	return audio.NewLiveSource(audio.CaptureConfig{
 		Device:        spec.Device,
 		CaptureRateHz: spec.CaptureRateHz,

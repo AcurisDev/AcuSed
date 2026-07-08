@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 )
 
 // 반복 구동 후 goroutine 수가 기준선으로 복귀하는지(누수 없음) 확인.
-// 각 runPipeline은 context 취소 + Runner.Wait로 전 스테이지를 합류시켜야 한다.
+// 각 Run은 context 취소 + Runner.Wait로 전 스테이지를 합류시켜야 한다.
 func TestPipelineNoGoroutineLeak(t *testing.T) {
 	s := smokeSettings()
 	run := func() {
@@ -19,9 +19,9 @@ func TestPipelineNoGoroutineLeak(t *testing.T) {
 		model := &rampModel{label: "X", scores: []float64{0.5, 0.5, 0.5, 0, 0, 0}}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = runPipeline(ctx, pipelineOpts{
-			settings: s, src: src, model: model, detectCfg: smokeDetectConfig(),
-			maxWindows: 6, pollSleep: time.Millisecond,
+		_ = Run(ctx, Options{
+			Settings: s, Src: src, Model: model, DetectCfg: smokeDetectConfig(),
+			MaxWindows: 6, PollSleep: time.Millisecond,
 		})
 	}
 
@@ -52,10 +52,10 @@ func TestPipelineNoGoroutineLeakWithSpeechFsm(t *testing.T) {
 		model := &rampModel{label: "X", scores: []float64{0.5, 0.5, 0.5, 0, 0, 0}}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = runPipeline(ctx, pipelineOpts{
-			settings: s, src: src, model: model, detectCfg: smokeDetectConfig(),
-			maxWindows: 6, pollSleep: time.Millisecond,
-			enableSpeechFsm: true, speechCfg: speech.DefaultConfig(),
+		_ = Run(ctx, Options{
+			Settings: s, Src: src, Model: model, DetectCfg: smokeDetectConfig(),
+			MaxWindows: 6, PollSleep: time.Millisecond,
+			EnableSpeechFsm: true, SpeechCfg: speech.DefaultConfig(),
 		})
 	}
 

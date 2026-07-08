@@ -2,7 +2,7 @@
 
 // ONNX end-to-end 배선 확인(선택 게이트). tag onnx + ORT 라이브러리 + 모델 필요, 없으면 skip.
 // 수치 parity는 M3 detect 골든 + M6 onnx 골든이 담보하므로 여기선 FileSource→ONNX→detect 배선/시퀀스만 확인.
-package main
+package app
 
 import (
 	"context"
@@ -28,14 +28,14 @@ func TestPipelineOnnxEndToEnd(t *testing.T) {
 	}
 
 	s := config.Default() // 16kHz, window 0.96s(15360), hop 0.48s(7680)
-	model, err := newModel(modelSpec{
+	model, err := NewModel(ModelSpec{
 		Backend: "onnx", ModelPath: modelPath,
 		ClassMapPath:       filepath.Join(modelsDir, "yamnet_class_map.csv"),
 		ExpectedNumSamples: 15360, ForceBatchDim: true, Aggregation: "max",
 		SampleRateHz: s.AudioSampleRateHz,
 	})
 	if err != nil {
-		t.Fatalf("newModel(onnx): %v", err)
+		t.Fatalf("NewModel(onnx): %v", err)
 	}
 
 	// 2 window 확보용 합성 16k mono(15360 + 7680 = 23040), 진폭 톤.
@@ -49,15 +49,14 @@ func TestPipelineOnnxEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	res := runPipeline(ctx, pipelineOpts{
-		settings: s, src: src, model: model, detectCfg: detect.DefaultConfig(),
-		maxWindows: 2, pollSleep: 2 * time.Millisecond,
+	res := Run(ctx, Options{
+		Settings: s, Src: src, Model: model, DetectCfg: detect.DefaultConfig(),
+		MaxWindows: 2, PollSleep: 2 * time.Millisecond,
 	})
 
 	if res.SedScores != 2 {
 		t.Fatalf("sed frames = %d, want 2", res.SedScores)
 	}
-	// DefaultConfig(카테고리 없음) → yamnet_scores만(프레임당 1), class/severity 없음.
 	if res.YamnetScores != 2 {
 		t.Fatalf("yamnet_scores = %d, want 2", res.YamnetScores)
 	}

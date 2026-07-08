@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"fmt"
@@ -6,8 +6,8 @@ import (
 	"github.com/acuris/pytogo/internal/sed"
 )
 
-// modelSpec은 backend factory 입력이다.
-type modelSpec struct {
+// ModelSpec은 backend factory 입력이다.
+type ModelSpec struct {
 	Backend            string // "dummy"(기본, CGO-free) | "onnx" | "logmel-onnx"(-tags onnx 필요)
 	ModelPath          string // waveform(onnx) 또는 CNN-only(logmel-onnx) 모델 경로
 	ClassMapPath       string
@@ -18,8 +18,8 @@ type modelSpec struct {
 	SampleRateHz       int
 }
 
-// captureSpec은 live source factory 입력이다.
-type captureSpec struct {
+// CaptureSpec은 live source factory 입력이다.
+type CaptureSpec struct {
 	Device        string
 	CaptureRateHz int
 	Channels      int
@@ -27,9 +27,9 @@ type captureSpec struct {
 	BlockSize     int
 }
 
-// newModel은 backend를 선택해 sed.Model을 만든다.
+// NewModel은 backend를 선택해 sed.Model을 만든다.
 // onnx/logmel-onnx는 build tag `onnx`에서만 지원(newOnnxModel/newLogMelOnnxModel이 tag별로 분리).
-func newModel(spec modelSpec) (sed.Model, error) {
+func NewModel(spec ModelSpec) (sed.Model, error) {
 	switch spec.Backend {
 	case "", "dummy":
 		return sed.DummyModel{ClassName: "sed_dummy"}, nil
