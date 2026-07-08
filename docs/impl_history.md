@@ -29,10 +29,20 @@
 | ASR 전처리(2/3) | `internal/asr` `StandardPreprocessor`(preprocess_for_asr exact) + 골든 7종 parity ±1e-6 + 기본 배선 | ✅ | 2026-07-08 |
 | ASR mel(3a/4) | `internal/asr` `ComputeMel`(_compute_mel_features torchaudio exact) + 자산 embed + 골든 6종 parity ±1e-3 | ✅ | 2026-07-08 |
 | ASR ONNX(3b/4) | `internal/asr` `OnnxNemoAsrModel`(mel→ONNX→softmax→top-K 라벨, -tags onnx) + classify 순수 로직 + tag 팩토리·플래그 + 골든 4종 parity(top1 정확·probs ±1e-3) — **ASR end-to-end 완료** | ✅ | 2026-07-08 |
+| 실기 통합 스모크 | 실행·측정·기록: 마이크 불필요 사다리(V0 게이트/태그빌드/골든 · V1 파일 dummy · V2 파일+ONNX+Python parity 1.68e-7 · V5-file ASR dummy·onnx 트리거) 전부 PASS | ✅ | 2026-07-08 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+
+---
+
+## 2026-07-08 — 실기 통합 스모크 (실행·측정·기록, 마이크 불필요 범위)
+
+- **상태**: ✅ · **상세**: [history/009_integration_smoke.md](history/009_integration_smoke.md)
+- **한 줄**: runbook 사다리 중 마이크 불필요 단계를 실제 바이너리로 실행·측정. **V0**(게이트 + `zmq/onnx/live/onnx live zmq` 태그 빌드 + ONNX 골든) · **V1**(파일 dummy, sed_score=12 exit 0) · **V2**(파일+ONNX SED, scream→EMERGENCY + **Python parity 1.684e-7** ≪ ±1e-4) · **V5-file**(ASR dummy·onnx 둘 다 human_speech 트리거 발생 → asr_result 발행, end-to-end 무크래시) 전부 PASS. 마이크 단계(V3~V6)는 범위 밖(수동). 환경: Go1.26·clang·ORT1.22.2·py310·ffmpeg 전부 존재.
+- **결정**: 신규 GD 없음(실행·측정 작업). parity 기준 GD-009 재확인.
+- **검증**: 위 표가 검증 자체. 코드·문서 변경 없음(문서 기록만). Python/src 불변(음원/모델 읽기·오프라인 16k 변환만, 출력은 /tmp).
 
 ---
 

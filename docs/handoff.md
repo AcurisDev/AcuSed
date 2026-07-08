@@ -36,6 +36,8 @@ Python 실시간 오디오 SED(Sound Event Detection) 엔진 `acu_sed`(`Python/s
 
 실환경 검증: 실제 wav + ORT 1.22로 Python 레퍼런스와 이벤트 시퀀스 parity OK(최대차 3.77e-6), RTF ~0.005. mac mic → logmel-onnx → CNN → detect 실동작 확인. 상세: [validation_phase1.md](validation_phase1.md).
 
+**통합 스모크(2026-07-08, 파일 기반 CPU 기준선 PASS)**: runbook 마이크 불필요 사다리 전부 통과 — V0(게이트+태그빌드+골든)·V1(파일 dummy)·V2(파일+ONNX SED, **Python parity 1.68e-7**)·V5-file(ASR dummy·onnx 트리거→asr_result 발행). 마이크 단계(V3~V6)는 사람이 [runbook_integration.md](runbook_integration.md)로 수동. 상세: [history/009_integration_smoke.md](history/009_integration_smoke.md).
+
 ## 검증 게이트 (변경 전/후 필수)
 
 ```
