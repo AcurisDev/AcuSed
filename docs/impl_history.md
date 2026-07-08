@@ -25,10 +25,20 @@
 | Phase 2: Segment Extractor + ZeroMQ | `internal/segment` + `audio` WAV writer + `-tags zmq` PUSH | ✅ | 2026-07-08 |
 | Phase 2: Supervisor | `internal/rt` Supervisor(정책 엔진 + graceful shutdown, bus 단일 소비자) | ✅ | 2026-07-08 |
 | Phase 2: 통합 러너 | `internal/app`(조립부 추출) + `cmd/acu-sed`(생산 entrypoint, 시그널·exit code) | ✅ | 2026-07-08 |
+| ASR 골격(1/3) | `internal/asr`(포팅: 상태기계+DummyAsrModel+Identity) + detect 트리거 훅 + `--enable-asr` | ✅ | 2026-07-08 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
-> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
-> **다음/유예**: stage 재시작(GD-039 유예)·AUDIO_ERROR escalation(GD-040 유예)·주기적 상태 출력(GD-047 유예) / log-mel exact, RKNN(NPU), ASR, 크로스컴파일·배포(Rockchip arm64).
+> **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052) **완료**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
+> **다음/유예**: ASR 006(전처리 exact)·007(OnnxNemoAsrModel) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact, RKNN(NPU), 크로스컴파일·배포(Rockchip arm64).
+
+---
+
+## 2026-07-08 — ASR (1/3) orchestration 골격 (포팅)
+
+- **상태**: ✅ · **상세**: [history/005_asr_skeleton.md](history/005_asr_skeleton.md)
+- **한 줄**: asr_thread를 포팅해 **`internal/asr`** 신설 — 순수 `Machine`(IDLE/COLLECTING/PREPROCESSING/PROCESSING, monotonic 시계 주입) + `RunStage`(구간 읽기·전처리·추론·발행). detect가 human_speech class_event를 `asr_trigger`로 가산 forward(event_output 불변), ASR 스테이지가 RingBuffer 구간→DummyAsrModel→`asr_result` 발행. 전처리=Identity(006 유예), OnnxNemoAsrModel(007 유예). app `--enable-asr`(기본 off).
+- **결정**: [GD-048](decisions.md)(인터페이스·경계)·[GD-049](decisions.md)(detect 트리거 훅)·[GD-050](decisions.md)(구간 경계)·[GD-051](decisions.md)(상태기계·lastAsrEnd)·[GD-052](decisions.md)(발행·배선).
+- **검증**: 기본 게이트(`build/vet/gofmt/test -race`, asr/app `-count=3`) + `-tags zmq/live/onnx` 불변 + detect 골든 회귀 없음 + 실 바이너리 `--enable-asr` graceful. 상세는 history 005.
 
 ---
 

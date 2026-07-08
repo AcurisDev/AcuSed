@@ -55,6 +55,11 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-045 | 생산 러너 notifier = tag 격리 `app.NewNotifier`(기본 CollectorNotifier, `-tags zmq`+endpoint면 ZmqNotifier); backend/source 팩토리와 동일 관용구, 기본 빌드 CGO-free | Accepted |
 | GD-046 | `cmd/acu-sed` 플래그 표면 = unbounded 기본(`--max-windows` 없음, `--timeout` 0=무제한); source/backend/model/config/ring/speech-fsm/segment-dir/zmq-endpoint 등 | Accepted |
 | GD-047 | 종료 트리거 3소스(OS 시그널·Supervisor 치명·작업 완료)가 단일 context cancel로 수렴; root ctx=signal.NotifyContext(SIGINT/SIGTERM), 강제 종료 없음 | Accepted |
+| GD-048 | ASR 골격(1/3): `AsrModel`(Transcribe)+`DummyAsrModel` 포팅, `Preprocessor` 인터페이스+Identity 기본(전처리 exact=006, OnnxNemoAsrModel=007 유예) | Accepted |
+| GD-049 | asr_trigger 발행 = detect 스테이지 훅(StageParams.AsrTrigger); trigger_category(human_speech) class_event를 asr_trigger 큐로 가산 발행, event_output 경로/골든 불변 | Accepted |
+| GD-050 | ASR 구간 경계 포팅: start=max(0,onset−lookback), tail_margin 대기 후 end=min(buffer_newest, start+max_audio), ReadRange(allowPartial), actual_speech<min_segment면 스킵 | Accepted |
+| GD-051 | ASR 상태기계 = 순수 Machine(monotonic 시계 주입, 결정적 테스트) + I/O 스테이지; pending_reentry/get_trigger_active(optional) 충실 포팅; lastAsrEnd 초기값=큰 음수(Python monotonic 효과 재현) | Accepted |
+| GD-052 | ASR 발행/배선: msg.AsrResult→AsrOutput(stream_ts=segment_latest), app `--enable-asr`(기본 off) 조건부 배선, 디버그 WAV는 DebugWavDir 옵션(기본 off) | Accepted |
 
 ---
 
@@ -367,3 +372,45 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 - **Accepted.** 종료 트리거 3소스가 **하나의 context cancel로 수렴**한다: ①OS 시그널(root ctx = `signal.NotifyContext(ctx, SIGINT, SIGTERM)`), ②Supervisor 치명 이벤트(내부 cancel, [GD-042](decisions.md)), ③(bounded) 작업 완료(`work.Wait()→cancel()`). 어느 소스든 전 스테이지가 `ctx.Done()`으로 graceful 종료하고 `Runner.Wait()`로 합류한다. 강제 종료·os.Exit 중간 사용 금지(마지막 exit code만). 관측/로깅은 최소·구조적(시작 요약·시스템 이벤트·종료 사유+exit code); 주기적 상태 출력은 이번 스코프 밖(필요 시 후속 `--status-every`).
 - 근거: PRD §7·§8(강제 종료 ❌·입력 지연 최소화·KWS 격리), [GD-007](decisions.md)(채널 backbone+context), CLAUDE.md(graceful shutdown).
+
+## GD-048 — ASR 인터페이스 & 골격 슬라이스 경계 (ASR 1/3 A)
+
+- **Accepted.** ASR은 Python 원본(`asr_thread.py`/`asr_config.py`/`asr_model.py`)이 있는 **포팅**이다(신규설계 아님). 이번 슬라이스(1/3)는 orchestration 골격까지:
+  - `AsrModel` 인터페이스 `Transcribe(pcm []float32, sampleRateHz int) (msg.AsrResult, error)` + `DummyAsrModel`(Python DummyAsrModel 대응: text=`[dummy] N samples (D.DDs)`, confidence 1.0).
+  - `Preprocessor` 인터페이스 + **`IdentityPreprocessor`**(무변환) 기본. `PreprocessConfig`는 Python `AsrPreprocessConfig` 필드/기본값을 담되 이 슬라이스는 소비하지 않음.
+- **유예**: 전처리 exact 이식(`preprocess_for_asr`의 noise gate/trim/peak) → **006**. `OnnxNemoAsrModel`(mel feature + ONNX, tag 격리 GD-021 관용구) → **007**. 인터페이스 뒤로 분리해 골격은 최소 유지.
+- 근거: python_dev_status §9(ASR 유예), CLAUDE.md(포팅=계약 동등성·과설계 금지), [GD-021](decisions.md)(CGO tag 격리).
+
+## GD-049 — asr_trigger 발행 = detect 스테이지 훅 (ASR 1/3 B)
+
+- **Accepted.** `detect.RunStage`가 `trigger_category`(기본 `human_speech`) class_event를 `AsrTrigger` 큐(DROP_OLD)로도 **가산 발행**한다. `StageParams.AsrTrigger`(nil이면 미발행=오늘과 동일) + `AsrTriggerCategory`. 발행하는 값은 event_output에 넣는 것과 **동일한 `msg.ClassEvent`**(stream_ts=transition ts). Python `event_detection_thread`의 `asr_trigger_queue.put_nowait` 위치와 동형.
+- **event_output/골든 불변**: 트리거는 기존 발행 뒤에 붙는 가산 경로라 detect의 event_output 시퀀스·수치 parity에 영향 없음(detect 골든 테스트 그대로 green으로 확인).
+- 근거: Python event_detection_thread.py L101-105, python_dev_status §2/§5(speech 카테고리 class_event → asr_trigger_queue), [GD-029](decisions.md)(단일 소비자 원칙 — asr_trigger는 ASR 스테이지가 유일 소비자).
+
+## GD-050 — ASR 구간 읽기 경계 (ASR 1/3 C)
+
+- **Accepted.** asr_thread 계산식을 그대로 포팅:
+  | 요소 | 계산 |
+  |---|---|
+  | 구간 시작 | `segment_start = max(0, onset_ts − lookback_seconds)` |
+  | tail 대기 | PREPROCESSING에서 `tail_margin_seconds` 대기(추가 오디오 축적, ctx 취소 존중) |
+  | 구간 종료 | `segment_end = min(buffer_newest, segment_start + max_audio_seconds)` — **buffer_newest = RingBuffer.AvailableWindow() newest**(segment_latest가 아님) |
+  | 읽기 | `RingBuffer.ReadRange(start, end, allowPartial=true)` — 유실=교집합만, 빈/실패면 스킵 후 IDLE |
+  | 최소 구간 | `actual_speech = segment_latest − segment_start < min_segment_seconds`면 스킵(발행 없음) |
+- 모든 ts는 stream_ts 단일 timebase(초). lookback≥min_segment면 actual_speech는 스트림 시작 근처(onset<lookback)에서만 짧아짐 — Python과 동일.
+- 근거: asr_thread.py PREPROCESSING 브랜치, [ring_buffer] `ReadRange`/`AvailableWindow`, [GD-035](decisions.md)(추출 경계 관용구).
+
+## GD-051 — ASR 상태기계 parity (ASR 1/3 D)
+
+- **Accepted.** asr_thread `_AsrState`(IDLE/COLLECTING/PREPROCESSING/PROCESSING)를 **순수 `Machine`(부작용 없음, monotonic 시계 주입)** + I/O 스테이지로 분리 포팅. Machine은 상태 전이·구간 경계·쿨다운만 판단(결정적 단위 테스트), 큐/링/sleep/transcribe는 스테이지가 담당.
+  - **전이**: IDLE에서 ONSET/ACTIVE만 수용(그 외 무시=dedup), 쿨다운 중이면 무시. COLLECTING에서 ACTIVE 연장·DECAY/IDLE 확정(→PREPROCESSING), `collect_timeout`/`max_audio` 도달 시 확정.
+  - **pending_reentry 충실 포팅**: PROCESSING 후 쿨다운 대기 → 큐 드레인(최신 ACTIVE 재수집) → 없으면 `get_trigger_active`(optional 훅) 확인해 링 최신 지점 재진입. 훅 미주입 = Python `get_trigger_active=None`(유효한 설정).
+  - **lastAsrEnd 초기값 = 큰 음수**: Python은 `last_asr_end_mono=0`에 큰 monotonic 값을 빼 초기 쿨다운이 지난 상태다. Go 시계는 0 근처에서 시작하므로 같은 효과를 내려면 음수 초기값이 필요(안 하면 첫 트리거가 `cooldown`초 동안 phantom 쿨다운으로 차단되는 실버그).
+- 근거: asr_thread.py 상태 변수·루프, CLAUDE.md(상태전이 동등성).
+
+## GD-052 — ASR 발행/배선 (ASR 1/3 E)
+
+- **Accepted.** 결과는 `msg.AsrResult`(text/language/confidence/segment_start_ts/segment_end_ts/duration_s)로 `AsrOutput` 큐에 발행(stream_ts=segment_latest, Python normalize 대응). transcribe 에러/panic은 crash 대신 `THREAD_DIED` SystemEvent로 승격(Python PROCESSING except 대응) 후 쿨다운/IDLE로 계속.
+- **배선**: `internal/app.Run`에 `--enable-asr`(기본 off) — on이면 detect가 asr_trigger를 forward하고 ASR 스테이지 + asr_output 소비자를 구동. ASR 스테이지는 작업 스테이지 아님(ctx까지 상시, 취소 후 asr_output 잔여 배수). smoke/prod 러너 모두 `--enable-asr` 노출.
+- **디버그 WAV**: `Config.DebugWavDir`가 비어있지 않으면 raw/processed WAV 저장(`audio.WriteWAVMono` 재사용, best-effort). 기본 off. 대응: asr_thread `_save_debug_wav`.
+- 근거: asr_thread.py PROCESSING 발행부·_save_debug_wav, [GD-036](decisions.md)(WAV writer), CLAUDE.md(예외→system event 승격).
