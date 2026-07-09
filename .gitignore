@@ -28,6 +28,10 @@ Python/src/models/*.npz
 # 임시 녹음 파일 (334개 .wav)
 Python/src/temp_record/
 
+# 로컬 개발 헬퍼 (개인 절대경로 포함 → 미추적)
+/acu-run.sh
+/test_16k_smoke.wav
+
 # IDE
 .vscode/
 .idea/
