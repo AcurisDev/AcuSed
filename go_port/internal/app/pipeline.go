@@ -27,14 +27,17 @@ import (
 
 // Options는 Run 입력이다(src/model/notifier는 주입 → 테스트에서 stub 사용, CGO-free).
 type Options struct {
-	Settings            config.Settings
-	Src                 audio.Source
-	Model               sed.Model
-	DetectCfg           detect.EventDetectionConfig
-	MaxWindows          int               // <=0 이면 무제한(prod). >0 이면 그만큼 처리 후 작업 완료로 종료(smoke).
-	PollSleep           time.Duration     // 스테이지 폴링 간격(0이면 5ms 기본).
-	OnEvent             func(msg.Message) // 이벤트 sink(JSONL/log); nil 허용.
-	EnableSpeechFsm     bool              // GD-029/031: 기본 off. on이면 sed_score를 fan-out해 Speech FSM도 구동.
+	Settings   config.Settings
+	Src        audio.Source
+	Model      sed.Model
+	DetectCfg  detect.EventDetectionConfig
+	MaxWindows int           // <=0 이면 무제한(prod). >0 이면 그만큼 처리 후 작업 완료로 종료(smoke).
+	PollSleep  time.Duration // 스테이지 폴링 간격(0이면 5ms 기본).
+	// OnEvent는 이벤트 sink(JSONL/log)다. nil 허용. 여러 스테이지(event_consumer·asr_consumer)가
+	// 발행하지만 **직렬화되어 호출**되므로 구현이 자체 동기화를 할 필요는 없다(GD-066).
+	// 흐르는 타입: class_event·severity_change·severity_status·yamnet_scores·asr_result.
+	OnEvent             func(msg.Message)
+	EnableSpeechFsm     bool // GD-029/031: 기본 off. on이면 sed_score를 fan-out해 Speech FSM도 구동.
 	SpeechCfg           speech.Config
 	SegmentCfg          segment.Config   // GD-032~036: OutputDir="" → pid 기반 임시 dir.
 	Notifier            segment.Notifier // nil이면 CollectorNotifier(집계) 기본. prod는 NewNotifier로 주입.
@@ -93,10 +96,14 @@ func Run(parent context.Context, opts Options) Result {
 	var mu sync.Mutex
 	var events []msg.Message
 
+	// collectEvent는 이벤트를 집계에 쌓고 sink(opts.OnEvent)로 흘린다.
+	// OnEvent는 mu를 잡은 채 호출한다 — event_consumer와 asr_consumer가 동시에 부르므로(GD-066)
+	// sink 구현(파일 encoder 등)이 자체 동기화 없이도 안전하도록 **직렬화 호출**을 계약으로 보장한다.
+	// 이벤트 레이트는 낮아(class_event/severity_change/asr_result) 락 유지 중 I/O는 무해.
 	collectEvent := func(m msg.Message) {
 		mu.Lock()
+		defer mu.Unlock()
 		events = append(events, m)
-		mu.Unlock()
 		if opts.OnEvent != nil {
 			opts.OnEvent(m)
 		}
@@ -255,6 +262,9 @@ func Run(parent context.Context, opts Options) Result {
 					return ctx.Err()
 				case m := <-w.AsrOutput.C():
 					if _, ok := m.(msg.AsrResult); ok {
+						// sink로도 흘린다(--out JSONL·--log-events, GD-066). collectEvent가 mu를
+						// 잡으므로 카운터 갱신과 분리해 중첩 락을 피한다. 카운트는 여기서만 1회.
+						collectEvent(m)
 						mu.Lock()
 						asrResults++
 						mu.Unlock()
@@ -303,6 +313,7 @@ func Run(parent context.Context, opts Options) Result {
 				break
 			}
 			if _, ok := m.(msg.AsrResult); ok {
+				collectEvent(m)
 				mu.Lock()
 				asrResults++
 				mu.Unlock()

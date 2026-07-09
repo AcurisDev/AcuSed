@@ -8,6 +8,7 @@ import (
 	"github.com/acuris/pytogo/internal/asr"
 	"github.com/acuris/pytogo/internal/audio"
 	"github.com/acuris/pytogo/internal/detect"
+	"github.com/acuris/pytogo/internal/msg"
 )
 
 // human_speech 카테고리 detect 설정 — asr_trigger forward 대상. (smokeDetectConfig의 category만 human_speech로.)
@@ -65,6 +66,64 @@ func TestPipelineWithAsr(t *testing.T) {
 	}
 	if len(res.SystemEvents) != 0 {
 		t.Fatalf("unexpected system events: %+v", res.SystemEvents)
+	}
+}
+
+// asr_result가 OnEvent sink로도 흐르는지(GD-066) + AsrResults 카운트가 이중 계상되지 않는지.
+// 기존에는 asr_consumer가 카운트만 하고 sink를 안 태워 --out/--log-events에 asr_result가 빠졌다.
+func TestPipelineAsrResultReachesOnEvent(t *testing.T) {
+	s := smokeSettings()
+	s.SedScoreQueueMaxsize = 4096
+	up := []float64{0.5, 0.5, 0.5, 0.5}
+	scores := append(up, make([]float64, 12)...)
+	model := &rampModel{label: "Speech", scores: scores}
+	samples := make([]float32, 2000)
+	for i := range samples {
+		samples[i] = 0.5
+	}
+	src := audio.NewFileSource(samples, s.AudioSampleRateHz, 64)
+
+	asrCfg := asr.DefaultConfig()
+	asrCfg.TriggerCategory = "human_speech"
+	asrCfg.LookbackSeconds = 0.0
+	asrCfg.TailMarginSeconds = 0.0
+	asrCfg.CooldownSeconds = 0.0
+	asrCfg.MinSegmentSeconds = 0.01
+	asrCfg.CollectTimeoutSeconds = 0.05
+	asrCfg.PollTimeoutS = 0.002
+
+	// OnEvent는 파이프라인이 직렬화해 호출한다(GD-066) → sink 자체 락 없이 집계해도 안전.
+	// -race가 이 계약 위반을 잡는다.
+	var seenAsr int
+	var seenClass int
+	onEvent := func(m msg.Message) {
+		switch m.(type) {
+		case msg.AsrResult:
+			seenAsr++
+		case msg.ClassEvent:
+			seenClass++
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	res := Run(ctx, Options{
+		Settings: s, Src: src, Model: model, DetectCfg: asrDetectConfig(),
+		MaxWindows: 100000, PollSleep: time.Millisecond,
+		EnableAsr: true, AsrConfig: asrCfg, OnEvent: onEvent,
+	})
+
+	if res.AsrResults < 1 {
+		t.Fatalf("asr_results = %d, want >=1", res.AsrResults)
+	}
+	// sink가 본 asr_result 수 == 요약 카운트(이중 계상/누락 없음).
+	if seenAsr != res.AsrResults {
+		t.Fatalf("OnEvent saw %d asr_result, but Result.AsrResults = %d", seenAsr, res.AsrResults)
+	}
+	// 기존 event_output 경로 불변(class_event도 여전히 sink로 흐름).
+	if seenClass != res.ClassEvents {
+		t.Fatalf("OnEvent saw %d class_event, but Result.ClassEvents = %d", seenClass, res.ClassEvents)
 	}
 }
 
