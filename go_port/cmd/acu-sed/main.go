@@ -55,6 +55,7 @@ type options struct {
 	ringSeconds     float64
 	blockSize       int
 	outPath         string
+	logEvents       bool
 	enableSpeechFsm bool
 	enableAsr       bool
 	asrBackend      string
@@ -87,6 +88,7 @@ func parseFlags(args []string) (options, error) {
 	fs.Float64Var(&o.ringSeconds, "ring-buffer-seconds", 0, "ring buffer capacity seconds (0 = settings default)")
 	fs.IntVar(&o.blockSize, "block-size", 1024, "input block size (frames)")
 	fs.StringVar(&o.outPath, "out", "", "write events as JSONL to this file (default: log)")
+	fs.BoolVar(&o.logEvents, "log-events", false, "print class_event/severity_change/asr_result to console as they happen (GD-066; combinable with --out)")
 	fs.BoolVar(&o.enableSpeechFsm, "enable-speech-fsm", false, "run Speech FSM + Segment Extractor stages (GD-029~037)")
 	fs.BoolVar(&o.enableAsr, "enable-asr", false, "run ASR stage (detect forwards human_speech class_event → asr_trigger; GD-048~052)")
 	fs.StringVar(&o.asrBackend, "asr-backend", "dummy", "ASR backend: dummy | onnx (onnx needs -tags onnx; OnnxNemoAsrModel mel→ONNX→top-K, GD-061~065)")
@@ -173,8 +175,9 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	}
 	defer notifier.Close()
 
-	// 이벤트 sink: --out JSONL 또는 로그.
-	var onEvent func(msg.Message)
+	// 이벤트 sink: --out(JSONL 파일)과 --log-events(콘솔)는 독립·병용 가능 — 둘 다 주면 둘 다 fan-out.
+	// app.Run이 OnEvent를 직렬화 호출하므로(GD-066) 여기서 자체 락은 불필요.
+	var sinks []func(msg.Message)
 	if o.outPath != "" {
 		f, ferr := os.Create(o.outPath)
 		if ferr != nil {
@@ -184,7 +187,22 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		bw := bufio.NewWriter(f)
 		defer bw.Flush()
 		enc := json.NewEncoder(bw)
-		onEvent = func(m msg.Message) { _ = enc.Encode(m) }
+		sinks = append(sinks, func(m msg.Message) { _ = enc.Encode(m) })
+	}
+	if o.logEvents {
+		sinks = append(sinks, func(m msg.Message) {
+			if line, show := app.FormatEventLine(m); show {
+				log.Print(line)
+			}
+		})
+	}
+	var onEvent func(msg.Message)
+	if len(sinks) > 0 {
+		onEvent = func(m msg.Message) {
+			for _, s := range sinks {
+				s(m)
+			}
+		}
 	}
 
 	log.Printf("acu-sed: start backend=%s source=%s speech_fsm=%v (unbounded=%v) — SIGINT/SIGTERM으로 graceful 종료",

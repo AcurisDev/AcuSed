@@ -12,7 +12,6 @@ import (
 	"flag"
 	"log"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/acuris/pytogo/internal/app"
@@ -43,6 +42,7 @@ func main() {
 	maxWindows := flag.Int("max-windows", 20, "stop after this many SED windows / detect steps (bounded smoke)")
 	blockSize := flag.Int("block-size", 1024, "input block size (frames)")
 	outPath := flag.String("out", "", "write events as JSONL to this file (default: log)")
+	logEvents := flag.Bool("log-events", false, "print class_event/severity_change/asr_result to console as they happen (GD-066; combinable with --out)")
 	enableSpeechFsm := flag.Bool("enable-speech-fsm", false, "run Speech FSM stage alongside detect (GD-029/031; fans sed_score out to a second consumer)")
 	enableAsr := flag.Bool("enable-asr", false, "run ASR stage (detect forwards human_speech class_event → asr_trigger; GD-048~052)")
 	asrBackend := flag.String("asr-backend", "dummy", "ASR backend: dummy | onnx (onnx needs -tags onnx; OnnxNemoAsrModel mel→ONNX→top-K, GD-061~065)")
@@ -123,8 +123,9 @@ func main() {
 		src = fsrc
 	}
 
-	// 이벤트 sink: --out JSONL 또는 로그.
-	var onEvent func(msg.Message)
+	// 이벤트 sink: --out(JSONL 파일)과 --log-events(콘솔)는 독립·병용 가능 — 둘 다 주면 둘 다 fan-out.
+	// app.Run이 OnEvent를 직렬화 호출하므로(GD-066) 여기서 자체 락은 불필요.
+	var sinks []func(msg.Message)
 	if *outPath != "" {
 		f, ferr := os.Create(*outPath)
 		if ferr != nil {
@@ -134,11 +135,21 @@ func main() {
 		bw := bufio.NewWriter(f)
 		defer bw.Flush()
 		enc := json.NewEncoder(bw)
-		var em sync.Mutex
+		sinks = append(sinks, func(m msg.Message) { _ = enc.Encode(m) })
+	}
+	if *logEvents {
+		sinks = append(sinks, func(m msg.Message) {
+			if line, show := app.FormatEventLine(m); show {
+				log.Print(line)
+			}
+		})
+	}
+	var onEvent func(msg.Message)
+	if len(sinks) > 0 {
 		onEvent = func(m msg.Message) {
-			em.Lock()
-			_ = enc.Encode(m)
-			em.Unlock()
+			for _, s := range sinks {
+				s(m)
+			}
 		}
 	}
 
