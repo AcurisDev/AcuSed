@@ -73,6 +73,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-063 | ASR 라벨·모델 로딩: `OnnxNemoConfig`(ModelPath·LabelsPath·Providers·Language(ko)·TopK(3)·ConfidenceThreshold(0.0)·ExpectedSampleRateHz(16000)); labels JSON `{"labels":[...]}`, LabelsPath 비면 sidecar `<stem>.labels.json`; 모델·ORT dylib 미커밋/env(GD-021), 라벨 sidecar는 소형 텍스트라 추적 유지 | Accepted |
 | GD-064 | ASR 모델 tag 팩토리(sed 백엔드 동형): `app.NewAsrModel`(`backend_asr.go` + `backend_asr_onnx.go`/`_noonnx.go`); 기본 `DummyAsrModel`(CGO-free), `--asr-backend onnx`(+`--asr-model`/`--asr-labels`)면 `OnnxNemoAsrModel`(tag 없으면 친절한 error); `--enable-asr` 경로에 `opts.AsrModel` 주입 | Accepted |
 | GD-065 | ASR ONNX end-to-end 골든: `tools/golden/gen_asr_onnx_golden.py`(Python `OnnxNemoAsrModel` 호출) → `testdata/asr_onnx/<scn>/`(logits/probs/topk/top1/text, model+labels sha256); 4 시나리오; Go tag onnx 테스트가 대조: **top1 인덱스·라벨 정확일치 + probs ±1e-3 + confidence ±1e-3**(실측 probs 1.3e-6·logits 2e-4, 모델 saturate). 모델/ORT 없으면 skip | Accepted |
+| GD-066 | 러너 관측성(파이프라인 계약 불변): `asr_result`를 OnEvent sink로 라우팅(AsrResults 카운트는 1회 유지) + **OnEvent 직렬화 호출을 계약화**(event_consumer·asr_consumer 동시 호출 race 제거) + `--log-events`(기본 off; class_event·severity_change·asr_result만, `--out`과 독립·병용) + 순수 포매터 `app.FormatEventLine` | Accepted |
 
 ---
 
@@ -520,3 +521,14 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **4 시나리오**: `sine_440`·`multi_tone`·`white_noise`·`speech_like`. Go tag onnx 테스트(`nemo_onnx_test.go`)가 대조: **top1 인덱스·라벨 정확일치 + probs 벡터 ±1e-3 + confidence ±1e-3**, logits는 gross-error 가드(±2.0). 모델 sha256이 골든과 다르거나 모델/ORT 부재 시 **skip**. 실측: probs max diff **1.3e-6**, logits **2.0e-4**, confidence **1.3e-6**(모델이 top1으로 saturate해 mel ±1e-3 차가 softmax로 흡수 — ±1e-3 tolerance는 넉넉한 상한).
 - **top-K 순서 주의**: 확률이 saturate(top1≈1.0)하면 top2·top3는 near-zero라 순서가 불안정해질 수 있어 **전체 텍스트 완전일치는 강제하지 않고** top1 인덱스·라벨·probs·confidence로 대조.
 - 근거: `tools/golden/README.md`, [GD-011](decisions.md)/[GD-021](decisions.md)(모델 sha256·미커밋), 실측(tolerance·saturation).
+
+## GD-066 — 러너 관측성: asr_result 라우팅 + OnEvent 직렬화 + `--log-events`
+
+**관측성(UX) 전용.** 파이프라인 계약(큐/드롭 정책·stream_ts·graceful shutdown·이벤트 발행 로직·parity)은 일절 건드리지 않는다. 기본 동작 불변(`--log-events` 기본 off).
+
+- **(A) `asr_result` → OnEvent 라우팅.** 기존 `asr_consumer`는 `asr_result`를 **카운트만** 하고 sink를 태우지 않아 `--out` JSONL·콘솔 어디에도 나타나지 않았다([history/009](history/009_integration_smoke.md)에 "asr_result 텍스트 미노출" 한계로 기록). 이제 `asr_consumer`(및 취소 후 asr_output 드레인)가 `collectEvent(m)`를 호출한다. `Result.AsrResults` 카운터는 **여전히 1회만** 증가(이중 계상 없음), 요약 집계 루프의 타입 switch는 `msg.AsrResult`를 매치하지 않으므로 `ClassEvents`/`SeverityChanges` 등 **기존 카운트는 불변**.
+- **(B) OnEvent 직렬화 계약(발견된 race 제거).** `collectEvent`는 원래 mutex **밖에서** `opts.OnEvent`를 호출했다. 호출자가 `event_consumer` 단일 goroutine뿐이라 무사했으나, (A)로 `asr_consumer`가 합류하면 **두 goroutine이 OnEvent를 동시 호출** → `cmd/acu-sed`의 json encoder + bufio writer에서 data race. 해결: `collectEvent`가 **mu를 잡은 채 OnEvent를 호출**해 직렬화하고, "OnEvent는 직렬화되어 호출된다(sink는 자체 동기화 불필요)"를 `Options.OnEvent` 계약으로 문서화. 이벤트 레이트가 낮아(class_event/severity_change/asr_result) 락 유지 중 I/O는 무해. `asr_consumer`는 `collectEvent` 호출과 카운터 갱신을 분리해 중첩 락을 피한다. 이 계약 덕에 `cmd/acu-sed-smoke`의 자체 mutex는 제거.
+- **(C) `--log-events` 플래그(기본 false).** 켜면 이벤트 발생 즉시 사람이 읽는 한 줄을 `log.Print`. `--out`(파일 JSONL)과 **독립·병용**(OnEvent를 멀티플렉서로 fan-out). 노이즈 억제를 위해 콘솔 대상은 **class_event·severity_change·asr_result**만 — per-frame으로 다발하는 `yamnet_scores`·`severity_status`는 제외(verbose 확장은 유예). `--out` JSONL에는 종전대로 전부 기록.
+- **(D) 포매터.** `app.FormatEventLine(m msg.Message) (line string, show bool)` — 순수 함수(tag-free, 단위 테스트). 두 러너(`cmd/acu-sed`·`cmd/acu-sed-smoke`)는 별개 main 패키지라 파일 공유가 불가하므로 둘 다 import하는 `internal/app`에 둔다. `severity_change`의 `active_categories`는 **키 정렬** 후 출력(맵 순회 비결정성 제거).
+- **GD-047과의 관계**: GD-047의 "주기적 상태 출력"(타이머 기반 스냅샷)은 여전히 유예. 이번은 **이벤트 발생 시 출력**이라 별개 기능.
+- 근거: [history/009](history/009_integration_smoke.md)(관측성 한계 기록), `internal/app/pipeline.go`(collectEvent·asr_consumer), 실기 확인(`--log-events`로 SED 이벤트·실제 ASR 라벨 실시간 출력, `--out`에 asr_result 포함).

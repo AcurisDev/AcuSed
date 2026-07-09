@@ -30,10 +30,20 @@
 | ASR mel(3a/4) | `internal/asr` `ComputeMel`(_compute_mel_features torchaudio exact) + 자산 embed + 골든 6종 parity ±1e-3 | ✅ | 2026-07-08 |
 | ASR ONNX(3b/4) | `internal/asr` `OnnxNemoAsrModel`(mel→ONNX→softmax→top-K 라벨, -tags onnx) + classify 순수 로직 + tag 팩토리·플래그 + 골든 4종 parity(top1 정확·probs ±1e-3) — **ASR end-to-end 완료** | ✅ | 2026-07-08 |
 | 실기 통합 스모크 | 실행·측정·기록: 마이크 불필요 사다리(V0 게이트/태그빌드/골든 · V1 파일 dummy · V2 파일+ONNX+Python parity 1.68e-7 · V5-file ASR dummy·onnx 트리거) 전부 PASS | ✅ | 2026-07-08 |
+| 러너 관측성 | `--log-events`(콘솔 실시간) + asr_result를 OnEvent/`--out`으로 라우팅 + OnEvent 직렬화 계약(race 수정) + 순수 포매터 `app.FormatEventLine` | ✅ | 2026-07-09 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+
+---
+
+## 2026-07-09 — 러너 관측성: `--log-events` + asr_result 라우팅 (UX 개선, 파이프라인 계약 불변)
+
+- **상태**: ✅ · **상세**: [history/010_log_events.md](history/010_log_events.md)
+- **한 줄**: 러너가 실행 중 침묵하던 문제와 [009](history/009_integration_smoke.md)의 "asr_result 미노출" 한계를 해소. ①`asr_consumer`가 `collectEvent`를 호출해 asr_result가 `--out` JSONL·콘솔로 흐르게(카운트 1회 유지, 기존 집계 불변), ②그 과정에서 발견한 **OnEvent 동시 호출 race**를 `collectEvent`의 mutex 내부 호출로 직렬화하고 계약 문서화, ③`--log-events`(기본 off, `--out`과 병용, class_event·severity_change·asr_result만) + 순수 포매터 `app.FormatEventLine`(tag-free, 두 러너 공용).
+- **결정**: [GD-066](decisions.md)(라우팅·직렬화 계약·플래그·포매터). GD-047(주기적 상태 출력)은 별개로 유예 유지.
+- **검증**: 기본 게이트 green + 태그 4종 빌드 불변 + 포매터 단위 + 라우팅 테스트(-race, sink 무락 집계 == 요약 카운트) + 실기(`--log-events`로 SED 이벤트·실제 ASR 라벨 실시간 출력, `--out`에 asr_result 포함, 플래그 없으면 출력 종전과 동일).
 
 ---
 
