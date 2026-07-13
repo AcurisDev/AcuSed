@@ -1,0 +1,3635 @@
+# Event Detection 설정 파일 — **Go 런타임용**(go_port 전용, GD-067)
+#
+# 원본: Python/src/configs/event_detection.yaml (참조 전용 SSoT, 수정 금지).
+# Go 배포는 런타임에 Python 트리를 참조하지 않으므로 이 사본을 정본으로 쓴다.
+#
+# ★원본과의 의도적 차이(여기 외엔 동일)★
+#   - human_speech 카테고리: onset_threshold 0.35 → **0.60**, active_threshold(기본 0.55) → **0.75**.
+#     사유: 0.35는 일상 대화의 YAMNet Speech 점수를 쉽게 넘겨 발화 이벤트/ASR 트리거가 과다 발생했다.
+#     (Python 프로그램은 --event-config 없이 돌면 human_speech가 아예 없는 내장 프리셋을 써서
+#      음성을 감지하지 않는다 — Go가 과민한 게 아니라 서로 다른 config였다.)
+#     히스테리시스 순서(idle < decay < onset < active)를 지키려 active도 함께 올렸다.
+#     더 둔감하게: onset↑ / 더 민감하게: onset↓ (0.35면 원본 동작).
+#
+# (아래는 원본 헤더)
+# Event Detection 설정 파일 (v0.2 draft)
+# - YAMNet class(display_name) -> category(family) 매핑
+# - 각 class는 smoothed score(EMA) + FSM(ONSET/ACTIVE/DECAY)로 이벤트를 만든다.
+# - 상위 aggregate는 category ACTIVE 점수(severity_weight)를 합산해 상황(severity)을 만든다.
+#
+# hop=0.48s 기준: 1 step = 0.48s
+
+# ─── 전역 레벨 게이트(오탐 억제) ─────────────────────────────────────
+level_gate:
+  # rms_db가 너무 낮으면(사실상 무음) onset을 금지한다.
+  min_rms_db_for_onset: -55.0
+  # silence로 판단하여 decay를 빠르게 만든다.
+  silence_rms_db: -60.0
+  # 레벨 가중치: x = score * clamp((rms_db - Lmin)/(Lmax-Lmin),0..1)
+  weight_lmin_db: -65.0
+  weight_lmax_db: -35.0
+  # silence 구간에서 DECAY hold를 단축 (가속 OFF)
+  silence_decay_hold_scale: 0.5
+
+# ─── 클래스/카테고리 공통 기본값 ────────────────────────────────────
+defaults:
+  # EMA alpha: 높을수록 반응 빠름 (TYPE A:0.5 / TYPE D:0.2~0.25)
+  ema_alpha: 0.30
+
+  # Peak-hold 감쇠 계수 (0<gamma<1): p = max(x, p_prev*gamma)
+  # TYPE A(단발)은 낮게(빠른 감쇠), TYPE B(잔향)는 높게(느린 감쇠) 튜닝.
+  peak_hold_gamma: 0.85
+
+  # FSM 임계값 (smoothed score 기준)
+  onset_threshold: 0.40       # IDLE -> ONSET
+  active_threshold: 0.55      # ONSET -> ACTIVE
+  decay_threshold: 0.30       # ACTIVE -> DECAY (미만이면)
+  idle_threshold: 0.20        # DECAY -> IDLE  (미만이면)
+
+  # 상태 최소 유지(스텝)
+  onset_hold_steps: 1         # 최소 0.48s
+  decay_hold_steps: 2         # 최소 0.96s
+
+  # 이벤트가 꺼진 뒤에도 최근 신호로 유지(상위 조합용)
+  recent_latch_steps: 4       # 1.92s
+
+  # 반복(주기형) 탐지용(경보/사이렌)
+  repeat:
+    enabled: false
+    window_steps: 40          # 19.2s
+    min_active_hits: 2        # window 내 ACTIVE 2회 이상이면 repeat 확정
+    repeat_latch_steps: 40    # repeat은 더 길게 recent 유지
+
+  # soft-only 카테고리(예: glass_soft) 정책
+  soft_policy:
+    # true면 soft-only ACTIVE는 "confirmed"로 승격하지 않도록 상위 FSM이 참고한다.
+    no_confirm_alone: true
+
+  # 카테고리 내 동시 라벨(co-occur) 증거 기반 latch 연장
+  cooccur_latch:
+    enabled: false
+    min_labels: 2
+    latch_steps: 8
+    score_threshold: 0.25
+
+  # ACTIVE 지속 시 severity 기여 에스컬레이션
+  sustained_escalation:
+    enabled: false
+
+# ─── 종합 FSM 임계값 (상위 severity FSM) ───────────────────────────
+aggregate:
+  # 상승 임계값 (즉시 전이)
+  attention_threshold: 1.0
+  warning_threshold: 2.0
+  emergency_threshold: 3.0
+
+  # 하강 임계값 (hold_steps 이후 전이)
+  normal_threshold: 0.5
+  attention_down_threshold: 1.0
+  warning_down_threshold: 2.0
+
+  # 하강 전 최소 유지 스텝
+  hold_steps: 6               # 2.88s
+
+  # EMERGENCY 확인 스텝 (WARNING→EMERGENCY 전이 시 연속 유지 필요).
+  # 2 스텝 = ~1.0s at 0.48s hop.  0 = 즉시 전이(레거시).
+  emergency_confirm_steps: 2
+
+  # Smoothed score 가 aggregate 기여에 미치는 영향도.
+  # 0.0 = 순수 상태 기반(레거시).  0.3 = 적당한 반영.
+  score_influence: 0.3
+
+# ─── 메시지 발행 제어 ──────────────────────────────────────────────
+emit_class_events: true
+emit_severity_events: true
+enable_fsm_transition_logs: true
+
+# ─── 카테고리 정의 ─────────────────────────────────────────────────
+categories:
+  # ── TYPE A: 총기류 (직접 인명 위협) ─────────────────────────────
+  - name: gunshot
+    severity_weight: 2.5
+    soft_policy:
+      no_confirm_alone: false
+    sustained_escalation:
+      enabled: true
+      tiers:
+        - after_steps: 6       # 2.88s → 1.2배 (2.5×1.2=3.0)
+          multiplier: 1.2
+        - after_steps: 12      # 5.76s → 1.5배 (2.5×1.5=3.75 → EMERGENCY)
+          multiplier: 1.5
+    cooccur_latch:
+      enabled: true
+      min_labels: 2
+      latch_steps: 8
+      score_threshold: 0.25
+    classes:
+      - label: "Gunshot, gunfire"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.80
+        onset_threshold: 0.28
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 1
+        decay_hold_steps: 4     # 1.92s (기본 과도 연장 방지)
+        recent_latch_steps: 16  # 7.68s
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.12
+          rules:
+            - any_of: ["Explosion", "Burst, pop", "Artillery fire"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whoosh, swoosh, swish", "Vehicle", "Wind"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Machine gun"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.80
+        onset_threshold: 0.28
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 5
+        recent_latch_steps: 20
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.12
+          rules:
+            - any_of: ["Explosion", "Burst, pop", "Artillery fire"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whoosh, swoosh, swish", "Vehicle", "Wind"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Artillery fire"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.88
+        onset_threshold: 0.28
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 5
+        recent_latch_steps: 20
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.12
+          rules:
+            - any_of: ["Explosion", "Burst, pop", "Artillery fire"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whoosh, swoosh, swish", "Vehicle", "Wind"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Fusillade"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.82
+        onset_threshold: 0.28
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 1
+        decay_hold_steps: 5
+        recent_latch_steps: 20
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.12
+          rules:
+            - any_of: ["Gunshot, gunfire", "Machine gun", "Explosion"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whoosh, swoosh, swish", "Vehicle", "Wind"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Cap gun"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.70
+        onset_threshold: 0.35
+        active_threshold: 0.50
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+  # ── TYPE B: 폭발류 (간접/광역 위협) ────────────────────────────
+  - name: explosion
+    severity_weight: 2.0
+    soft_policy:
+      no_confirm_alone: false
+    sustained_escalation:
+      enabled: true
+      tiers:
+        - after_steps: 8       # 3.84s → 1.3배 (1.5×1.3=1.95)
+          multiplier: 1.3
+        - after_steps: 20      # 9.6s  → 1.6배 (1.5×1.6=2.4)
+          multiplier: 1.6
+    cooccur_latch:
+      enabled: true
+      min_labels: 2
+      latch_steps: 8
+      score_threshold: 0.25
+    classes:
+      - label: "Explosion"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.88
+        onset_threshold: 0.28
+        active_threshold: 0.38
+        decay_threshold: 0.24
+        idle_threshold: 0.16
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.12
+          rules:
+            - any_of: ["Gunshot, gunfire", "Machine gun", "Artillery fire"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whoosh, swoosh, swish", "Vehicle", "Wind"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Burst, pop"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.88
+        onset_threshold: 0.28
+        active_threshold: 0.38
+        decay_threshold: 0.24
+        idle_threshold: 0.16
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.12
+          rules:
+            - any_of: ["Gunshot, gunfire", "Machine gun", "Artillery fire"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whoosh, swoosh, swish", "Vehicle", "Wind"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Eruption"
+        ema_alpha: 0.40
+        peak_hold_gamma: 0.88
+        onset_threshold: 0.30
+        active_threshold: 0.45
+        decay_threshold: 0.24
+        idle_threshold: 0.16
+        onset_hold_steps: 1
+        decay_hold_steps: 5
+        recent_latch_steps: 20
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.12
+          rules:
+            - any_of: ["Explosion", "Boom", "Burst, pop"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whoosh, swoosh, swish", "Rumble"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Boom"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.86
+        onset_threshold: 0.28
+        active_threshold: 0.45
+        decay_threshold: 0.24
+        idle_threshold: 0.16
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.12
+          rules:
+            - any_of: ["Explosion", "Gunshot, gunfire", "Artillery fire"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whoosh, swoosh, swish", "Rumble"]
+              min_score: 0.12
+              weight: 0.04
+
+  # ── TYPE B: 불꽃놀이류 (낮은 위협) ─────────────────────────────
+  - name: pyrotechnics
+    severity_weight: 1.3
+    sustained_escalation:
+      enabled: false
+    cooccur_latch:
+      enabled: true
+      min_labels: 2
+      latch_steps: 6
+      score_threshold: 0.25
+    classes:
+      - label: "Fireworks"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.80
+        onset_threshold: 0.25
+        active_threshold: 0.38
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.12
+          rules:
+            - any_of: ["Explosion", "Burst, pop", "Artillery fire"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whoosh, swoosh, swish", "Vehicle", "Wind"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Firecracker"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.78
+        onset_threshold: 0.25
+        active_threshold: 0.38
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.12
+          rules:
+            - any_of: ["Explosion", "Burst, pop", "Artillery fire"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whoosh, swoosh, swish", "Vehicle", "Wind"]
+              min_score: 0.12
+              weight: 0.04
+
+  # ── TYPE B-2: 천둥/낙뢰 (Thunder) ★★~★★★ ─────────────────────────
+  # 자연 현상이나 폭발/총성과 오분류 가능. 상황 인식 및 오탐 구분용.
+  - name: thunder
+    severity_weight: 1.3
+    classes:
+      - label: "Thunder"
+        ema_alpha: 0.35
+        peak_hold_gamma: 0.88
+        onset_threshold: 0.30
+        active_threshold: 0.42
+        decay_threshold: 0.22
+        idle_threshold: 0.14
+        onset_hold_steps: 1
+        decay_hold_steps: 5
+        recent_latch_steps: 16
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 8
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Thunderstorm", "Rain", "Wind"]
+              min_score: 0.12
+              weight: 0.06
+            - any_of: ["Rain on surface", "Raindrop"]
+              min_score: 0.10
+              weight: 0.03
+
+      - label: "Thunderstorm"
+        ema_alpha: 0.22
+        peak_hold_gamma: 0.90
+        onset_threshold: 0.28
+        active_threshold: 0.42
+        decay_threshold: 0.20
+        idle_threshold: 0.12
+        onset_hold_steps: 2
+        decay_hold_steps: 6
+        recent_latch_steps: 20
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 10
+          require_anchor_recent: true
+          min_rms_db: -45.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Thunder", "Rain", "Wind"]
+              min_score: 0.12
+              weight: 0.06
+            - any_of: ["Rain on surface", "Raindrop"]
+              min_score: 0.10
+              weight: 0.03
+
+    # ── TYPE A/B: 유리 파손(HARD) ───────────────────────────────────
+  - name: glass_break_hard
+    severity_weight: 2.5
+    soft_policy:
+      no_confirm_alone: false
+    sustained_escalation:
+      enabled: true
+      tiers:
+        - after_steps: 8       # 3.84s → 1.3배 (2.0×1.3=2.6)
+          multiplier: 1.3
+        - after_steps: 20      # 9.6s  → 1.6배 (2.0×1.6=3.2 → EMERGENCY)
+          multiplier: 1.6
+    cooccur_latch:
+      enabled: true
+      min_labels: 2
+      latch_steps: 8
+      score_threshold: 0.25
+    classes:
+      - label: "Glass"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.80
+        onset_threshold: 0.30
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Shatter"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.82
+        onset_threshold: 0.30
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Breaking"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.82
+        onset_threshold: 0.30
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Crack"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.75
+        onset_threshold: 0.30
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+      - label: "Smash, crash"
+        ema_alpha: 0.45
+        peak_hold_gamma: 0.85
+        onset_threshold: 0.30
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Chink, clink"
+        ema_alpha: 0.40
+        peak_hold_gamma: 0.72
+        onset_threshold: 0.35
+        active_threshold: 0.42
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+# ── TYPE A-2: 목재/구조물 충격 (Wood Impact) ★★★ ──────────────────
+  # 파괴/침입 보조 증거. 유리 파손과 복합 시 위험도 상승.
+  - name: wood_impact
+    severity_weight: 1.8
+    soft_policy:
+      no_confirm_alone: false
+    cooccur_latch:
+      enabled: true
+      min_labels: 2
+      latch_steps: 6
+      score_threshold: 0.25
+    classes:
+      - label: "Wood"
+        ema_alpha: 0.35
+        peak_hold_gamma: 0.80
+        onset_threshold: 0.35
+        active_threshold: 0.42
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Chop", "Splinter", "Breaking", "Crack"]
+              min_score: 0.15
+              weight: 0.06
+            - any_of: ["Smash, crash", "Glass", "Shatter"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Chop"
+        ema_alpha: 0.45
+        peak_hold_gamma: 0.75
+        onset_threshold: 0.35
+        active_threshold: 0.42
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+      - label: "Splinter"
+        ema_alpha: 0.40
+        peak_hold_gamma: 0.78
+        onset_threshold: 0.35
+        active_threshold: 0.42
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+  # ── TYPE A-3: 타격/충격 (Physical Impact) ★★~★★★ ──────────────────
+  # 폭행/폭력 징후. 사람 소리(비명, 신음)와 복합 시 위험도 급상승.
+  - name: physical_impact
+    severity_weight: 2.0
+    soft_policy:
+      no_confirm_alone: false
+    sustained_escalation:
+      enabled: true
+      tiers:
+        - after_steps: 6       # 2.88s → 1.3배
+          multiplier: 1.3
+        - after_steps: 15      # 7.2s  → 1.5배
+          multiplier: 1.5
+    cooccur_latch:
+      enabled: true
+      min_labels: 2
+      latch_steps: 6
+      score_threshold: 0.25
+    classes:
+      - label: "Bang"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.75
+        onset_threshold: 0.35
+        active_threshold: 0.40
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Shout", "Yell", "Crying, sobbing"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Smash, crash", "Breaking", "Glass"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Thump, thud"
+        ema_alpha: 0.40
+        peak_hold_gamma: 0.78
+        onset_threshold: 0.35
+        active_threshold: 0.42
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+      - label: "Thunk"
+        ema_alpha: 0.40
+        peak_hold_gamma: 0.78
+        onset_threshold: 0.35
+        active_threshold: 0.42
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+      - label: "Slap, smack"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.72
+        onset_threshold: 0.35
+        active_threshold: 0.40
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 14
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Shout", "Yell", "Crying, sobbing"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Whack, thwack", "Bang", "Thump, thud"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Whack, thwack"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.72
+        onset_threshold: 0.35
+        active_threshold: 0.40
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 14
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -40.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Shout", "Yell", "Crying, sobbing"]
+              min_score: 0.15
+              weight: 0.07
+            - any_of: ["Slap, smack", "Bang", "Thump, thud"]
+              min_score: 0.12
+              weight: 0.04
+
+      - label: "Whip"
+        ema_alpha: 0.50
+        peak_hold_gamma: 0.70
+        onset_threshold: 0.38
+        active_threshold: 0.42
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+  # ── TYPE C-1: 비명/고함 (Emergency Vocal) ★★★★★ ────────────────
+  - name: human_scream_shout
+    severity_weight: 2.8
+    soft_policy:
+      no_confirm_alone: false
+    sustained_escalation:
+      enabled: true
+      tiers:
+        - after_steps: 10      # 4.8s  → 1.2배
+          multiplier: 1.2
+        - after_steps: 25      # 12.0s → 1.5배
+          multiplier: 1.5
+    classes:
+      - label: "Screaming"
+        ema_alpha: 0.55
+        onset_threshold: 0.34
+        active_threshold: 0.38
+        decay_threshold: 0.24
+        idle_threshold: 0.16
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Groan", "Grunt", "Wail, moan", "Crying, sobbing", "Whimper"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Crowd", "Sound effect", "Sigh"]
+              min_score: 0.12
+              weight: 0.03
+
+      - label: "Shout"
+        ema_alpha: 0.55
+        onset_threshold: 0.38
+        active_threshold: 0.42
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Groan", "Grunt", "Wail, moan", "Crying, sobbing", "Whimper"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Crowd", "Sound effect", "Sigh"]
+              min_score: 0.12
+              weight: 0.03
+
+      - label: "Yell"
+        ema_alpha: 0.55
+        onset_threshold: 0.38
+        active_threshold: 0.42
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Groan", "Grunt", "Wail, moan", "Crying, sobbing", "Whimper"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Crowd", "Sound effect", "Sigh"]
+              min_score: 0.12
+              weight: 0.03
+
+      - label: "Bellow"
+        ema_alpha: 0.55
+        onset_threshold: 0.38
+        active_threshold: 0.42
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+      - label: "Whoop"
+        ema_alpha: 0.55
+        onset_threshold: 0.38
+        active_threshold: 0.42
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+  # ── TYPE C-2: 울음/통곡 (Crying/Wailing) ★★★★ ──────────────────
+  - name: human_crying_wailing
+    severity_weight: 2.8
+    soft_policy:
+      no_confirm_alone: false
+    sustained_escalation:
+      enabled: true
+      tiers:
+        - after_steps: 10      # 4.8s  → 1.2배
+          multiplier: 1.2
+        - after_steps: 25      # 12.0s → 1.5배
+          multiplier: 1.5
+    classes:
+      - label: "Crying, sobbing"
+        ema_alpha: 0.50
+        onset_threshold: 0.33
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 5
+        recent_latch_steps: 24
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Shout", "Yell", "Wail, moan", "Whimper"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Groan", "Grunt", "Sigh"]
+              min_score: 0.12
+              weight: 0.03
+
+      - label: "Wail, moan"
+        ema_alpha: 0.45
+        onset_threshold: 0.33
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 5
+        recent_latch_steps: 24
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Shout", "Yell", "Crying, sobbing", "Whimper"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Groan", "Grunt", "Sigh"]
+              min_score: 0.12
+              weight: 0.03
+
+      - label: "Whimper"
+        ema_alpha: 0.45
+        onset_threshold: 0.33
+        active_threshold: 0.38
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 5
+        recent_latch_steps: 24
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Shout", "Yell", "Crying, sobbing", "Wail, moan"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Groan", "Grunt", "Sigh"]
+              min_score: 0.12
+              weight: 0.03
+
+  # ── TYPE C-3: 신음/고통 (Groaning/Pain) ★★★★ ───────────────────
+  - name: human_pain_groan
+    severity_weight: 2.5
+    soft_policy:
+      no_confirm_alone: false
+    sustained_escalation:
+      enabled: true
+      tiers:
+        - after_steps: 6      # 2.88s → 1.2배
+          multiplier: 1.2
+        - after_steps: 10     # 4.8s  → 1.5배
+          multiplier: 1.5
+    classes:
+      - label: "Groan"
+        ema_alpha: 0.55
+        onset_threshold: 0.33
+        active_threshold: 0.42
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 5
+        recent_latch_steps: 24
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Shout", "Yell", "Wail, moan"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Crying, sobbing", "Sound effect", "Sigh"]
+              min_score: 0.12
+              weight: 0.03
+
+      - label: "Grunt"
+        ema_alpha: 0.28
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Shout", "Yell", "Wail, moan"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Crying, sobbing", "Sound effect", "Sigh"]
+              min_score: 0.12
+              weight: 0.03
+
+      - label: "Sigh"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        active_threshold: 0.50
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+
+  # ── TYPE C-4: 호흡 이상 (Respiratory Distress) ★★★★ ─────────────
+  - name: human_respiratory
+    severity_weight: 2.5
+    soft_policy:
+      no_confirm_alone: false
+    sustained_escalation:
+      enabled: true
+      tiers:
+        - after_steps: 12      # 5.76s → 1.2배
+          multiplier: 1.2
+        - after_steps: 30      # 14.4s → 1.5배
+          multiplier: 1.5
+    classes:
+      - label: "Breathing"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 3
+        decay_hold_steps: 6
+        recent_latch_steps: 30
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Shout", "Yell", "Wail, moan"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Crying, sobbing", "Sound effect", "Sigh"]
+              min_score: 0.12
+              weight: 0.03
+
+      - label: "Wheeze"
+        ema_alpha: 0.22
+        onset_threshold: 0.33
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 3
+        decay_hold_steps: 6
+        recent_latch_steps: 30
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Shout", "Yell", "Wail, moan"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Crying, sobbing", "Sound effect", "Sigh"]
+              min_score: 0.12
+              weight: 0.03
+
+      - label: "Gasp"
+        ema_alpha: 0.30
+        onset_threshold: 0.38
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+
+      - label: "Pant"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 5
+        recent_latch_steps: 24
+
+      - label: "Cough"
+        ema_alpha: 0.30
+        onset_threshold: 0.38
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+
+  # ── TYPE C-5: 어린이 위급 (Children Emergency) ★★★★★ ────────────
+  - name: children_emergency
+    severity_weight: 2.8
+    soft_policy:
+      no_confirm_alone: false
+    sustained_escalation:
+      enabled: true
+      tiers:
+        - after_steps: 8       # 3.84s → 1.2배 (어린이는 더 빠르게)
+          multiplier: 1.2
+        - after_steps: 20      # 9.6s  → 1.5배
+          multiplier: 1.5
+    classes:
+      - label: "Children shouting"
+        ema_alpha: 0.55
+        onset_threshold: 0.38
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Crying, sobbing", "Wail, moan", "Baby cry, infant cry"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Children playing", "Child speech, kid speaking"]
+              min_score: 0.12
+              weight: 0.03
+
+      - label: "Baby cry, infant cry"
+        ema_alpha: 0.35
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        onset_hold_steps: 2
+        decay_hold_steps: 5
+        recent_latch_steps: 24
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -42.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Screaming", "Crying, sobbing", "Wail, moan", "Children shouting"]
+              min_score: 0.16
+              weight: 0.06
+            - any_of: ["Children playing", "Child speech, kid speaking"]
+              min_score: 0.12
+              weight: 0.03
+
+  # ── TYPE P-1: 군중/소란 (Crowd) ★★★ ─────────────────────────────
+  # severity_weight > 0: 위급 신호와 복합 시 에스컬레이션 기여
+  - name: human_crowd
+    severity_weight: 2.0
+    soft_policy:
+      no_confirm_alone: false
+    classes:
+      - label: "Crowd"
+        ema_alpha: 0.25
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 5
+        recent_latch_steps: 14
+
+      - label: "Hubbub, speech noise, speech babble"
+        ema_alpha: 0.25
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 5
+        recent_latch_steps: 14
+
+      - label: "Chatter"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Cheering"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Applause"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+  # ── TYPE P-2: 대화/음성 (Speech) ★ ──────────────────────────────
+  - name: human_speech
+    severity_weight: 1.2
+    classes:
+      - label: "Speech"
+        ema_alpha: 0.25
+        onset_threshold: 0.60
+        active_threshold: 0.75
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Conversation"
+        ema_alpha: 0.25
+        onset_threshold: 0.60
+        active_threshold: 0.75
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Narration, monologue"
+        ema_alpha: 0.25
+        onset_threshold: 0.60
+        active_threshold: 0.75
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Babbling"
+        ema_alpha: 0.25
+        onset_threshold: 0.60
+        active_threshold: 0.75
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Whispering"
+        ema_alpha: 0.25
+        onset_threshold: 0.60
+        active_threshold: 0.75
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+  # ── TYPE P-3: 웃음 (Laughter) ★ ─────────────────────────────────────
+  - name: human_laughter
+    severity_weight: 1.1
+    classes:
+      - label: "Laughter"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Giggle"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Snicker"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Belly laugh"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Chuckle, chortle"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+  # ── TYPE P-4: 노래/음악적 음성 (Singing) ★ ──────────────────────────
+  - name: human_singing
+    severity_weight: 1.1
+    classes:
+      - label: "Singing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Humming"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Whistling"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Rapping"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Speech synthesizer"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Choir"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Yodeling"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Chant"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Mantra"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Synthetic singing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+  # ── TYPE P-5: 어린이 일반 (Children Normal) ★★ ──────────────────────
+  - name: children_normal
+    severity_weight: 1.5
+    classes:
+      - label: "Child speech, kid speaking"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Baby laughter"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Child singing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Children playing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+  # ── TYPE P-6: 생리적 소리 (Physiological) ★ ────────────────────────
+  - name: human_physiological
+    severity_weight: 1.2
+    classes:
+      - label: "Snoring"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Snort"
+        ema_alpha: 0.30
+        onset_threshold: 0.38
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Throat clearing"
+        ema_alpha: 0.30
+        onset_threshold: 0.38
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Sneeze"
+        ema_alpha: 0.35
+        onset_threshold: 0.38
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Sniff"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Chewing, mastication"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Biting"
+        ema_alpha: 0.25
+        onset_threshold: 0.38
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Gargling"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Stomach rumble"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Burping, eructation"
+        ema_alpha: 0.30
+        onset_threshold: 0.38
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Hiccup"
+        ema_alpha: 0.30
+        onset_threshold: 0.38
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Fart"
+        ema_alpha: 0.30
+        onset_threshold: 0.38
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+  # ── TYPE P-7: 신체 동작/접촉 (Body Movement) ★~★★ ──────────────────
+  - name: human_body_movement
+    severity_weight: 2.0
+    soft_policy:
+      no_confirm_alone: false
+    classes:
+      - label: "Run"
+        ema_alpha: 0.30
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 12
+
+      - label: "Shuffle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Walk, footsteps"
+        ema_alpha: 0.25
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 12
+
+      - label: "Hands"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Finger snapping"
+        ema_alpha: 0.30
+        onset_threshold: 0.38
+        active_threshold: 0.50
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Clapping"
+        ema_alpha: 0.30
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 12
+
+      - label: "Heart sounds, heartbeat"
+        ema_alpha: 0.22
+        onset_threshold: 0.38
+        active_threshold: 0.50
+        decay_threshold: 0.30
+        idle_threshold: 0.22
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Heart murmur"
+        ema_alpha: 0.22
+        onset_threshold: 0.38
+        active_threshold: 0.50
+        decay_threshold: 0.30
+        idle_threshold: 0.22
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+  # ── TYPE E-1: 반려동물 (Domestic Animals) ───────────────────────────
+  - name: animal_domestic
+    severity_weight: 1.5
+    soft_policy:
+      no_confirm_alone: false
+    classes:
+      - label: "Animal"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Domestic animals, pets"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Dog"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Bark"
+        ema_alpha: 0.35
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 14
+
+      - label: "Yip"
+        ema_alpha: 0.35
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Howl"
+        ema_alpha: 0.25
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 5
+        recent_latch_steps: 16
+
+      - label: "Bow-wow"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Growling"
+        ema_alpha: 0.25
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 14
+
+      - label: "Whimper (dog)"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 14
+
+      - label: "Cat"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Purr"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 8
+
+      - label: "Meow"
+        ema_alpha: 0.30
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Hiss"
+        ema_alpha: 0.35
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+      - label: "Caterwaul"
+        ema_alpha: 0.25
+        onset_threshold: 0.33
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 5
+        recent_latch_steps: 16
+
+
+  # ── TYPE E-2: 가축 (Livestock) ────────────────────────────────────
+  - name: animal_livestock
+    severity_weight: 1.5
+    classes:
+      - label: "Livestock, farm animals, working animals"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Horse"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Clip-clop"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Neigh, whinny"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Cattle, bovinae"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Moo"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Cowbell"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Pig"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Oink"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Goat"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bleat"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sheep"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Fowl"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Chicken, rooster"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Cluck"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Crowing, cock-a-doodle-doo"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Turkey"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Gobble"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Duck"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Quack"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Goose"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Honk"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+
+  # ── TYPE E-3: 야생동물 (Wild Animals) ───────────────────────────────
+  - name: animal_wild
+    severity_weight: 1.0
+    classes:
+      - label: "Wild animals"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Roaring cats (lions, tigers)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Roar"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bird"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bird vocalization, bird call, bird song"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Chirp, tweet"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Squawk"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Pigeon, dove"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Coo"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Crow"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Caw"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Owl"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Hoot"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bird flight, flapping wings"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Canidae, dogs, wolves"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rodents, rats, mice"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Mouse"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Patter"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Insect"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Cricket"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Mosquito"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Fly, housefly"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Buzz"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bee, wasp, etc."
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Frog"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Croak"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Snake"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rattle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Whale vocalization"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+
+  # ── TYPE E-4: 악기 (Musical Instruments) ──────────────────────────
+  - name: music_instrument
+    severity_weight: 1.0
+    classes:
+      - label: "Music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Musical instrument"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Plucked string instrument"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Guitar"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Electric guitar"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bass guitar"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Acoustic guitar"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Steel guitar, slide guitar"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tapping (guitar technique)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Strum"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Banjo"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sitar"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Mandolin"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Zither"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Ukulele"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Keyboard (musical)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Piano"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Electric piano"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Organ"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Electronic organ"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Hammond organ"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Synthesizer"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sampler"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Harpsichord"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Percussion"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Drum kit"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Drum machine"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Drum"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Snare drum"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rimshot"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Drum roll"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bass drum"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Timpani"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tabla"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Cymbal"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Hi-hat"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Wood block"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tambourine"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rattle (instrument)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Maraca"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Gong"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tubular bells"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Mallet percussion"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Marimba, xylophone"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Glockenspiel"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Vibraphone"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Steelpan"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Orchestra"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Brass instrument"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "French horn"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Trumpet"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Trombone"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bowed string instrument"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "String section"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Violin, fiddle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Pizzicato"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Cello"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Double bass"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Wind instrument, woodwind instrument"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Flute"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Saxophone"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Clarinet"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Harp"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bell"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Church bell"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Jingle bell"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bicycle bell"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tuning fork"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Chime"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Wind chime"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Change ringing (campanology)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Harmonica"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Accordion"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bagpipes"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Didgeridoo"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Shofar"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Theremin"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Singing bowl"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Scratching (performance technique)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+
+  # ── TYPE E-5: 음악 장르 (Music Genres) ──────────────────────────────
+  - name: music_genre
+    severity_weight: 0.5
+    classes:
+      - label: "Pop music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Hip hop music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Beatboxing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rock music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Heavy metal"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Punk rock"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Grunge"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Progressive rock"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rock and roll"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Psychedelic rock"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rhythm and blues"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Soul music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Reggae"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Country"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Swing music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bluegrass"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Funk"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Folk music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Middle Eastern music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Jazz"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Disco"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Classical music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Opera"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Electronic music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "House music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Techno"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Dubstep"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Drum and bass"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Electronica"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Electronic dance music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Ambient music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Trance music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Music of Latin America"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Salsa music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Flamenco"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Blues"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Music for children"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "New-age music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Vocal music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "A capella"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Music of Africa"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Afrobeat"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Christian music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Gospel music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Music of Asia"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Carnatic music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Music of Bollywood"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Ska"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Traditional music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Independent music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Song"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Background music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Theme music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Jingle (music)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Soundtrack music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Lullaby"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Video game music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Christmas music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Dance music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Wedding music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Happy music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sad music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tender music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Exciting music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Angry music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Scary music"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+
+  # ── TYPE E-6: 자연/날씨 (Nature/Weather) ────────────────────────────
+  - name: nature_weather
+    severity_weight: 1.1
+    classes:
+      - label: "Wind"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Rustling leaves"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Wind noise (microphone)"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Water"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Rain"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Raindrop"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Rain on surface"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Stream"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Waterfall"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Ocean"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Waves, surf"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Steam"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Gurgling"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Fire"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Crackle"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+
+  # ── TYPE E-7: 차량/교통 (Vehicle/Transport) ─────────────────────────
+  - name: vehicle_transport
+    severity_weight: 1.5
+    classes:
+      - label: "Vehicle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Boat, Water vehicle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sailboat, sailing ship"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rowboat, canoe, kayak"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Motorboat, speedboat"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Ship"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Motor vehicle (road)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Car"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Vehicle horn, car horn, honking"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Toot"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Car alarm"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Power windows, electric windows"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Skidding"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tire squeal"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Car passing by"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Race car, auto racing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Truck"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Air brake"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Air horn, truck horn"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Reversing beeps"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Ice cream truck, ice cream van"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bus"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Motorcycle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Traffic noise, roadway noise"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rail transport"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Train"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Train whistle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Train horn"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Railroad car, train wagon"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Train wheels squealing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Subway, metro, underground"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Aircraft"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Aircraft engine"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Jet engine"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Propeller, airscrew"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Helicopter"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Fixed-wing aircraft, airplane"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bicycle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Skateboard"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Engine"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Light engine (high frequency)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Dental drill, dentist's drill"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Lawn mower"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Chainsaw"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Medium engine (mid frequency)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Heavy engine (low frequency)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Engine knocking"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Engine starting"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Idling"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Accelerating, revving, vroom"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+
+  # ── TYPE E-8: 문/실내 생활 (Door/Indoor) ─────────────────────────────
+  - name: door_indoor
+    severity_weight: 1.8
+    classes:
+      - label: "Door"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Doorbell"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Ding-dong"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sliding door"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Slam"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Knock"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tap"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Squeak"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Cupboard open or close"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Drawer open or close"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Dishes, pots, and pans"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Cutlery, silverware"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Chopping (food)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Frying (food)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Microwave oven"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Blender"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Water tap, faucet"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sink (filling or washing)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bathtub (filling or washing)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Hair dryer"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Toilet flush"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Toothbrush"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Electric toothbrush"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Vacuum cleaner"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Zipper (clothing)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Keys jangling"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Coin (dropping)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Scissors"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Electric shaver, electric razor"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Shuffling cards"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Typing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Typewriter"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Computer keyboard"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Writing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+
+  # ── TYPE E-9: 전화/통신 (Telephone) ─────────────────────────────────
+  - name: telephone
+    severity_weight: 1.5
+    soft_policy:
+      no_confirm_alone: false
+    classes:
+      - label: "Telephone"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Telephone bell ringing"
+        ema_alpha: 0.22
+        onset_threshold: 0.30
+        active_threshold: 0.42
+        decay_threshold: 0.22
+        idle_threshold: 0.14
+        decay_hold_steps: 5
+        recent_latch_steps: 16
+
+      - label: "Ringtone"
+        ema_alpha: 0.22
+        onset_threshold: 0.30
+        active_threshold: 0.42
+        decay_threshold: 0.22
+        idle_threshold: 0.14
+        decay_hold_steps: 5
+        recent_latch_steps: 16
+
+      - label: "Telephone dialing, DTMF"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+        active_threshold: 0.48
+        decay_threshold: 0.28
+        idle_threshold: 0.20
+        decay_hold_steps: 3
+        recent_latch_steps: 10
+
+      - label: "Dial tone"
+        ema_alpha: 0.22
+        onset_threshold: 0.32
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 12
+
+      - label: "Busy signal"
+        ema_alpha: 0.22
+        onset_threshold: 0.32
+        active_threshold: 0.45
+        decay_threshold: 0.25
+        idle_threshold: 0.18
+        decay_hold_steps: 4
+        recent_latch_steps: 12
+
+      - label: "Alarm clock"
+        ema_alpha: 0.28
+        onset_threshold: 0.30
+        active_threshold: 0.42
+        decay_threshold: 0.22
+        idle_threshold: 0.14
+        decay_hold_steps: 5
+        recent_latch_steps: 16
+
+
+  # ── TYPE E-10: 기계장치/공구 (Mechanisms/Tools) ───────────────────────
+  - name: mechanism_tools
+    severity_weight: 1.8
+    classes:
+      - label: "Whistle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Steam whistle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Mechanisms"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Ratchet, pawl"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Clock"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tick"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tick-tock"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Gears"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Pulleys"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sewing machine"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Mechanical fan"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Air conditioning"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Cash register"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Printer"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Camera"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Single-lens reflex camera"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tools"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Hammer"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Jackhammer"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sawing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Filing (rasp)"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sanding"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Power tool"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Drill"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+
+  # ── TYPE E-11: 액체 (Liquid) ──────────────────────────────────────
+  - name: liquid
+    severity_weight: 1.1
+    classes:
+      - label: "Liquid"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Splash, splatter"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Slosh"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Squish"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Drip"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Pour"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Trickle, dribble"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Gush"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Fill (with liquid)"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Spray"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Pump (liquid)"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Stir"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Boiling"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+
+  # ── TYPE E-12: 일반 물리/마찰 (General Physical) ──────────────────────
+  - name: general_physical
+    severity_weight: 1.2
+    classes:
+      - label: "Sonar"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Arrow"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Whoosh, swoosh, swish"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Electronic tuner"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Effects unit"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Chorus effect"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Basketball bounce"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Bouncing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Flap"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Scratch"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Scrape"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rub"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Roll"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Crushing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Crumpling, crinkling"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Tearing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Beep, bleep"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Ping"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Ding"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Clang"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Squeal"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Creak"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rustle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Whir"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Clatter"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Sizzle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Clicking"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Clickety-clack"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Rumble"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Plop"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Jingle, tinkle"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Hum"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Zing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Boing"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+      - label: "Crunch"
+        ema_alpha: 0.25
+        onset_threshold: 0.35
+
+
+  # ── TYPE E-13: 음향 환경/메타 (Acoustic Environment) ──────────────────
+  - name: acoustic_environment
+    severity_weight: 0.5
+    classes:
+      # - label: "Silence"
+      #   ema_alpha: 0.22
+      #   onset_threshold: 0.35
+
+      - label: "Sine wave"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Harmonic"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Chirp tone"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Sound effect"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Pulse"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Inside, small room"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Inside, large room or hall"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Inside, public space"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Outside, urban or manmade"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Outside, rural or natural"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Reverberation"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Echo"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Noise"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Environmental noise"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Static"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Mains hum"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Distortion"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Sidetone"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Cacophony"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "White noise"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Pink noise"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Throbbing"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Vibration"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Television"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Radio"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+      - label: "Field recording"
+        ema_alpha: 0.22
+        onset_threshold: 0.35
+
+  # ── TYPE D: 긴급차량 사이렌 (sustained sweeping tone) ────────────
+  - name: siren
+    severity_weight: 2.5
+    soft_policy:
+      no_confirm_alone: false
+    repeat:
+      enabled: true
+      window_steps: 40          # 19.2s
+      min_active_hits: 2        # window 내 ACTIVE 2회 → repeat 확정
+      repeat_latch_steps: 20    # repeat 유지 9.6s
+    cooccur_latch:
+      enabled: true
+      min_labels: 2
+      latch_steps: 10
+      score_threshold: 0.20
+    classes:
+      - label: "Siren"
+        ema_alpha: 0.22
+        peak_hold_gamma: 0.82
+        onset_threshold: 0.28
+        active_threshold: 0.42
+        decay_threshold: 0.22
+        idle_threshold: 0.14
+        onset_hold_steps: 1
+        decay_hold_steps: 6       # 2.88s (사이렌 주기 사이 pause 허용)
+        recent_latch_steps: 10    # 4.8s
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 8
+          require_anchor_recent: true
+          min_rms_db: -45.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Emergency vehicle", "Civil defense siren", "Police car (siren)", "Ambulance (siren)"]
+              min_score: 0.10
+              weight: 0.06
+            - any_of: ["Vehicle", "Traffic noise, roadway noise"]
+              min_score: 0.10
+              weight: 0.03
+
+      - label: "Civil defense siren"
+        ema_alpha: 0.20
+        peak_hold_gamma: 0.85
+        onset_threshold: 0.25
+        active_threshold: 0.40
+        decay_threshold: 0.20
+        idle_threshold: 0.12
+        onset_hold_steps: 2
+        decay_hold_steps: 8       # 3.84s (매우 느린 주기)
+        recent_latch_steps: 12    # 5.8s
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 10
+          require_anchor_recent: true
+          min_rms_db: -45.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Siren", "Emergency vehicle", "Alarm"]
+              min_score: 0.10
+              weight: 0.06
+            - any_of: ["Foghorn", "Vehicle"]
+              min_score: 0.10
+              weight: 0.03
+
+      - label: "Police car (siren)"
+        ema_alpha: 0.25
+        peak_hold_gamma: 0.82
+        onset_threshold: 0.28
+        active_threshold: 0.42
+        decay_threshold: 0.22
+        idle_threshold: 0.14
+        onset_hold_steps: 1
+        decay_hold_steps: 6
+        recent_latch_steps: 10    # 4.8s
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 8
+          require_anchor_recent: true
+          min_rms_db: -45.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Siren", "Emergency vehicle", "Ambulance (siren)", "Fire engine, fire truck (siren)"]
+              min_score: 0.10
+              weight: 0.06
+            - any_of: ["Vehicle", "Traffic noise, roadway noise"]
+              min_score: 0.10
+              weight: 0.03
+
+      - label: "Ambulance (siren)"
+        ema_alpha: 0.25
+        peak_hold_gamma: 0.82
+        onset_threshold: 0.28
+        active_threshold: 0.42
+        decay_threshold: 0.22
+        idle_threshold: 0.14
+        onset_hold_steps: 1
+        decay_hold_steps: 6
+        recent_latch_steps: 10    # 4.8s
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 8
+          require_anchor_recent: true
+          min_rms_db: -45.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Siren", "Emergency vehicle", "Police car (siren)", "Fire engine, fire truck (siren)"]
+              min_score: 0.10
+              weight: 0.06
+            - any_of: ["Vehicle", "Traffic noise, roadway noise"]
+              min_score: 0.10
+              weight: 0.03
+
+      - label: "Fire engine, fire truck (siren)"
+        ema_alpha: 0.25
+        peak_hold_gamma: 0.82
+        onset_threshold: 0.28
+        active_threshold: 0.42
+        decay_threshold: 0.22
+        idle_threshold: 0.14
+        onset_hold_steps: 1
+        decay_hold_steps: 6
+        recent_latch_steps: 10    # 4.8s
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 8
+          require_anchor_recent: true
+          min_rms_db: -45.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Siren", "Emergency vehicle", "Police car (siren)", "Ambulance (siren)"]
+              min_score: 0.10
+              weight: 0.06
+            - any_of: ["Vehicle", "Traffic noise, roadway noise"]
+              min_score: 0.10
+              weight: 0.03
+
+      - label: "Emergency vehicle"
+        ema_alpha: 0.25
+        peak_hold_gamma: 0.80
+        onset_threshold: 0.30
+        active_threshold: 0.45
+        decay_threshold: 0.24
+        idle_threshold: 0.16
+        onset_hold_steps: 1
+        decay_hold_steps: 5
+        recent_latch_steps: 10    # 4.8s
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 8
+          require_anchor_recent: true
+          min_rms_db: -45.0
+          bonus_cap: 0.10
+          rules:
+            - any_of: ["Siren", "Police car (siren)", "Ambulance (siren)", "Fire engine, fire truck (siren)"]
+              min_score: 0.10
+              weight: 0.06
+            - any_of: ["Vehicle", "Traffic noise, roadway noise"]
+              min_score: 0.10
+              weight: 0.03
+
+  # ── TYPE C: 경보장치 알람 (repetitive beeping/buzzing) ─────────
+  - name: alarm
+    severity_weight: 2.3
+    soft_policy:
+      no_confirm_alone: false
+    repeat:
+      enabled: true
+      window_steps: 40
+      min_active_hits: 2
+      repeat_latch_steps: 40
+    cooccur_latch:
+      enabled: true
+      min_labels: 2
+      latch_steps: 8
+      score_threshold: 0.20
+    classes:
+      - label: "Alarm"
+        ema_alpha: 0.30
+        peak_hold_gamma: 0.82
+        onset_threshold: 0.32
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.16
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -45.0
+          bonus_cap: 0.08
+          rules:
+            - any_of: ["Fire alarm", "Smoke detector, smoke alarm", "Siren", "Buzzer"]
+              min_score: 0.12
+              weight: 0.05
+            - any_of: ["Beep, bleep", "Alarm clock"]
+              min_score: 0.10
+              weight: 0.03
+
+      - label: "Fire alarm"
+        ema_alpha: 0.28
+        peak_hold_gamma: 0.85
+        onset_threshold: 0.28
+        active_threshold: 0.42
+        decay_threshold: 0.22
+        idle_threshold: 0.14
+        onset_hold_steps: 1
+        decay_hold_steps: 5
+        recent_latch_steps: 20
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -45.0
+          bonus_cap: 0.08
+          rules:
+            - any_of: ["Alarm", "Smoke detector, smoke alarm", "Siren", "Buzzer"]
+              min_score: 0.12
+              weight: 0.05
+            - any_of: ["Beep, bleep", "Alarm clock"]
+              min_score: 0.10
+              weight: 0.03
+
+      - label: "Smoke detector, smoke alarm"
+        ema_alpha: 0.30
+        peak_hold_gamma: 0.80
+        onset_threshold: 0.30
+        active_threshold: 0.45
+        decay_threshold: 0.24
+        idle_threshold: 0.16
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 16
+        subpattern_bonus:
+          enabled: true
+          mode: additive
+          post_onset_window_steps: 6
+          require_anchor_recent: true
+          min_rms_db: -45.0
+          bonus_cap: 0.08
+          rules:
+            - any_of: ["Alarm", "Fire alarm", "Siren", "Buzzer"]
+              min_score: 0.12
+              weight: 0.05
+            - any_of: ["Beep, bleep", "Alarm clock"]
+              min_score: 0.10
+              weight: 0.03
+
+      - label: "Buzzer"
+        ema_alpha: 0.35
+        peak_hold_gamma: 0.78
+        onset_threshold: 0.32
+        active_threshold: 0.48
+        decay_threshold: 0.25
+        idle_threshold: 0.16
+        onset_hold_steps: 1
+        decay_hold_steps: 3
+        recent_latch_steps: 12
+
+      - label: "Foghorn"
+        ema_alpha: 0.22
+        peak_hold_gamma: 0.90
+        onset_threshold: 0.30
+        active_threshold: 0.45
+        decay_threshold: 0.24
+        idle_threshold: 0.16
+        onset_hold_steps: 2
+        decay_hold_steps: 6
+        recent_latch_steps: 20
+
+  # ── 미분류 큰 소리 (Level-Residual) ──────────────────────────────
+  # 설정된 클래스에 해당하지 않지만 소리가 큰 경우를 감지.
+  # synthetic score = level_factor × (1 - max_known_score)
+  - name: loud_unknown
+    severity_weight: 2.3
+    soft_policy:
+      no_confirm_alone: false
+    mode: level_residual
+    level_residual:
+      min_rms_db: -38.0       # 더 낮은 레벨에서도 활성화
+      rms_floor_db: -38.0     # level_factor=0.0
+      rms_ceil_db: -12.0      # level_factor=1.0
+    sustained_escalation:
+      enabled: false
+    classes:
+      - label: "__loud_unknown__"
+        ema_alpha: 0.45
+        onset_threshold: 0.25
+        active_threshold: 0.40
+        decay_threshold: 0.30
+        idle_threshold: 0.20
+        onset_hold_steps: 2
+        decay_hold_steps: 3
+        recent_latch_steps: 8
