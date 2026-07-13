@@ -74,6 +74,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-064 | ASR 모델 tag 팩토리(sed 백엔드 동형): `app.NewAsrModel`(`backend_asr.go` + `backend_asr_onnx.go`/`_noonnx.go`); 기본 `DummyAsrModel`(CGO-free), `--asr-backend onnx`(+`--asr-model`/`--asr-labels`)면 `OnnxNemoAsrModel`(tag 없으면 친절한 error); `--enable-asr` 경로에 `opts.AsrModel` 주입 | Accepted |
 | GD-065 | ASR ONNX end-to-end 골든: `tools/golden/gen_asr_onnx_golden.py`(Python `OnnxNemoAsrModel` 호출) → `testdata/asr_onnx/<scn>/`(logits/probs/topk/top1/text, model+labels sha256); 4 시나리오; Go tag onnx 테스트가 대조: **top1 인덱스·라벨 정확일치 + probs ±1e-3 + confidence ±1e-3**(실측 probs 1.3e-6·logits 2e-4, 모델 saturate). 모델/ORT 없으면 skip | Accepted |
 | GD-066 | 러너 관측성(파이프라인 계약 불변): `asr_result`를 OnEvent sink로 라우팅(AsrResults 카운트는 1회 유지) + **OnEvent 직렬화 호출을 계약화**(event_consumer·asr_consumer 동시 호출 race 제거) + `--log-events`(기본 off; class_event·severity_change·asr_result만, `--out`과 독립·병용) + 순수 포매터 `app.FormatEventLine` | Accepted |
+| GD-067 | ASR 대기 구간 관측성 + Go 런타임 config 분리(관측·설정만, 파이프라인 계약/parity 불변): ①`asr.StageParams.OnStatus` 훅으로 ASR 상태 전이(COLLECTING/PREPROCESSING/PROCESSING/IDLE)를 콘솔 노출 — ASR은 `collect_timeout`(2.5s)+`tail_margin`(0.5s) 동안 **설계상 대기**하는데 그 사이 detect 전이가 없어 콘솔이 죽어 보였다(추론은 6ms로 무관). ②`--log-verbose`로 per-frame `severity_status`/`yamnet_scores` 하트비트. ③`go_port/configs/event_detection.yaml`(Python/src는 수정 금지 SSoT라 사본) — `human_speech` onset 0.35→0.60·active 0.55→0.75 | Accepted |
 
 ---
 
@@ -532,3 +533,16 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(D) 포매터.** `app.FormatEventLine(m msg.Message) (line string, show bool)` — 순수 함수(tag-free, 단위 테스트). 두 러너(`cmd/acu-sed`·`cmd/acu-sed-smoke`)는 별개 main 패키지라 파일 공유가 불가하므로 둘 다 import하는 `internal/app`에 둔다. `severity_change`의 `active_categories`는 **키 정렬** 후 출력(맵 순회 비결정성 제거).
 - **GD-047과의 관계**: GD-047의 "주기적 상태 출력"(타이머 기반 스냅샷)은 여전히 유예. 이번은 **이벤트 발생 시 출력**이라 별개 기능.
 - 근거: [history/009](history/009_integration_smoke.md)(관측성 한계 기록), `internal/app/pipeline.go`(collectEvent·asr_consumer), 실기 확인(`--log-events`로 SED 이벤트·실제 ASR 라벨 실시간 출력, `--out`에 asr_result 포함).
+
+## GD-067 — ASR 대기 구간 관측성 + Go 런타임 config 분리
+
+**관측성·설정 전용.** 파이프라인 계약(큐/드롭·stream_ts·graceful·이벤트 발행 로직·parity)과 메시지 스키마는 불변.
+
+- **(A) 문제 진단(측정).** "ASR로 넘어간 뒤 로깅이 대기 상태로 멈춘 느낌"을 실측으로 분해했다. **추론 비용은 무죄**: 2.5s 오디오 Transcribe = **6.1ms**(ComputeMel 5.1ms + ONNX 1.0ms, 실시간 대비 0.0024x). SED/detect는 별개 goroutine이고 ASR의 sleep은 어떤 락도 잡지 않아 **아무것도 블록되지 않는다**. 실제 원인은 둘의 합:
+  1. **설계상 대기**: ONSET → `COLLECTING`(말 끝남 신호=DECAY/IDLE class_event 또는 `collect_timeout` 2.5s까지 대기) → `tail_margin` 0.5s sleep → 추론 → 결과. 이후 `cooldown` 1.0s 동안 트리거 무시. 즉 ONSET→asr 줄까지 최대 ~3s, 그 뒤 ~1s 무반응.
+  2. **찍힐 게 없음**: `class_event`는 **상태 전이 시에만** 나오는데 발화 지속 중엔 Speech가 ACTIVE에 머물러 전이가 없다. per-frame `severity_status`는 GD-066에서 노이즈로 콘솔 제외했다 → 콘솔 완전 침묵.
+- **(B) `asr.StageParams.OnStatus`**(nil 허용): 상태 전이 시 `(state, segStart, segLatest)`를 알리는 **관측용 훅**. `RunStage`가 루프 상단에서 이전 상태와 비교해 전이할 때만 호출. 메시지 스키마·발행·parity 불변(asr_result만 발행). `app.Options.OnAsrStatus`로 전달, cmd가 `asr[COLLECTING] seg=[…]` 형태로 로깅. **OnEvent와 달리 직렬화되지 않는다**(ASR goroutine 직접 호출) → sink는 goroutine-safe여야 함(cmd는 `log.Print` 사용, JSONL로는 보내지 않음).
+- **(C) `--log-verbose`**(기본 off, `--log-events`와 조합): `FormatEventLine(m, verbose)`가 verbose에서 per-frame `severity_status`·`yamnet_scores`를 하트비트로 낸다(들여쓰기로 전이 이벤트와 구분). `sed_score`는 verbose에서도 콘솔 제외(내부 메시지). `--out` JSONL은 verbose와 무관하게 항상 전부 기록.
+- **(D) `go_port/configs/event_detection.yaml`**: `Python/src/`는 수정 금지 SSoT라 Go 런타임 config는 **사본**으로 분리한다(배포 시 Python 트리 의존 제거 효과도 있음). 원본과의 유일한 차이는 `human_speech`: `onset_threshold` 0.35→**0.60**, `active_threshold`(기본 0.55)→**0.75**(히스테리시스 순서 idle<decay<onset<active 유지). 나머지 516개 클래스는 원본과 **완전 동일**(521 클래스 전 필드 덤프 diff로 확인).
+  - **주의(실측)**: raw Speech 점수는 **이봉분포**라(진짜 음성 0.98~0.999 / 비음성 0.01~0.22) 이 문턱 조정은 실사용에서 거의 아무것도 바꾸지 않는다. FSM 게이트가 EMA가 아니라 **raw의 peak-hold**(`signal = max(smoothed, peak_hold)`)인 것도 확인. "Go가 음성을 과하게 잡는다"의 진짜 원인은 민감도가 아니라 **config 차이**였다 — Python은 `--event-config` 없이 돌면 `human_speech`가 **아예 없는** 내장 프리셋(7 카테고리/29 클래스)을 쓴다. 이 조정은 안전 마진일 뿐이다.
+- 근거: 실측(latency probe 6.1ms, config 521 클래스 diff, raw Speech 분포), `internal/asr/stage.go`(COLLECTING/tail_margin), `internal/detect/detector.go:87`(peak-hold 게이트), `internal/asr/config.go`(타이밍 상수).

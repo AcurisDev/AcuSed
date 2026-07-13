@@ -31,10 +31,21 @@
 | ASR ONNX(3b/4) | `internal/asr` `OnnxNemoAsrModel`(mel→ONNX→softmax→top-K 라벨, -tags onnx) + classify 순수 로직 + tag 팩토리·플래그 + 골든 4종 parity(top1 정확·probs ±1e-3) — **ASR end-to-end 완료** | ✅ | 2026-07-08 |
 | 실기 통합 스모크 | 실행·측정·기록: 마이크 불필요 사다리(V0 게이트/태그빌드/골든 · V1 파일 dummy · V2 파일+ONNX+Python parity 1.68e-7 · V5-file ASR dummy·onnx 트리거) 전부 PASS | ✅ | 2026-07-08 |
 | 러너 관측성 | `--log-events`(콘솔 실시간) + asr_result를 OnEvent/`--out`으로 라우팅 + OnEvent 직렬화 계약(race 수정) + 순수 포매터 `app.FormatEventLine` | ✅ | 2026-07-09 |
+| ASR 관측성·config | ASR 상태 전이 콘솔 노출(`OnStatus`) + `--log-verbose` 하트비트 + Go 런타임 config 분리(`go_port/configs/`, human_speech 문턱 상향) | ✅ | 2026-07-13 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+
+---
+
+## 2026-07-13 — ASR 대기 구간 관측성 + Go 런타임 config 분리 (진단 + UX)
+
+- **상태**: ✅ · **상세**: [history/011_asr_observability.md](history/011_asr_observability.md)
+- **한 줄**: "ASR 후 로깅이 멈춘 느낌"을 실측 분해 — **추론은 6.1ms로 무죄**, 원인은 ①설계상 대기(`collect_timeout` 2.5s + `tail_margin` 0.5s + `cooldown` 1.0s)와 ②발화 지속 중엔 class_event 전이가 없어 콘솔이 침묵하는 것. `asr.StageParams.OnStatus` 훅으로 ASR 상태 전이(COLLECTING→PREPROCESSING→PROCESSING→IDLE)를 콘솔에 노출하고, `--log-verbose`로 per-frame 하트비트 추가. 곁들여 "Go가 음성을 과하게 인식한다"는 **config 차이**임을 규명(Python은 `--event-config` 없으면 human_speech가 없는 내장 프리셋; 같은 YAML이면 521 클래스 전 필드 일치). Go 런타임 config를 `go_port/configs/`로 분리(Python/src 수정 금지).
+- **결정**: [GD-067](decisions.md)(OnStatus·`--log-verbose`·Go config 분리).
+- **검증**: 기본 게이트 green + 태그 4종 불변 + 포매터 verbose 단위 + 실기(ASR 진행 4단계 콘솔 출력 확인, 플래그 없으면 출력 종전과 동일) + config 521 클래스 diff(human_speech 5개만 변경).
+- **미해결(기록)**: 캡처 리샘플러 **안티앨리어싱 부실**(48k 10kHz → 6kHz로 -22dB 누출, torchaudio는 -45dB). **파일 골든이 이 경로를 전혀 안 지나감**(16k면 `ident` 패스스루) → 후속 슬라이스에서 탭 상향 + parity 테스트 신설.
 
 ---
 
