@@ -22,6 +22,13 @@ type StageParams struct {
 	MaxTranscriptions int            // >0이면 그만큼 처리 후 종료(smoke). <=0 무제한.
 	TriggerActive     func() bool    // 선택: 쿨다운 후 큐 비었을 때 ClassFSM ACTIVE 여부(nil=Python get_trigger_active=None).
 	Clock             func() float64 // 선택: monotonic 초 시계(테스트 주입). nil=기본.
+
+	// OnStatus는 상태 전이 시 호출되는 **관측용** 훅이다(nil 허용, GD-067). 상태/구간만 알리고
+	// 파이프라인 동작·parity에는 영향이 없다(메시지 스키마도 불변 — asr_result만 발행).
+	// ASR은 collect_timeout(2.5s)+tail_margin(0.5s) 동안 의도적으로 대기하는데, 그 사이 detect가
+	// 상태 전이를 안 내면 콘솔이 완전히 조용해져 "멈춘 것처럼" 보인다 — 이 훅이 그 구간을 보이게 한다.
+	// ASR goroutine에서 호출되므로 sink는 goroutine-safe여야 한다(cmd는 log.Print 사용).
+	OnStatus func(state State, segStartTs, segLatestTs float64)
 }
 
 // RunStage는 asr_trigger를 소비해 오디오 구간을 수집·전처리·추론하고 asr_result를 발행한다.
@@ -44,10 +51,19 @@ func RunStage(
 	wavCounter := 0
 	var pcm []float32
 	var segEnd float64
+	prevState := m.State() // 관측용(OnStatus): 전이 시에만 알린다.
 
 	for {
 		if err := ctx.Err(); err != nil {
 			return transcribed, err
+		}
+
+		if st := m.State(); st != prevState {
+			prevState = st
+			if p.OnStatus != nil {
+				segStart, segLatest := m.Segment()
+				p.OnStatus(st, segStart, segLatest)
+			}
 		}
 
 		switch m.State() {

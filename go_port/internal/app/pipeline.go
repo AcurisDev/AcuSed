@@ -45,6 +45,12 @@ type Options struct {
 	AsrModel            asr.AsrModel     // nil이면 DummyAsrModel 기본.
 	AsrConfig           asr.Config       // 빈 값이면 DefaultConfig.
 	AsrPreprocessConfig asr.PreprocessConfig
+
+	// OnAsrStatus는 ASR 상태 전이(collecting/preprocessing/processing/idle) **관측용** 훅이다(nil 허용, GD-067).
+	// ASR은 설계상 collect_timeout+tail_margin 동안 대기하는데, 그 사이 detect 상태 전이가 없으면
+	// 콘솔이 조용해져 멈춘 것처럼 보인다 — 진행 상황을 드러내기 위한 것. 파이프라인 동작·parity 불변.
+	// **OnEvent와 달리 직렬화되지 않는다**(ASR goroutine에서 직접 호출) → sink는 goroutine-safe여야 한다.
+	OnAsrStatus func(state string, segStartTs, segLatestTs float64)
 }
 
 // Result는 실행 요약이다.
@@ -252,6 +258,11 @@ func Run(parent context.Context, opts Options) Result {
 				SampleRateHz:     opts.Settings.AudioSampleRateHz,
 				ThreadName:       "asr_thread",
 				OnSystemEvent:    w.Bus.Emit,
+				OnStatus: func(st asr.State, segStart, segLatest float64) {
+					if opts.OnAsrStatus != nil {
+						opts.OnAsrStatus(st.String(), segStart, segLatest)
+					}
+				},
 			})
 			return err
 		})
