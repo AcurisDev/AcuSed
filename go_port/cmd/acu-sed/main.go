@@ -56,6 +56,7 @@ type options struct {
 	blockSize       int
 	outPath         string
 	logEvents       bool
+	logVerbose      bool
 	enableSpeechFsm bool
 	enableAsr       bool
 	asrBackend      string
@@ -88,7 +89,8 @@ func parseFlags(args []string) (options, error) {
 	fs.Float64Var(&o.ringSeconds, "ring-buffer-seconds", 0, "ring buffer capacity seconds (0 = settings default)")
 	fs.IntVar(&o.blockSize, "block-size", 1024, "input block size (frames)")
 	fs.StringVar(&o.outPath, "out", "", "write events as JSONL to this file (default: log)")
-	fs.BoolVar(&o.logEvents, "log-events", false, "print class_event/severity_change/asr_result to console as they happen (GD-066; combinable with --out)")
+	fs.BoolVar(&o.logEvents, "log-events", false, "print class_event/severity_change/asr_result + ASR progress to console as they happen (GD-066; combinable with --out)")
+	fs.BoolVar(&o.logVerbose, "log-verbose", false, "with --log-events: also print per-frame severity_status/yamnet_scores (heartbeat; noisy but shows the pipeline is alive, GD-067)")
 	fs.BoolVar(&o.enableSpeechFsm, "enable-speech-fsm", false, "run Speech FSM + Segment Extractor stages (GD-029~037)")
 	fs.BoolVar(&o.enableAsr, "enable-asr", false, "run ASR stage (detect forwards human_speech class_event → asr_trigger; GD-048~052)")
 	fs.StringVar(&o.asrBackend, "asr-backend", "dummy", "ASR backend: dummy | onnx (onnx needs -tags onnx; OnnxNemoAsrModel mel→ONNX→top-K, GD-061~065)")
@@ -189,9 +191,10 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		enc := json.NewEncoder(bw)
 		sinks = append(sinks, func(m msg.Message) { _ = enc.Encode(m) })
 	}
-	if o.logEvents {
+	console := o.logEvents || o.logVerbose
+	if console {
 		sinks = append(sinks, func(m msg.Message) {
-			if line, show := app.FormatEventLine(m); show {
+			if line, show := app.FormatEventLine(m, o.logVerbose); show {
 				log.Print(line)
 			}
 		})
@@ -205,6 +208,15 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		}
 	}
 
+	// ASR 진행 상황(GD-067): collect_timeout+tail_margin 동안 detect 전이가 없으면 콘솔이 조용해져
+	// 멈춘 것처럼 보인다 → 상태 전이를 찍어 진행 중임을 드러낸다. log.Print는 goroutine-safe.
+	var onAsrStatus func(string, float64, float64)
+	if console && o.enableAsr {
+		onAsrStatus = func(state string, segStart, segLatest float64) {
+			log.Printf("asr[%s] seg=[%.2f,%.2f]", state, segStart, segLatest)
+		}
+	}
+
 	log.Printf("acu-sed: start backend=%s source=%s speech_fsm=%v (unbounded=%v) — SIGINT/SIGTERM으로 graceful 종료",
 		o.backend, o.source, o.enableSpeechFsm, o.timeout == 0)
 
@@ -212,10 +224,11 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		Settings: settings, Src: src, Model: model, DetectCfg: detectCfg,
 		MaxWindows: 0, PollSleep: 5 * time.Millisecond, OnEvent: onEvent,
 		EnableSpeechFsm: o.enableSpeechFsm, SpeechCfg: speech.DefaultConfig(),
-		SegmentCfg: func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = o.segmentDir; return c }(),
-		Notifier:   notifier,
-		EnableAsr:  o.enableAsr,
-		AsrModel:   asrModel,
+		SegmentCfg:  func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = o.segmentDir; return c }(),
+		Notifier:    notifier,
+		EnableAsr:   o.enableAsr,
+		AsrModel:    asrModel,
+		OnAsrStatus: onAsrStatus,
 	})
 	return res, nil
 }

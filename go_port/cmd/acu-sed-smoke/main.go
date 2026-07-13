@@ -42,7 +42,8 @@ func main() {
 	maxWindows := flag.Int("max-windows", 20, "stop after this many SED windows / detect steps (bounded smoke)")
 	blockSize := flag.Int("block-size", 1024, "input block size (frames)")
 	outPath := flag.String("out", "", "write events as JSONL to this file (default: log)")
-	logEvents := flag.Bool("log-events", false, "print class_event/severity_change/asr_result to console as they happen (GD-066; combinable with --out)")
+	logEvents := flag.Bool("log-events", false, "print class_event/severity_change/asr_result + ASR progress to console as they happen (GD-066; combinable with --out)")
+	logVerbose := flag.Bool("log-verbose", false, "with --log-events: also print per-frame severity_status/yamnet_scores (heartbeat, GD-067)")
 	enableSpeechFsm := flag.Bool("enable-speech-fsm", false, "run Speech FSM stage alongside detect (GD-029/031; fans sed_score out to a second consumer)")
 	enableAsr := flag.Bool("enable-asr", false, "run ASR stage (detect forwards human_speech class_event → asr_trigger; GD-048~052)")
 	asrBackend := flag.String("asr-backend", "dummy", "ASR backend: dummy | onnx (onnx needs -tags onnx; OnnxNemoAsrModel mel→ONNX→top-K, GD-061~065)")
@@ -137,9 +138,10 @@ func main() {
 		enc := json.NewEncoder(bw)
 		sinks = append(sinks, func(m msg.Message) { _ = enc.Encode(m) })
 	}
-	if *logEvents {
+	console := *logEvents || *logVerbose
+	if console {
 		sinks = append(sinks, func(m msg.Message) {
-			if line, show := app.FormatEventLine(m); show {
+			if line, show := app.FormatEventLine(m, *logVerbose); show {
 				log.Print(line)
 			}
 		})
@@ -153,6 +155,14 @@ func main() {
 		}
 	}
 
+	// ASR 진행 상황(GD-067): 설계상 대기 구간에 콘솔이 죽어 보이는 문제 해소. log.Print는 goroutine-safe.
+	var onAsrStatus func(string, float64, float64)
+	if console && *enableAsr {
+		onAsrStatus = func(state string, segStart, segLatest float64) {
+			log.Printf("asr[%s] seg=[%.2f,%.2f]", state, segStart, segLatest)
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
@@ -160,9 +170,10 @@ func main() {
 		Settings: settings, Src: src, Model: model, DetectCfg: detectCfg,
 		MaxWindows: *maxWindows, PollSleep: 5 * time.Millisecond, OnEvent: onEvent,
 		EnableSpeechFsm: *enableSpeechFsm, SpeechCfg: speech.DefaultConfig(),
-		SegmentCfg: func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = *segmentDir; return c }(),
-		EnableAsr:  *enableAsr,
-		AsrModel:   asrModel,
+		SegmentCfg:  func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = *segmentDir; return c }(),
+		EnableAsr:   *enableAsr,
+		AsrModel:    asrModel,
+		OnAsrStatus: onAsrStatus,
 	})
 
 	log.Printf("acu-sed-smoke done: backend=%s sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d segment_cmd=%d asr_result=%d final_severity=%s",
