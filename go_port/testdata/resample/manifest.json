@@ -1,0 +1,127 @@
+{
+  "generator": "tools/golden/gen_resample_golden.py",
+  "reference": {
+    "torch": "2.9.1",
+    "torchaudio": "2.9.1",
+    "method": "sinc_interp_hann, lowpass_filter_width=6, rolloff=0.99 (torchaudio defaults)"
+  },
+  "scenarios": [
+    {
+      "scenario": "tone_1k_48k",
+      "in_rate_hz": 48000,
+      "out_rate_hz": 16000,
+      "in_samples": 24000,
+      "out_samples": 8000,
+      "kind": "tone",
+      "note": "\ud1b5\uacfc\ub300\uc5ed \uc911\uc559 \uc21c\uc74c \u2014 \uc9c4\ud3ed \ubcf4\uc874 + \ud30c\ud615 \uc0c1\uad00(\uc800\uc5ed\uc774\ub77c group delay \uc601\ud5a5 \uc791\uc74c)"
+    },
+    {
+      "scenario": "multitone_pb_48k",
+      "in_rate_hz": 48000,
+      "out_rate_hz": 16000,
+      "in_samples": 24000,
+      "out_samples": 8000,
+      "kind": "stationary",
+      "note": "\ud1b5\uacfc\ub300\uc5ed \ub2e4\uc911 \uc21c\uc74c(\u22645.75kHz) \u2014 \ub300\uc5ed\ubcc4 \uc774\ub4dd \ud3c9\ud0c4\uc131"
+    },
+    {
+      "scenario": "speechlike_48k",
+      "in_rate_hz": 48000,
+      "out_rate_hz": 16000,
+      "in_samples": 24000,
+      "out_samples": 8000,
+      "kind": "stationary",
+      "note": "\uc720\uc0ac \uc74c\uc131(\u22645kHz) \u2014 \uc2e4\uc0ac\uc6a9 \uc2e0\ud638\uc5d0 \uac00\uae4c\uc6b4 \ub300\uc870"
+    },
+    {
+      "scenario": "multitone_wide_48k",
+      "in_rate_hz": 48000,
+      "out_rate_hz": 16000,
+      "in_samples": 24000,
+      "out_samples": 8000,
+      "kind": "stationary",
+      "note": "Nyquist \ucd08\uacfc \ud3ec\ud568 \ub2e4\uc911 \uc21c\uc74c \u2014 \ub300\uc5ed\ubcc4 \uc568\ub9ac\uc5b4\uc2a4 \uc720\uc785 \ub300\uc870"
+    },
+    {
+      "scenario": "white_noise_48k",
+      "in_rate_hz": 48000,
+      "out_rate_hz": 16000,
+      "in_samples": 24000,
+      "out_samples": 8000,
+      "kind": "stationary",
+      "note": "\uad11\ub300\uc5ed \uc7a1\uc74c \u2014 \uc2a4\ud399\ud2b8\ub7fc \uc804\uc5ed \ub300\uc870(Hiss/White noise \ud074\ub798\uc2a4 \ud68c\uadc0 \ubc29\uc5b4)"
+    },
+    {
+      "scenario": "am_burst_48k",
+      "in_rate_hz": 48000,
+      "out_rate_hz": 16000,
+      "in_samples": 24000,
+      "out_samples": 8000,
+      "kind": "modulated",
+      "note": "\ubc84\uc2a4\ud2b8 \ud3ec\ub77d 1kHz \u2014 \ud3ec\ub77d \uc0c1\uad00(\ud0c0\uc774\ubc0d/\ub4dc\ub86d\uc544\uc6c3 \uac8c\uc774\ud2b8)"
+    },
+    {
+      "scenario": "tone_1k_44k1",
+      "in_rate_hz": 44100,
+      "out_rate_hz": 16000,
+      "in_samples": 22050,
+      "out_samples": 8000,
+      "kind": "tone",
+      "note": "\ud1b5\uacfc\ub300\uc5ed \uc911\uc559 \uc21c\uc74c \u2014 \uc9c4\ud3ed \ubcf4\uc874 + \ud30c\ud615 \uc0c1\uad00(\uc800\uc5ed\uc774\ub77c group delay \uc601\ud5a5 \uc791\uc74c)"
+    },
+    {
+      "scenario": "multitone_pb_44k1",
+      "in_rate_hz": 44100,
+      "out_rate_hz": 16000,
+      "in_samples": 22050,
+      "out_samples": 8000,
+      "kind": "stationary",
+      "note": "\ud1b5\uacfc\ub300\uc5ed \ub2e4\uc911 \uc21c\uc74c(\u22645.75kHz) \u2014 \ub300\uc5ed\ubcc4 \uc774\ub4dd \ud3c9\ud0c4\uc131"
+    },
+    {
+      "scenario": "speechlike_44k1",
+      "in_rate_hz": 44100,
+      "out_rate_hz": 16000,
+      "in_samples": 22050,
+      "out_samples": 8000,
+      "kind": "stationary",
+      "note": "\uc720\uc0ac \uc74c\uc131(\u22645kHz) \u2014 \uc2e4\uc0ac\uc6a9 \uc2e0\ud638\uc5d0 \uac00\uae4c\uc6b4 \ub300\uc870"
+    },
+    {
+      "scenario": "multitone_wide_44k1",
+      "in_rate_hz": 44100,
+      "out_rate_hz": 16000,
+      "in_samples": 22050,
+      "out_samples": 8000,
+      "kind": "stationary",
+      "note": "Nyquist \ucd08\uacfc \ud3ec\ud568 \ub2e4\uc911 \uc21c\uc74c \u2014 \ub300\uc5ed\ubcc4 \uc568\ub9ac\uc5b4\uc2a4 \uc720\uc785 \ub300\uc870"
+    },
+    {
+      "scenario": "white_noise_44k1",
+      "in_rate_hz": 44100,
+      "out_rate_hz": 16000,
+      "in_samples": 22050,
+      "out_samples": 8000,
+      "kind": "stationary",
+      "note": "\uad11\ub300\uc5ed \uc7a1\uc74c \u2014 \uc2a4\ud399\ud2b8\ub7fc \uc804\uc5ed \ub300\uc870(Hiss/White noise \ud074\ub798\uc2a4 \ud68c\uadc0 \ubc29\uc5b4)"
+    },
+    {
+      "scenario": "am_burst_44k1",
+      "in_rate_hz": 44100,
+      "out_rate_hz": 16000,
+      "in_samples": 22050,
+      "out_samples": 8000,
+      "kind": "modulated",
+      "note": "\ubc84\uc2a4\ud2b8 \ud3ec\ub77d 1kHz \u2014 \ud3ec\ub77d \uc0c1\uad00(\ud0c0\uc774\ubc0d/\ub4dc\ub86d\uc544\uc6c3 \uac8c\uc774\ud2b8)"
+    },
+    {
+      "scenario": "white_noise_24k",
+      "in_rate_hz": 24000,
+      "out_rate_hz": 16000,
+      "in_samples": 12000,
+      "out_samples": 8000,
+      "kind": "stationary",
+      "note": "24kHz \uc18c\uc2a4(glass_3.wav) \uacbd\ub85c"
+    }
+  ]
+}
