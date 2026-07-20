@@ -1,6 +1,7 @@
 # 이벤트 분류·FSM 리뷰 및 개선 방향 (Review & Improvement Plan)
 
 > 작성: 2026-07-13 (CPU 기준선 완성 + 실기 마이크 튜닝 착수 시점).
+> 개정: 2026-07-20 — 코드 대조 결과 **P0(캡처 적응 경로 정합)** 신설, 프롬프트 번호 012~016으로 재매핑. P0은 handoff의 "미해결 최우선 결함"(리샘플러)과 동일 코드이며 **P1의 하드 선행**이다.
 > 목적: SED의 핵심인 **이벤트 분류 + FSM 구성**의 전체 리뷰 결과와, 이후 Claude Code가 슬라이스로 실행할 **개선 방향의 정본**.
 > 각 개선 항목은 CLAUDE.md "작업 기록·커밋·프롬프트 규칙"대로 별도 프롬프트(`docs/prompts/NNN_*.md`)로 잘라 진행한다.
 > 원칙: **엔진 코어 로직(parity 잠김)은 건드리지 않는다** — 병목은 로직이 아니라 튜닝 인프라·설정 체계다.
@@ -43,6 +44,7 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 
 | # | 문제 | 증상/리스크 |
 |---|---|---|
+| **P0** | **캡처 적응 경로 결함(추가, 2026-07-20)** | ① `NewFileSourceFromWAV`가 sr≠16k를 **에러 반환**(GD-019) → P1 시드 클립(`sample_sound/`=48k·44.1k 2ch)을 **재생조차 못 함**. ② 리샘플러 안티앨리어싱 부실(`ResampleTaps` 32) — 48k→16k는 L=1·M=3이라 프로토타입 필터가 **총 32탭**뿐 → 10kHz가 6kHz로 -22dB 누출(torchaudio -45dB), `Hiss`/`White noise` 1.4배 부풀림. ③ 이 경로를 **어떤 골든도 통과하지 않는다**(16k 파일이면 `ident` 패스스루) |
 | P1 | 튜닝 워크플로우 부재 | 마이크로 돌려보며 손으로 임계값 수정(GD-067) — 522클래스 스케일 불가, 재현·회귀 없음 |
 | P2 | Speech 임계값 이원화 | detect human_speech(0.60/0.75, YAML)와 speech FSM(0.35/0.20, **코드**)이 같은 evidence를 다른 값으로 → 세그먼트는 잘리는데 ASR은 안 도는 비대칭 |
 | P3 | Speech/ASR 설정 코드 고정 | speech·asr 튜닝마다 재빌드. YAML은 detect만 |
@@ -58,6 +60,25 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 > - `Python/src/` 불변(참조 전용). detect 골든 parity(±1e-4·전이 프레임 일치) **절대 유지** — 기존 `go test -race ./...` 및 골든 테스트 green이 게이트.
 > - 새 결정은 GD-xxx로 decisions.md(요약표+상세 둘 다). history/impl_history/handoff 3종 기록. 슬라이스 커밋.
 > - 기본 빌드 CGO-free 유지. 기본 동작(플래그/설정 안 주면 오늘과 동일) 불변.
+
+### P0. 캡처 적응 경로 정합 (FileSource resample + 안티앨리어싱 + parity 골든) ★P1의 선행★
+
+> 2026-07-20 추가. 최초 리뷰(07-13)에서 누락 — 코드 대조 중 **P1이 현 코드로 착수 즉시 막힌다**는 것이 드러나 신설.
+
+**목표**: 파일 리플레이가 실제 디바이스와 **같은 적응 경로**를 타게 하고, 그 경로를 골든으로 잠근다.
+
+**왜 P1보다 먼저인가**:
+- P1 시드 클립 `Python/src/sample_sound/`는 실측 **48kHz/44.1kHz 스테레오** — [source.go:75-77](../go_port/internal/audio/source.go#L75-L77)이 에러로 거부한다. P1은 이 파일을 열 수 없다.
+- 리샘플러를 고치지 않은 채 P1으로 임계값을 튜닝하면, **결함이 섞인 스펙트럼 위에서 얻은 값을 운영 상수로 박아넣게 된다**(특히 고주파 클래스: Hiss/White noise/glass).
+- 역으로 FileSource에 적응 경로를 붙이면 handoff가 지적한 "리샘플러를 **골든이 전혀 커버 못 한다**"가 자동 해소된다 — 48k 파일 리플레이가 곧 리샘플러 회귀 테스트가 된다.
+
+**설계 방향**:
+- `NewFileSourceFromWAV`가 sr≠16k일 때 에러 대신 기존 `audio.Adapter`(downmix+resample, [capture.go](../go_port/internal/audio/capture.go))를 경유해 16k mono로 적응. **Adapter는 이미 완성되어 있고 LiveSource만 쓰고 있다 — 배선만 없다.** 16k 입력은 오늘과 **바이트 동일**(`ident` 패스스루 유지 → 기존 골든 전부 불변).
+- `ResampleTaps` 기본 32 → 상향. 48k→16k는 gcd로 L=1·M=3이 되어 `designPolyphase`의 프로토타입 길이 `n = p*l = p` — **phase당 탭 수가 곧 총 필터 길이**다. 스톱밴드를 torchaudio 수준으로 끌어올리려면 여기가 지렛대.
+- **리샘플러 parity 골든 신설**(`testdata/resample/`): torchaudio 대조. 이 항목의 핵심 산출물이며, P0을 "탭 수 상향" 이상으로 만드는 부분이다.
+- GD-019는 **Superseded** 처리(조용히 수정 금지) — 새 GD로 파일 리플레이 적응 정책을 확정.
+
+**하지 말 것**: detect/sed/logmel 코어 수정. 16k 경로 동작 변경(기존 골든이 게이트).
 
 ### P1. 리플레이 기반 튜닝 하네스 ★최우선★
 
@@ -152,19 +173,25 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 ## 3. 우선순위·의존관계·프롬프트 매핑
 
 ```
-P1 튜닝 하네스        ── 독립, 최우선. 이후 모든 튜닝·P5 판단의 기반
-P2+P3 YAML 외부화     ── 독립, P1과 병행 가능(한 슬라이스)
+P0 캡처 적응 정합     ── ★최우선★. P1이 시드 클립을 열려면 필수. handoff 미해결 결함과 동일 코드
+P1 튜닝 하네스        ── P0 뒤. 이후 모든 튜닝·P5 판단의 기반
+P2+P3 YAML 외부화     ── 독립, P0/P1과 병행 가능(한 슬라이스)
 P4 class_defaults     ── P2+P3 뒤가 자연스러움(같은 로더 확장 맥락)
 P5 aggregate_groups   ── P1 실측 결과 확인 후 착수 여부 결정(조건부)
 P6 캘리브레이션        ── P1에 흡수(별도 슬라이스 없음)
 ```
 
+**번호 재정렬**: `docs/prompts/`는 010까지, `docs/history/`는 011까지 차 있어 한 칸 어긋나 있었다(011 관측성 작업은 프롬프트 파일 없이 진행). CLAUDE.md의 "프롬프트 번호 = history 번호" 불변식을 우선해 **011을 건너뛰고 012부터** 매긴다.
+
 | 프롬프트(예정) | 내용 | 선행 |
 |---|---|---|
-| `docs/prompts/011_eval_harness.md` | P1: acu-sed-eval(매니페스트 평가 + 스윕 + 분포 수집) | — |
-| `docs/prompts/012_runtime_yaml.md` | P2+P3: speech/asr YAML 확장 섹션 + 로더 + cmd 배선 | — |
-| `docs/prompts/013_class_defaults.md` | P4: class_defaults 스키마 + 로더 전개 + 동등성 테스트 | 012 |
-| (조건부) `014_aggregate_groups.md` | P5: 상관 그룹 MAX | 011 실측 |
+| [`docs/prompts/012_resample_fidelity.md`](prompts/012_resample_fidelity.md) ✅작성됨 | **P0**: FileSource 적응 배선 + 탭 상향 + 리샘플러 parity 골든 (GD-019 supersede) | — |
+| `docs/prompts/013_eval_harness.md` | P1: acu-sed-eval(매니페스트 평가 + 스윕 + 분포 수집) | 012 |
+| `docs/prompts/014_runtime_yaml.md` | P2+P3: speech/asr YAML 확장 섹션 + 로더 + cmd 배선 | — |
+| `docs/prompts/015_class_defaults.md` | P4: class_defaults 스키마 + 로더 전개 + 동등성 테스트 | 014 |
+| (조건부) `016_aggregate_groups.md` | P5: 상관 그룹 MAX | 013 실측 |
+
+**추가 후보(미배정)**: `asr.StageParams.TriggerActive`가 nil이라 **연속 발화 시 첫 ASR 결과 이후 재트리거가 안 된다**([stage.go:89](../go_port/internal/asr/stage.go#L89), GD-051). 실기 튜닝 중 "말을 계속하는데 ASR이 한 번만 돈다"로 드러날 동작 결함 — 013 하네스 완성 후 소슬라이스로 다룬다.
 
 - 진행 중인 실기 마이크 검증(V3~V6)·GD-067 임계값 튜닝은 P1 완성 전까지 현행 방식 유지.
 - 크로스컴파일/배포는 이 개선들과 독립 — 병행 또는 후행 모두 가능(RKNN은 맨 마지막, 사용자 지시).
