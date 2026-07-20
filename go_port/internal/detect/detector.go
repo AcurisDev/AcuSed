@@ -357,10 +357,11 @@ type Detector struct {
 
 // aggregateGroup은 해석된 그룹이다(이름 조회를 매 스텝 하지 않도록 인덱스로 고정).
 type aggregateGroup struct {
-	name   string
-	mode   string
-	idx    []int  // 그룹 소속 카테고리의 d.cats 인덱스
-	member []bool // len(d.cats): 소속 여부(residual_max의 "그룹 밖" 판정용)
+	name      string
+	mode      string
+	secondary float64 // mode=max에서 비-최대 구성원에 곱할 계수(0 = 순수 MAX)
+	idx       []int   // 그룹 소속 카테고리의 d.cats 인덱스
+	member    []bool  // len(d.cats): 소속 여부(residual_max의 "그룹 밖" 판정용)
 }
 
 // NewDetector는 config로 detector를 만든다.
@@ -405,7 +406,7 @@ func NewDetector(cfg EventDetectionConfig) *Detector {
 		idxByCat[c.spec.Name] = i
 	}
 	for _, g := range cfg.AggregateGroups {
-		ag := aggregateGroup{name: g.Name, mode: g.Mode, member: make([]bool, len(d.cats))}
+		ag := aggregateGroup{name: g.Name, mode: g.Mode, secondary: g.SecondaryWeight, member: make([]bool, len(d.cats))}
 		if ag.mode == "" {
 			ag.mode = GroupModeMax
 		}
@@ -642,9 +643,10 @@ func (d *Detector) applyGroupSuppression(contribs []float64) {
 				best, bestIdx = contribs[i], i
 			}
 		}
+		// 최대는 그대로, 나머지는 secondary 계수로 감쇠(0이면 순수 MAX).
 		for _, i := range g.idx {
 			if i != bestIdx {
-				contribs[i] = 0.0
+				contribs[i] *= g.secondary
 			}
 		}
 	}

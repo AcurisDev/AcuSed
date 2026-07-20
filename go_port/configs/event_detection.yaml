@@ -99,6 +99,70 @@ aggregate:
   # 0.0 = 순수 상태 기반(레거시).  0.3 = 적당한 반영.
   score_influence: 0.3
 
+# ─── 상관 카테고리 그룹 (Go 확장, GD-070) ─────────────────────────
+# 한 사건이 상관 카테고리 여러 개를 동시 점화해 aggregate가 과도 상승하는 것을 제어한다.
+# **선언하지 않으면 기존 SUM 그대로**(Python 원본엔 이 스키마가 없다 — Go 로더만 읽는다).
+#
+# 왜 필요한가(013 실측): EMERGENCY 임계는 3.0인데 비명 클립 1건이 상관 카테고리 3~6개를
+# 동시 점화해 aggregate 6.1~9.4까지 갔다. 레벨 자체는 맞지만 **마진이 소실**돼 어떤
+# 임계값 조정도 무의미해진다. §1.2의 설계 의도("단독 2.8 < 3.0이라 반복/동반 증거를 요구")를
+# 되살리는 것이 목적이다.
+#
+# mode:
+#   max          — 그룹 내 최대 기여 + secondary_weight × (나머지 합)
+#   residual_max — 그룹 밖 최대를 넘을 때만 반영. level_residual 전용
+#
+# secondary_weight=0.25 근거(실측 스윕): 순수 MAX(0.0)는 **과교정**이었다 — scream_3이
+# EMERGENCY→WARNING으로 떨어졌다(8.12→2.72). §1.2의 설계 의도는 동반 증거를 **요구**하는
+# 것이지 **무시**하는 게 아니므로, 0점을 주면 의도를 반대로 어긴다. 스윕 결과:
+#   w=0.00 → scream_3 2.72 (WARNING, 과교정)
+#   w=0.15 → scream_3 3.40 (EMERGENCY, 임계 3.0 대비 13%로 빠듯)
+#   w=0.25 → scream_3 3.85 · scream_1 3.46 · scream_4 4.16 · scream_5 5.56 (전부 EMERGENCY) ← 채택
+#   w=0.50 → scream_3 4.99 (마진이 다시 벌어지기 시작)
+# "동반 증거는 1/4만 인정한다" = 코로보레이션은 살리되 선형 합산은 하지 않는다.
+aggregate_groups:
+  # 하나의 비명이 비명·울음·신음·아동으로 동시 분류된다(실측: scream_3에서 3개 동시 ACTIVE).
+  - name: human_distress
+    mode: max
+    secondary_weight: 0.25
+    categories:
+      - human_scream_shout
+      - human_crying_wailing
+      - human_pain_groan
+      - children_emergency
+
+  # 하나의 폭발음이 폭발·총성·폭죽으로 동시 분류된다
+  # (실측: Explosion_2에서 explosion+gunshot, Explosion_3에서 explosion+pyrotechnics).
+  - name: blast_impact
+    mode: max
+    secondary_weight: 0.25
+    categories:
+      - gunshot
+      - explosion
+      - pyrotechnics
+
+  # 사이렌과 경보는 음향적으로 같은 계열이다(실측: scream_5에서 3.36s에 둘 다 ACTIVE).
+  - name: alarm_siren
+    mode: max
+    secondary_weight: 0.25
+    categories:
+      - siren
+      - alarm
+
+  # loud_unknown은 다른 카테고리와 **종류가 다르다**: 그 합성 점수는
+  #   weighted[__loud_unknown__] = levelFactor × (1 − maxKnown)
+  # 즉 알려진 클래스의 **여집합**이라 구조적으로 음의 상관을 갖는다.
+  # 실측으로 확인된 항등식(scream_1): Screaming 0.6079 + __loud_unknown__ 0.3921 = 1.0000,
+  #                                   Buzzer    0.4966 + __loud_unknown__ 0.5034 = 1.0000.
+  # → 알려진 탐지와의 "동시 점화"는 독립 증거가 아니라 **대수적 항등식**이고,
+  #   그대로 SUM하면 하나의 증거를 둘로 쪼개 이중 계상한다.
+  #   "이미 설명된 소리면 잔차는 기여하지 않는다"가 residual_max의 의미다.
+  #   설명되지 않은 큰 소리는 그대로 살아남는다(과교정 방지).
+  - name: unexplained_loudness
+    mode: residual_max
+    categories:
+      - loud_unknown
+
 # ─── 메시지 발행 제어 ──────────────────────────────────────────────
 emit_class_events: true
 emit_severity_events: true

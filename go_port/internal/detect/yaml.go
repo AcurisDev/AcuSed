@@ -477,7 +477,14 @@ func aggregateGroupsFromData(v interface{}, categories []CategorySpec) ([]Aggreg
 			seen[cn] = name
 			cats = append(cats, cn)
 		}
-		out = append(out, AggregateGroupSpec{Name: name, Mode: mode, Categories: cats})
+		sec := getFloat(gd, "secondary_weight", 0.0)
+		if sec < 0.0 || sec > 1.0 {
+			return nil, fmt.Errorf("detect: aggregate_groups[%q]: secondary_weight %v는 [0,1] 범위여야 한다", name, sec)
+		}
+		if sec != 0.0 && mode != GroupModeMax {
+			return nil, fmt.Errorf("detect: aggregate_groups[%q]: secondary_weight는 mode=max에서만 쓴다", name)
+		}
+		out = append(out, AggregateGroupSpec{Name: name, Mode: mode, Categories: cats, SecondaryWeight: sec})
 	}
 	return out, nil
 }

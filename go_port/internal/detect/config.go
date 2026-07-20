@@ -143,6 +143,13 @@ type AggregateGroupSpec struct {
 	Name       string   `json:"name"`
 	Mode       string   `json:"mode"`
 	Categories []string `json:"categories"`
+	// SecondaryWeight는 mode=max에서 **최대가 아닌** 구성원의 기여에 곱할 계수다(기본 0).
+	//
+	// 0이면 순수 MAX(동반 증거를 완전히 버린다). 그런데 Review §1.2가 기록한 설계 의도는
+	// "단독 2.8 < EMERGENCY 3.0이라 **반복/동반 증거를 요구**"이므로, 동반 증거에 0점을 주면
+	// 의도를 반대 방향으로 어긴다 — 실측에서도 scream_3이 EMERGENCY→WARNING으로 **과교정**됐다.
+	// 0<w<1이면 "동반 증거는 인정하되 선형 합산은 하지 않는다"가 되어 의도가 보존된다.
+	SecondaryWeight float64 `json:"secondary_weight,omitempty"`
 }
 
 // EventDetectionConfig는 최상위 설정이다.
