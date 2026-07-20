@@ -133,6 +133,10 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 
 **목표**: 522클래스 복붙 제거. 카테고리에서 한 번 정의, 클래스는 다를 때만 override.
 
+> **⚠️ 전제 재검토 필요(2026-07-20 코드 대조)**: **top-level `defaults:` 메커니즘이 이미 존재하고 운영 YAML이 실제로 쓰고 있다** — [yaml.go](../go_port/internal/detect/yaml.go)의 `categoryFromDictWithDefaults`/`deepMerge`(Python `_category_spec_from_dict_with_defaults` 포팅)가 전역 defaults를 카테고리·클래스에 deep-merge하고, `configs/event_detection.yaml:35`에 `defaults:` 블록이 있다.
+> 따라서 없는 것은 "defaults 자체"가 아니라 **카테고리 단위 defaults**다(전역 → 카테고리 → 클래스 3단 중 가운데 단이 빔).
+> **착수 전 반드시 실측할 것**: 현 운영 YAML에서 전역 defaults로 이미 흡수되지 않은 **실제 중복이 얼마나 되는지**. 리뷰가 예로 든 `human_speech` 5클래스가 정말 5벌 복붙인지 확인하고, 중복이 미미하면 **P4는 착수하지 않는다**(과설계 금지 — P5와 동일한 조건부 원칙).
+
 **설계 방향**:
 - YAML 스키마 확장(Go 로더만): 카테고리에 `class_defaults:` 허용:
   ```yaml
@@ -178,7 +182,7 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 P0 캡처 적응 정합     ── ✅ 완료(2026-07-20, GD-068). P1 선행조건 해소
 P1 튜닝 하네스        ── ★현재 최우선★(P0 완료로 착수 가능). 이후 모든 튜닝·P5 판단의 기반
 P2+P3 YAML 외부화     ── 독립, P0/P1과 병행 가능(한 슬라이스)
-P4 class_defaults     ── P2+P3 뒤가 자연스러움(같은 로더 확장 맥락)
+P4 class_defaults     ── P2+P3 뒤. **조건부**: 전역 defaults가 이미 있어 실제 중복 실측 후 판단
 P5 aggregate_groups   ── P1 실측 결과 확인 후 착수 여부 결정(조건부)
 P6 캘리브레이션        ── P1에 흡수(별도 슬라이스 없음)
 ```
@@ -188,9 +192,9 @@ P6 캘리브레이션        ── P1에 흡수(별도 슬라이스 없음)
 | 프롬프트(예정) | 내용 | 선행 |
 |---|---|---|
 | [`docs/prompts/012_resample_fidelity.md`](prompts/012_resample_fidelity.md) **✅완료** | **P0**: FileSource 적응 배선 + 탭 상향 + 리샘플러 parity 골든 (GD-019 supersede → [GD-068](decisions.md)) | — |
-| `docs/prompts/013_eval_harness.md` | P1: acu-sed-eval(매니페스트 평가 + 스윕 + 분포 수집) | 012 |
+| [`docs/prompts/013_eval_harness.md`](prompts/013_eval_harness.md) ✅작성됨 | P1: acu-sed-eval(매니페스트 평가 + 스윕 + 분포 수집) | 012 |
 | `docs/prompts/014_runtime_yaml.md` | P2+P3: speech/asr YAML 확장 섹션 + 로더 + cmd 배선 | — |
-| `docs/prompts/015_class_defaults.md` | P4: class_defaults 스키마 + 로더 전개 + 동등성 테스트 | 014 |
+| (조건부) `015_class_defaults.md` | P4: 카테고리 단위 defaults — **중복 실측 후 착수 여부 결정**(전역 defaults는 이미 존재) | 014 |
 | (조건부) `016_aggregate_groups.md` | P5: 상관 그룹 MAX | 013 실측 |
 
 **추가 후보(미배정)**: `asr.StageParams.TriggerActive`가 nil이라 **연속 발화 시 첫 ASR 결과 이후 재트리거가 안 된다**([stage.go:89](../go_port/internal/asr/stage.go#L89), GD-051). 실기 튜닝 중 "말을 계속하는데 ASR이 한 번만 돈다"로 드러날 동작 결함 — 013 하네스 완성 후 소슬라이스로 다룬다.
