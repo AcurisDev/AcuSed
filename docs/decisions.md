@@ -76,6 +76,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-066 | 러너 관측성(파이프라인 계약 불변): `asr_result`를 OnEvent sink로 라우팅(AsrResults 카운트는 1회 유지) + **OnEvent 직렬화 호출을 계약화**(event_consumer·asr_consumer 동시 호출 race 제거) + `--log-events`(기본 off; class_event·severity_change·asr_result만, `--out`과 독립·병용) + 순수 포매터 `app.FormatEventLine` | Accepted |
 | GD-067 | ASR 대기 구간 관측성 + Go 런타임 config 분리(관측·설정만, 파이프라인 계약/parity 불변): ①`asr.StageParams.OnStatus` 훅으로 ASR 상태 전이(COLLECTING/PREPROCESSING/PROCESSING/IDLE)를 콘솔 노출 — ASR은 `collect_timeout`(2.5s)+`tail_margin`(0.5s) 동안 **설계상 대기**하는데 그 사이 detect 전이가 없어 콘솔이 죽어 보였다(추론은 6ms로 무관). ②`--log-verbose`로 per-frame `severity_status`/`yamnet_scores` 하트비트. ③`go_port/configs/event_detection.yaml`(Python/src는 수정 금지 SSoT라 사본) — `human_speech` onset 0.35→0.60·active 0.55→0.75 | Accepted |
 | GD-068 | 파일 리플레이 캡처 적응 경로 정합 + 리샘플러 품질 스펙(GD-019 supersede): ①`NewFileSourceFromWAV`가 sr≠16k를 에러가 아니라 **라이브와 동일한 `audio.Adapter`**로 적응(16k 입력은 `ident` 바이트 동일 유지). ②`ResampleTaps` 기본 **32→128**(실측: 10kHz 앨리어싱 -21.9→-119.9dB, 7kHz 통과대역 -2.5dB→-0.02%; 비용 RTF 0.003). ③리샘플러 parity를 **"torchaudio 샘플 재현"이 아니라 "절대 스톱밴드 스펙 + 느슨한 교차검증"**으로 정의 | Accepted |
+| GD-069 | 리플레이 기반 튜닝·회귀 하네스 `acu-sed-eval`(P1): 판정 로직은 `internal/eval` 순수 패키지(tag·모델·클립 없이 테스트) + cmd는 `app.Run` 재사용하는 **오프라인 소비자**. ①기준선을 **"추측한 도메인 기대"가 아니라 "실측 후 고정"**으로 정의 — FAIL 시 엔진/기대치 중 무엇이 틀렸는지 구분 가능하게. ②분포 수집은 `yamnet_scores`(상위 8개)가 아니라 **모델 데코레이터로 전체 class_scores** 관측(저점수 클래스 유실 방지). ③**P5(aggregate_groups, 016) 착수 권고** — 실측상 비명 1건이 3~6 카테고리 동시 점화로 aggregate 7~9.4(EMERGENCY 임계 3.0) | Accepted |
 
 ---
 
@@ -578,3 +579,33 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 - **검증**: 기존 골든 전부 green(16k 경로 불변 증명). 신규 스톱밴드 테스트는 **32탭에서 fail·128탭에서 pass**(회귀 테스트가 실제로 회귀를 잡는다는 증명 — `TestLegacy32TapsFailsSpec`으로 상시 고정). 실증: `sample_sound/` **12개 클립 전부**(48k/44.1k/24k 스테레오) `acu-sed-smoke` 리플레이 성공 — 변경 전에는 `scream_1.wav`가 `sample rate 48000 != engine 16000` 에러로 종료했다.
 - 근거: [Review_Improve.md](Review_Improve.md) §2 P0, `go_port/testdata/resample/README.md`, [GD-005](decisions.md)·[GD-009](decisions.md)·[GD-019](decisions.md)·[GD-026](decisions.md).
+
+## GD-069 — 리플레이 기반 튜닝·회귀 하네스 `acu-sed-eval`
+- **Accepted.** [Review_Improve.md](Review_Improve.md) §2 **P1**(+P6 흡수) 구현. 임계값 튜닝을 "마이크 재실행 반복"에서 "녹음 클립 + 기대치 선언 + 자동 평가"로 전환한다. 부수적으로 **행동 회귀 스위트**가 된다 — 골든 parity는 "Python과 같은가"를 잠그지만 "감지 품질이 나빠지지 않았는가"는 아무도 잠그지 않고 있었다.
+
+- **(A) 위치·구조**: 판정·집계·파싱은 `internal/eval`(순수, tag 무관), 배선만 `cmd/acu-sed-eval`. 도구는 `app.Run`(GD-043)을 그대로 재사용하는 **순수 오프라인 소비자**이며 detect 코어·실시간 경로·`app.Options`를 **일절 수정하지 않는다**. 기본 빌드 CGO-free 유지: tag 없이 빌드·테스트되고, 모델/클립이 없으면 SKIP(CI red 금지). 실제 점수는 `-tags onnx`.
+
+- **(B) 매니페스트 스키마**: `clips[].{wav, note, expect}`. `expect`의 모든 필드가 **선택적**이며 지정한 것만 판정한다(`final_severity`/`max_severity`/`must_include_categories`/`must_not_trigger`/`min|max_class_events`/`min|max_aggregate`).
+  - 정수 필드는 **포인터** — 0을 "미지정"이 아니라 "0이어야 한다"로 표현해야 한다.
+  - YAML 디코더는 `KnownFields(true)`. 오타난 키를 조용히 무시하면 **기대치를 썼는데 아무것도 검사하지 않는** 상태가 되는데, 이건 테스트가 통과하면서 아무 보증도 없는 최악의 실패 모드다.
+  - `final_severity`는 **정확 일치**, `max_severity`는 **"이상"**으로 판정한다. 감지가 기대보다 강한 것은 이 지표의 실패가 아니다(과검출 감시는 `must_not_trigger`/`max_aggregate` 담당). 짧은 이벤트는 종료 시점엔 이미 디케이해 있어(실측: `Explosion_3`은 max EMERGENCY인데 final NORMAL) `max_severity`가 감지 여부의 실질 지표다.
+
+- **(C) ★기준선을 "실측 후 고정"으로 정의한 이유★**: Review 문서는 "scream→EMERGENCY, glass→WARNING↑"라고 **예상**을 적어놨지만 그건 검증된 값이 아니다. 추측으로 기대치를 박아넣고 FAIL이 나면 **엔진이 틀린 건지 기대치가 틀린 건지 구분할 수 없다.** 그래서 순서를 뒤집었다: ①현 운영 YAML로 12클립을 돌려 실측 → ②그 실측을 기준선으로 커밋(`--write-baseline`) → ③실측이 도메인 기대와 어긋나는 항목은 **FAIL로 만들지 않고** `note: TODO(tuning):`으로 남긴다. 이렇게 해야 **"회귀 검출"과 "품질 개선"이 섞이지 않는다.** 튜닝은 이 하네스를 근거로 별도 슬라이스에서 한다.
+  - 기준선은 **의도적으로 엄격하다**(점화 카테고리 전수 고정). 임계값을 바꾸면 깨지는 것이 목적이다 — 변경의 영향 범위를 드러낸다. 의도한 튜닝 후에는 `--write-baseline`으로 재생성하고 그 **diff를 리뷰해 승인**하는 것이 워크플로우다.
+
+- **(D) ★분포 수집이 `sed_score`(전체)를 보는 이유 — top-8 함정★**: `msg.YamnetScores.TopScores`는 매 프레임 **상위 8개**만 담는다. 분포 수집을 그 이벤트 위에 만들면 **top-8에 한 번도 못 드는 저점수 클래스의 통계가 통째로 사라지는데, P6가 문제 삼는 대상이 정확히 그 클래스들**("0.3을 못 넘는 클래스 존재")이다. 전체 `class_scores`는 `sed_score` 메시지에만 있고 그건 `OnEvent`로 흐르지 않는다(detect가 큐로 직접 소비). → `app.Options`에 훅을 추가하는 대신 **`sed.Model`을 데코레이터로 감쌌다**(`Predict` 하나뿐인 인터페이스). 파이프라인 계약·parity를 건드리지 않고 손실 없는 표본을 얻는 경로다. **실측 검증**: 521 클래스 전수가 150 표본씩 남았고, 최댓값이 2e-5인 클래스(top-8에 영원히 못 드는)까지 통계가 보존됐다.
+
+- **(E) 결정성**: `app.Run`은 goroutine + 폴링 + drop 정책 위에서 도는데, 동일 입력 **3회 반복 실행이 aggregate 궤적까지 바이트 동일**함을 확인했다(JSON 덤프 diff). 기대치를 범위가 아니라 **정확값**으로 선언해도 안전하다. 클립 길이에서 `MaxWindows`를 정확히 계산하고 `RingBufferSeconds`를 클립 이상으로 잡는 것이 전제다(둘 다 틀리면 **에러 없이 조용히** 결과가 달라진다).
+
+- **(F) ★P5(aggregate_groups, 016) 착수 권고 — 실측 근거★**: Review §P5는 "실측 전 착수 금지"로 못박혀 있었다. 이번 실측이 **우려를 확인**했다. EMERGENCY 임계는 **3.0**인데:
+
+  | 클립 | 최대 동시 점화 | max aggregate | 동시 점화 카테고리 |
+  |---|---|---|---|
+  | scream_3 | 4 | **8.12** | human_crying_wailing + human_pain_groan + human_scream_shout (+loud_unknown) |
+  | scream_5 | 6 | **9.37** | alarm + siren + animal_domestic + human_pain_groan + human_scream_shout + loud_unknown |
+  | scream_4 | 5 | **7.35** | children_emergency + human_crowd + human_speech + human_scream_shout + loud_unknown |
+  | scream_1 | 4 | **6.14** | alarm + human_pain_groan + human_scream_shout + loud_unknown |
+
+  `scream_3`이 §P5가 예측한 시나리오 그대로다: **비명 1건이 상관 카테고리 3개를 동시 ACTIVE로 점화**해 1.44s에 WARNING, 1.92s에 EMERGENCY를 관통한다. Review §1.2가 기록한 설계 의도("단독 2.8 < EMERGENCY 3.0이라 반복/동반 증거를 요구")가 **상관 카테고리 SUM으로 우회되고 있다**.
+  - 다만 **레벨 자체는 EMERGENCY가 맞는 케이스**라(비명은 실제 응급) 이 실측만으로 "오탐"이라 단정하지 않는다. 문제는 **마진 소실**이다 — 임계 3.0 대비 7~9는 어떤 임계값 조정도 무의미하게 만든다. → **016 착수를 권고**하되, 그룹 MAX 도입 시 `loud_unknown`(level_residual, 거의 전 클립에서 점화)을 그룹에 넣을지부터 정해야 한다.
+- 근거: 실측(12클립 × ORT 1.22.2 waveform ONNX), `go_port/testdata/eval/seed_clips.yaml`, [Review_Improve.md](Review_Improve.md) §2 P1·P5·P6, [GD-043](decisions.md)·[GD-066](decisions.md)·[GD-068](decisions.md).

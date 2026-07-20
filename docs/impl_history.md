@@ -33,11 +33,22 @@
 | 러너 관측성 | `--log-events`(콘솔 실시간) + asr_result를 OnEvent/`--out`으로 라우팅 + OnEvent 직렬화 계약(race 수정) + 순수 포매터 `app.FormatEventLine` | ✅ | 2026-07-09 |
 | ASR 관측성·config | ASR 상태 전이 콘솔 노출(`OnStatus`) + `--log-verbose` 하트비트 + Go 런타임 config 분리(`go_port/configs/`, human_speech 문턱 상향) | ✅ | 2026-07-13 |
 | 캡처 적응 경로 정합(P0) | `FileSource` resample 배선(라이브와 동일 `Adapter`) + `ResampleTaps` 32→128 + 리샘플러 parity 골든 13종(torchaudio 교차검증) — **P1 튜닝 하네스 선행 해소** | ✅ | 2026-07-20 |
+| 튜닝·회귀 하네스(P1) | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution) + 12클립 실측 기준선 — **P6 흡수, P5 착수 권고 근거 확보** | ✅ | 2026-07-20 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
-> **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응 경로 정합) 완료** — handoff의 "미해결 최우선 결함"(리샘플러) 해소 + 시드 클립 12종 리플레이 가능 → P1 착수 조건 충족. 다음은 P1 튜닝 하네스(`013_eval_harness`).
+> **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응 경로 정합)·P1(튜닝 하네스, P6 흡수) 완료.** 다음은 P2+P3 YAML 외부화(014) → P4(015) → **P5(016, 013 실측으로 착수 권고)**.
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+
+---
+
+## 2026-07-20 — 리플레이 기반 튜닝·회귀 하네스 `acu-sed-eval` (P1 + P6 흡수)
+
+- **상태**: ✅ · **상세**: [history/013_eval_harness.md](history/013_eval_harness.md)
+- **한 줄**: 임계값 튜닝을 "마이크 재실행 반복"에서 **"클립 + 기대치 선언 + 자동 평가"**로 전환. `internal/eval`(순수 판정, tag·모델·클립 없이 테스트) + `cmd/acu-sed-eval` 3모드(evaluate/sweep/distribution)로, `app.Run`을 재사용하는 **순수 오프라인 소비자**다(detect 코어·실시간 경로 무수정). 12클립 실측을 **행동 회귀 기준선**으로 고정(재실행 PASS 12/0/0).
+- **결정**: [GD-069](decisions.md) — 기준선을 **"추측한 도메인 기대"가 아니라 "실측 후 고정"**으로 정의(FAIL 시 엔진/기대치 중 무엇이 틀렸는지 구분 가능하게) · 분포 수집은 `yamnet_scores`(상위 8개)가 아니라 **모델 데코레이터로 전체 class_scores**(저점수 클래스 유실 방지) · **P5(016) 착수 권고**.
+- **검증**: 기본 게이트 green + 태그 3종 빌드 + 단위 20종(tag·모델·클립 불필요) + **결정성 3회 반복 바이트 동일**(궤적 포함) + 실증(12클립 평가·스윕·521클래스 전수 분포).
+- **P5 실측(016 착수 근거)**: EMERGENCY 임계 3.0인데 `scream_3`은 **비명 1건이 상관 3카테고리 동시 점화로 agg 8.12**(1.9초 만에 EMERGENCY 관통), `scream_5`는 6카테고리 동시로 **9.37**. 설계 의도("단독 2.8 < 3.0이라 동반 증거 요구")가 SUM으로 우회되고 있다.
 
 ---
 

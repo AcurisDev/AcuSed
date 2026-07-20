@@ -82,7 +82,9 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 
 **하지 말 것**: detect/sed/logmel 코어 수정. 16k 경로 동작 변경(기존 골든이 게이트).
 
-### P1. 리플레이 기반 튜닝 하네스 ★최우선★
+### P1. 리플레이 기반 튜닝 하네스 — ✅ **완료(2026-07-20, [GD-069](decisions.md))**
+
+> 상세 [history/013_eval_harness.md](history/013_eval_harness.md). `cmd/acu-sed-eval` 3모드 + `internal/eval` 순수 판정 + 12클립 실측 기준선(`go_port/testdata/eval/seed_clips.yaml`). **P6는 여기에 흡수 완료**(521클래스 전수 분포 수집).
 
 **목표**: 임계값 튜닝을 "마이크 재실행 반복"에서 "녹음 클립 + 기대치 선언 + 자동 평가"로 전환. 동시에 **행동 회귀 스위트**(감지 품질 회귀 방지)가 된다.
 
@@ -153,11 +155,22 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 - 검증: "전개 후 config == 기존 풀명시 config" 동등성 테스트(현 운영 YAML을 defaults 스타일로 리팩터한 버전과 원본을 로드해 DeepEqual). 골든 테스트 green.
 - 기존 풀명시 YAML도 계속 유효(스키마는 추가만, 제거 없음).
 
-### P5. 상관 카테고리 그룹 (SUM 인플레이션 완화) — ★실측 확인 후 착수★
+### P5. 상관 카테고리 그룹 (SUM 인플레이션 완화) — ✅ **실측 완료 → 착수 권고**
 
 **목표**: 한 사건이 상관 카테고리 여러 개를 동시 점화해 severity가 과도 상승하는 것을 제어.
 
-**착수 조건**: P1 하네스로 실측 먼저 — scream 클립에서 aggregate 점수 궤적을 덤프해 "단일 비명 → 몇 점, 어느 레벨"을 확인. 과하지 않으면 **착수하지 않는다**(현 설계 의도 존중, 과설계 금지).
+**착수 조건 — 충족됨(2026-07-20, 013 실측)**: EMERGENCY 임계 **3.0** 대비 실측 aggregate는 **6.1~9.4**다.
+
+| 클립 | 최대 동시 점화 | max aggregate | 동시 점화 카테고리 |
+|---|---|---|---|
+| scream_3 | 4 | **8.12** | human_crying_wailing + human_pain_groan + human_scream_shout (+loud_unknown) |
+| scream_5 | 6 | **9.37** | alarm + siren + animal_domestic + human_pain_groan + human_scream_shout + loud_unknown |
+| scream_4 | 5 | **7.35** | children_emergency + human_crowd + human_speech + human_scream_shout + loud_unknown |
+| scream_1 | 4 | **6.14** | alarm + human_pain_groan + human_scream_shout + loud_unknown |
+
+`scream_3`이 이 절이 예측한 시나리오 그대로다 — **비명 1건이 상관 카테고리 3개를 동시 ACTIVE로 점화**해 1.9초 만에 EMERGENCY를 관통한다. §1.2의 설계 의도("단독 2.8 < 3.0이라 반복/동반 증거 요구")가 **SUM으로 우회**되고 있다.
+
+**판단**: 레벨 자체는 EMERGENCY가 맞는 케이스라(비명은 실제 응급) 이 실측만으로 "오탐"이라 단정하지 않는다. 문제는 **마진 소실** — 3.0 대비 7~9면 어떤 임계값 조정도 무의미해진다. → **착수 권고.** 설계 시 `loud_unknown`(level_residual, 거의 전 클립 점화)을 그룹에 넣을지부터 정할 것.
 
 **설계 방향(착수 시)**:
 - YAML에 옵션 그룹(없으면 현행 SUM 그대로 — 하위호환·parity 유지):
@@ -170,7 +183,7 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 - 구현: `computeAggregateScore`에서 그룹 소속 카테고리는 그룹별 max 후 합산. **그룹 미선언 시 코드 경로가 기존과 비트 동일**해야 함(골든 green이 증명).
 - 검증: 그룹 on/off 각각 단위 테스트 + 골든(off) green + P1 하네스로 scream 클립 전후 비교.
 
-### P6. 점수 캘리브레이션 (P1에 흡수)
+### P6. 점수 캘리브레이션 (P1에 흡수) — ✅ **완료(P1과 함께)**
 
 별도 슬라이스로 만들지 않는다. P1의 "점수 분포 수집 모드"가 산출하는 클래스별 백분위를 근거로 임계값을 잡는 **운영 절차**로 해결. 필요해지면 후속 GD로 자동 캘리브레이션(백분위→임계값 제안) 모드를 P1 도구에 추가.
 
@@ -180,11 +193,11 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 
 ```
 P0 캡처 적응 정합     ── ✅ 완료(2026-07-20, GD-068). P1 선행조건 해소
-P1 튜닝 하네스        ── ★현재 최우선★(P0 완료로 착수 가능). 이후 모든 튜닝·P5 판단의 기반
+P1 튜닝 하네스        ── ✅ 완료(2026-07-20, GD-069). P6 흡수 + P5 판단 근거 확보
 P2+P3 YAML 외부화     ── 독립, P0/P1과 병행 가능(한 슬라이스)
 P4 class_defaults     ── P2+P3 뒤. **조건부**: 전역 defaults가 이미 있어 실제 중복 실측 후 판단
-P5 aggregate_groups   ── P1 실측 결과 확인 후 착수 여부 결정(조건부)
-P6 캘리브레이션        ── P1에 흡수(별도 슬라이스 없음)
+P5 aggregate_groups   ── ★착수 권고★(013 실측이 우려 확인)
+P6 캘리브레이션        ── ✅ P1에 흡수 완료(521클래스 전수 백분위)
 ```
 
 **번호 재정렬**: `docs/prompts/`는 010까지, `docs/history/`는 011까지 차 있어 한 칸 어긋나 있었다(011 관측성 작업은 프롬프트 파일 없이 진행). CLAUDE.md의 "프롬프트 번호 = history 번호" 불변식을 우선해 **011을 건너뛰고 012부터** 매긴다.
@@ -195,7 +208,7 @@ P6 캘리브레이션        ── P1에 흡수(별도 슬라이스 없음)
 | [`docs/prompts/013_eval_harness.md`](prompts/013_eval_harness.md) ✅작성됨 | P1: acu-sed-eval(매니페스트 평가 + 스윕 + 분포 수집) | 012 |
 | `docs/prompts/014_runtime_yaml.md` | P2+P3: speech/asr YAML 확장 섹션 + 로더 + cmd 배선 | — |
 | (조건부) `015_class_defaults.md` | P4: 카테고리 단위 defaults — **중복 실측 후 착수 여부 결정**(전역 defaults는 이미 존재) | 014 |
-| (조건부) `016_aggregate_groups.md` | P5: 상관 그룹 MAX | 013 실측 |
+| `016_aggregate_groups.md` **★착수 권고★** | P5: 상관 그룹 MAX (013 실측이 우려 확인: agg 7~9.4 vs 임계 3.0) | 013 ✅ |
 
 **추가 후보(미배정)**: `asr.StageParams.TriggerActive`가 nil이라 **연속 발화 시 첫 ASR 결과 이후 재트리거가 안 된다**([stage.go:89](../go_port/internal/asr/stage.go#L89), GD-051). 실기 튜닝 중 "말을 계속하는데 ASR이 한 번만 돈다"로 드러날 동작 결함 — 013 하네스 완성 후 소슬라이스로 다룬다.
 

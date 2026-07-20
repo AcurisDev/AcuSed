@@ -33,6 +33,7 @@ Python 실시간 오디오 SED(Sound Event Detection) 엔진 `acu_sed`(`Python/s
 | **ASR mel(3a/4)** | `internal/asr` (`ComputeMel` = _compute_mel_features torchaudio exact: pre-emph→reflect pad→hann→rfft512→power→slaney mel→log→z-score; hann·fb embed 자산) | ✅ 포팅 GD-056~060, 골든 6종 parity ±1e-3 |
 | **ASR ONNX(3b/4)** | `internal/asr` (`OnnxNemoAsrModel`=transcribe exact: mel→ONNX(`processed_signal`+`_length`)→`logits`[1,501]→softmax→top-K 라벨, `-tags onnx`; classify 순수 로직 tag-free; `app.NewAsrModel` 팩토리·`--asr-backend/--asr-model/--asr-labels`) | ✅ 포팅 GD-061~065, 골든 4종 parity(top1 정확·probs ±1e-3) — **ASR end-to-end 완료** |
 | 스모크 러너 | `cmd/acu-sed-smoke` (bounded `--max-windows`/`--timeout`, `app.Run` 얇은 호출자) | ✅ end-to-end |
+| **튜닝·회귀 하네스** | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution, `app.Run` 재사용 오프라인 소비자) | ✅ 신규설계 GD-069 · 12클립 실측 기준선 `testdata/eval/seed_clips.yaml` |
 
 실환경 검증: 실제 wav + ORT 1.22로 Python 레퍼런스와 이벤트 시퀀스 parity OK(최대차 3.77e-6), RTF ~0.005. mac mic → logmel-onnx → CNN → detect 실동작 확인. 상세: [validation_phase1.md](validation_phase1.md).
 
@@ -55,14 +56,25 @@ go build ./... && go vet ./... && gofmt -l ./ && go test -race ./...   # 기본(
 #       go build -tags live ./... / -tags 'onnx live' ./...   (malgo/miniaudio, 실기)
 ```
 
+행동 회귀(GD-069, 클립 있는 환경에서만):
+
+```
+ORT_DYLIB_PATH=<libonnxruntime> CGO_ENABLED=1 go run -tags onnx ./cmd/acu-sed-eval evaluate \
+  --manifest testdata/eval/seed_clips.yaml \
+  --model ../Python/src/models/model_fixed_b1_15360.onnx \
+  --class-map ../Python/src/models/yamnet_class_map.csv     # PASS 12/12 = 감지 품질 회귀 없음
+```
+
 parity 기준(GD-009): 상태전이 시퀀스·프레임 **정확 일치** + 수치 **±1e-4**(ASR 전처리는 **±1e-6 + 길이/인덱스 정확일치**, ASR mel은 **±1e-3**: FFT+z-score 증폭, 기준=torchaudio; ASR ONNX는 **top1 인덱스·라벨 정확일치 + probs/confidence ±1e-3**, 실측 1.3e-6). 골든은 `go_port/testdata/`(detect·sed_onnx·sed_logmel·logmel·asr_preprocess·asr_mel·asr_onnx·**resample**), 생성기는 `tools/`(Python **import/호출만**, 원본 불변).
 
 ## 다음 할 일 / 유예 (착수 전 사용자 확인)
 
 - **타깃 순서(GD-032)**: mac/Linux **CPU 기본 버전 먼저 완성·안정화** → 그다음 RockChip NPU(RKNN fp16). 아래 남은 코어도 CPU 기준선 위에서 진행.
 - **Phase 2 신규설계 완료** — Speech FSM·Segment Extractor·ZeroMQ·Supervisor·통합 러너(`cmd/acu-sed`) 완료. **ASR end-to-end 완료**: 골격(1/3, GD-048~052)·전처리(2/3, GD-053~055)·mel(3a/4, GD-056~060)·ONNX(3b/4, GD-061~065). **다음은 GD-032 순서: 크로스컴파일/배포 → RKNN fp16 NPU.** 유예: stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047).
-- **(다음, 최우선) P1 튜닝 하네스 `acu-sed-eval`** — [`docs/prompts/013_eval_harness.md`](prompts/013_eval_harness.md) 예정. 클립 매니페스트 + 기대치 선언 → 자동 평가(PASS/FAIL·정탐/오탐/미탐) + 임계값 스윕 + 클래스별 점수 분포 수집(P6 흡수). **선행 조건(P0)은 2026-07-20에 해소됨** — 시드 클립 12종이 이제 리플레이된다. 임계값 튜닝은 이 하네스 완성 전까지 손으로 만지지 않는다.
-- **개선 로드맵**: [Review_Improve.md](Review_Improve.md) — P0 ✅ / P1(013) → P2+P3 YAML 외부화(014) → P4 class_defaults(015) → 조건부 P5 aggregate_groups(016, 013 실측 후 판단).
+- **(다음) P2+P3 speech/asr 설정 YAML 외부화** — [`docs/prompts/014_runtime_yaml.md`](prompts/014_runtime_yaml.md). 재빌드 없이 speech·asr 튜닝 + detect↔speech 임계값 단일 소스화.
+- **(권고) P5 aggregate_groups (016)** — 013 실측이 §P5 우려를 **확인**했다: EMERGENCY 임계 3.0인데 비명 1건이 상관 카테고리 3~6개 동시 점화로 **aggregate 7~9.4**. 레벨 자체는 맞지만 **마진이 소실**돼 임계값 조정이 무의미해진다. 상세 [history/013](history/013_eval_harness.md).
+- **(신규 후보) 튜닝 슬라이스** — `acu-sed-eval`을 근거로 `seed_clips.yaml`의 `TODO(tuning):` 항목 해소(폭발/유리 오분류, `loud_unknown` 전역 점화). **일상음/무음 클립 추가**로 오탐 감시(`must_not_trigger`) 실효화.
+- **개선 로드맵**: [Review_Improve.md](Review_Improve.md) — **P0 ✅ · P1 ✅(P6 흡수)** / P2+P3 YAML 외부화(014) → P4 class_defaults(015) → **P5 aggregate_groups(016, 착수 권고)**.
 - (선택) `TriggerActive` 재진입 훅 배선 — 지금은 nil이라 **연속 발화 시 첫 ASR 결과 이후 재트리거가 안 된다**(GD-051, Python도 None이면 동일).
 - **(다음) 크로스컴파일/배포** — 타깃 Linux arm64(Rockchip): `GOOS/GOARCH` + 타깃 CC 크로스툴체인 + 타깃 `libonnxruntime`/miniaudio. `GOTOOLCHAIN=local` 오프라인. CPU 기준선(현재 완성)을 타깃 보드에 올리는 단계.
 - **잔여 하드닝(선택)** — log-mel exact 이식, 실측 오디오로 Speech FSM/ASR 임계값 튜닝, stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047).
@@ -72,9 +84,9 @@ parity 기준(GD-009): 상태전이 시퀀스·프레임 **정확 일치** + 수
 
 - **프롬프트 작성**: VS Code Claude Code를 태스크마다 compact/clear하며 쓰므로, 각 구현 프롬프트는 콜드 스타트 전제 **자기완결형**으로, 복사 편하게 **단일 코드블록**으로 만든다. 프롬프트 파일은 `docs/prompts/NNN_<slug>.md`(실행순서 넘버링, history 번호와 일치).
 - **작업 단위 = 프롬프트 실행 단위.** 각 실행 완료 시: ①`docs/history/NNN_<slug>.md`에 자기완결형 기록 신규 생성, ②`impl_history.md`는 **인덱스/현황표만** 갱신, ③**이 handoff.md "현재 상태"도 갱신**(진입점이 stale해지지 않게), ④논리 슬라이스로 커밋(히스토리 문서 포함).
-- 새 결정은 `decisions.md`에 GD-xxx로 추가(현재 **GD-068**까지). 기존 결정 변경 시 조용히 고치지 말고 Superseded 처리.
+- 새 결정은 `decisions.md`에 GD-xxx로 추가(현재 **GD-069**까지). 기존 결정 변경 시 조용히 고치지 말고 Superseded 처리.
 - 착수 전 Python 원본을 읽어 계약을 이해하고, "동등해 보이는 새 구현"으로 대체하지 않는다. 신규설계(Python 원본 없음)는 골든 대신 합성 시나리오로 검증하고 착수 전 계약을 사용자 승인.
 
 ## 결정 로그 요약
 
-GD-001~068(전문 [decisions.md](decisions.md)). 핵심: GD-005(16k mono float32 고정)·GD-007(채널 backbone+context)·GD-009(parity 기준)·GD-011(waveform ONNX CPU 기준선)·GD-012(onnxruntime_go CGO, tag onnx)·GD-013(malgo, tag live)·GD-024(log-mel pure-Go)·GD-025(logmel-onnx)·GD-026(캡처 적응·resample·stream_ts)·GD-027/028(LiveSource 중간 분리 복원력·reopen stream_ts 단조)·GD-029(sed_score fan-out=RunTee)·GD-030(SegmentCmd 메시지)·GD-031(Speech FSM 계약)·**GD-032(타깃 순서: CPU 먼저→RKNN 후속)**·GD-033~037(Segment Extractor: ZMQ 순수Go+tag·Notifier 추상화·추출 경계·PCM16 WAV·원자적 저장)·GD-038~042(Supervisor: 정책표·graceful-shutdown-only·escalation 유예·단일 소비자·idempotent cancel)·GD-043~047(통합 러너: 조립부 internal/app·exit code·notifier tag 격리·unbounded 플래그·종료 3소스 단일 cancel)·GD-048~052(ASR 골격: 인터페이스·detect 트리거 훅·구간 경계·상태기계 parity·발행/배선)·GD-053~055(ASR 전처리 exact: preprocess_for_asr 1:1·골든 ±1e-6·StandardPreprocessor 기본 배선)·GD-056~060(ASR mel exact: torchaudio 기준·hann/slaney fb embed 자산·pre-emph→reflect pad→rfft512→power→mel→log→z-score·±1e-3 골든·≤256 error)·GD-061~065(ASR ONNX: classify 순수 로직 tag-free·tie-break·I/O를 GetInputOutputInfo+DataType로 발견·OnnxNemoConfig/sidecar 라벨·NewAsrModel tag 팩토리·골든 4종 top1 정확+probs ±1e-3)·GD-066(관측성: asr_result OnEvent 라우팅·OnEvent 직렬화 계약·--log-events)·GD-067(ASR 상태 전이 콘솔 노출·--log-verbose 하트비트·Go 런타임 config 분리 go_port/configs)·**GD-068(캡처 적응 경로 정합: 파일 리플레이도 라이브와 동일 Adapter 경유[GD-019 supersede]·ResampleTaps 32→128·리샘플러 parity는 "torchaudio 재현"이 아니라 "절대 스톱밴드 스펙+느슨한 교차검증")**.
+GD-001~069(전문 [decisions.md](decisions.md)). 핵심: GD-005(16k mono float32 고정)·GD-007(채널 backbone+context)·GD-009(parity 기준)·GD-011(waveform ONNX CPU 기준선)·GD-012(onnxruntime_go CGO, tag onnx)·GD-013(malgo, tag live)·GD-024(log-mel pure-Go)·GD-025(logmel-onnx)·GD-026(캡처 적응·resample·stream_ts)·GD-027/028(LiveSource 중간 분리 복원력·reopen stream_ts 단조)·GD-029(sed_score fan-out=RunTee)·GD-030(SegmentCmd 메시지)·GD-031(Speech FSM 계약)·**GD-032(타깃 순서: CPU 먼저→RKNN 후속)**·GD-033~037(Segment Extractor: ZMQ 순수Go+tag·Notifier 추상화·추출 경계·PCM16 WAV·원자적 저장)·GD-038~042(Supervisor: 정책표·graceful-shutdown-only·escalation 유예·단일 소비자·idempotent cancel)·GD-043~047(통합 러너: 조립부 internal/app·exit code·notifier tag 격리·unbounded 플래그·종료 3소스 단일 cancel)·GD-048~052(ASR 골격: 인터페이스·detect 트리거 훅·구간 경계·상태기계 parity·발행/배선)·GD-053~055(ASR 전처리 exact: preprocess_for_asr 1:1·골든 ±1e-6·StandardPreprocessor 기본 배선)·GD-056~060(ASR mel exact: torchaudio 기준·hann/slaney fb embed 자산·pre-emph→reflect pad→rfft512→power→mel→log→z-score·±1e-3 골든·≤256 error)·GD-061~065(ASR ONNX: classify 순수 로직 tag-free·tie-break·I/O를 GetInputOutputInfo+DataType로 발견·OnnxNemoConfig/sidecar 라벨·NewAsrModel tag 팩토리·골든 4종 top1 정확+probs ±1e-3)·GD-066(관측성: asr_result OnEvent 라우팅·OnEvent 직렬화 계약·--log-events)·GD-067(ASR 상태 전이 콘솔 노출·--log-verbose 하트비트·Go 런타임 config 분리 go_port/configs)·**GD-068(캡처 적응 경로 정합: 파일 리플레이도 라이브와 동일 Adapter 경유[GD-019 supersede]·ResampleTaps 32→128·리샘플러 parity는 "torchaudio 재현"이 아니라 "절대 스톱밴드 스펙+느슨한 교차검증")**·**GD-069(튜닝·회귀 하네스 acu-sed-eval: internal/eval 순수 판정·app.Run 재사용 오프라인 소비자·기준선은 "실측 후 고정"·분포는 모델 데코레이터로 전체 class_scores[top-8 함정]·P5 착수 권고)**.

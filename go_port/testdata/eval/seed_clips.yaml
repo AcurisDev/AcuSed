@@ -1,0 +1,152 @@
+# 시드 클립 매니페스트 — acu-sed-eval 행동 회귀 기준선 (013, GD-069)
+#
+# ★ 이 파일의 기대치는 **도메인 기대가 아니라 현재 동작의 실측**이다.
+#   추측으로 기대치를 박아넣으면 FAIL이 났을 때 "엔진이 틀린 건지 기대치가 틀린 건지"를
+#   구분할 수 없다. 그래서 먼저 재고(013 실측), 그 값을 회귀 기준선으로 고정했다.
+#   실측이 도메인 기대와 어긋나는 항목은 note에 `TODO(tuning):`으로 표시했다 —
+#   **튜닝은 이 슬라이스의 일이 아니다**(별도 슬라이스에서 이 하네스를 근거로).
+#
+# 의도적으로 엄격하다: 점화된 카테고리를 전부 must_include로 고정하므로, 임계값을 바꾸면
+# 여기가 깨진다. 그게 목적이다(변경의 영향 범위를 드러낸다). **의도한 튜닝 후에는**
+# `--write-baseline`으로 재생성하고, 그 diff를 리뷰해 변경을 승인한다.
+#
+# 클립(`Python/src/sample_sound/`)은 **gitignore 자산이라 리포에 없다**. 매니페스트만
+# 커밋하며, 클립이 없으면 SKIP된다(CI red 아님).
+#
+# 실행:
+#   cd go_port
+#   ORT_DYLIB_PATH=<libonnxruntime.dylib> CGO_ENABLED=1 go run -tags onnx ./cmd/acu-sed-eval evaluate \
+#     --manifest testdata/eval/seed_clips.yaml \
+#     --model ../Python/src/models/model_fixed_b1_15360.onnx \
+#     --class-map ../Python/src/models/yamnet_class_map.csv --coactivity
+#
+# 실측 환경: ORT 1.22.2 / waveform ONNX(model_fixed_b1_15360.onnx) / configs/event_detection.yaml
+# 결정적: 동일 입력 3회 반복 실행이 궤적까지 바이트 동일(013에서 확인).
+config: configs/event_detection.yaml
+clips:
+    - wav: ../Python/src/sample_sound/Explosion_1.wav
+      note: "TODO(tuning): music_instrument·vehicle_transport·nature_weather 동반 점화 — 폭발음 오분류로 보인다"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - explosion
+            - loud_unknown
+            - music_instrument
+            - nature_weather
+            - vehicle_transport
+        min_class_events: 16
+    - wav: ../Python/src/sample_sound/Explosion_2.wav
+      note: "gunshot 동반은 도메인상 타당(폭발↔총성). final이 WARNING인 것은 종료 시점 디케이"
+      expect:
+        final_severity: WARNING
+        max_severity: EMERGENCY
+        must_include_categories:
+            - explosion
+            - gunshot
+            - loud_unknown
+        min_class_events: 19
+    - wav: ../Python/src/sample_sound/Explosion_3.wav
+      note: "TODO(tuning): max EMERGENCY까지 갔다가 종료 시점 NORMAL로 완전 디케이 — class_events 38로 가장 활발"
+      expect:
+        final_severity: NORMAL
+        max_severity: EMERGENCY
+        must_include_categories:
+            - explosion
+            - loud_unknown
+            - nature_weather
+            - pyrotechnics
+            - vehicle_transport
+        min_class_events: 38
+    - wav: ../Python/src/sample_sound/glass_1.wav
+      note: "유리 파손 → glass_break_hard 단독 점화. 가장 깨끗한 케이스"
+      expect:
+        final_severity: WARNING
+        max_severity: WARNING
+        must_include_categories:
+            - glass_break_hard
+        min_class_events: 9
+    - wav: ../Python/src/sample_sound/glass_2.wav
+      note: "유리 파손 → glass_break_hard 단독. final ATTENTION(디케이 중)"
+      expect:
+        final_severity: ATTENTION
+        max_severity: WARNING
+        must_include_categories:
+            - glass_break_hard
+        min_class_events: 13
+    - wav: ../Python/src/sample_sound/glass_3.wav
+      note: "TODO(tuning): 24kHz 소스. door_indoor 동반 점화 + EMERGENCY 도달 — 유리 1건 대비 과함"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - door_indoor
+            - glass_break_hard
+            - loud_unknown
+        min_class_events: 11
+    - wav: ../Python/src/sample_sound/glass_4.wav
+      note: "TODO(tuning): explosion 동반 점화(유리 파손을 폭발로도 인식)"
+      expect:
+        final_severity: WARNING
+        max_severity: WARNING
+        must_include_categories:
+            - explosion
+            - glass_break_hard
+            - loud_unknown
+        min_class_events: 7
+    - wav: ../Python/src/sample_sound/scream_1.wav
+      note: "TODO(tuning): alarm 동반 점화. §P5 사례 — 비명 1건이 4카테고리 동시 점화로 agg 6.14"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - alarm
+            - human_pain_groan
+            - human_scream_shout
+            - loud_unknown
+        min_class_events: 6
+    - wav: ../Python/src/sample_sound/scream_2.wav
+      note: "가장 약한 반응(agg 2.03, WARNING). human_scream_shout 미점화 — human_pain_groan만"
+      expect:
+        final_severity: WARNING
+        max_severity: WARNING
+        must_include_categories:
+            - human_pain_groan
+            - loud_unknown
+        min_class_events: 2
+    - wav: ../Python/src/sample_sound/scream_3.wav
+      note: "TODO(tuning): ★§P5 대표 사례★ 비명 1건 → scream+crying+pain_groan 3개 동시 ACTIVE로 agg 7.16"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - human_crying_wailing
+            - human_pain_groan
+            - human_scream_shout
+            - loud_unknown
+        min_class_events: 7
+    - wav: ../Python/src/sample_sound/scream_4.wav
+      note: "TODO(tuning): children_emergency·human_crowd·human_speech 동반 — 최대 동시 5개"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - children_emergency
+            - human_crowd
+            - human_scream_shout
+            - human_speech
+            - loud_unknown
+        min_class_events: 14
+    - wav: ../Python/src/sample_sound/scream_5.wav
+      note: "TODO(tuning): ★최대 인플레이션★ 6카테고리 동시(alarm·siren·animal_domestic 포함) agg 9.37"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - alarm
+            - animal_domestic
+            - human_pain_groan
+            - human_scream_shout
+            - loud_unknown
+            - siren
+        min_class_events: 14
