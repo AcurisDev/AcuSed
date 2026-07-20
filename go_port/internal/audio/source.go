@@ -61,8 +61,15 @@ func (s *FileSource) DurationSeconds() float64 {
 	return float64(len(s.samples)) / float64(s.sampleRate)
 }
 
-// NewFileSourceFromWAV는 WAV를 파싱·적응(downmix/dtype)해 FileSource를 만든다.
-// targetSampleRate와 다르면 에러(GD-019: Phase 1은 resample 미지원, 일치 요구).
+// NewFileSourceFromWAV는 WAV를 파싱·적응(downmix/dtype/resample)해 FileSource를 만든다.
+// sr이 targetSampleRate와 달라도 캡처 경계 적응기(Adapter)를 경유해 16k mono로 변환한다
+// (GD-068이 GD-019의 "일치 요구"를 supersede).
+//
+// **라이브와 같은 코드를 태운다**: 리샘플을 직접 호출하지 않고 `Adapter`(= LiveSource가 쓰는
+// 바로 그 적응기)를 `Channels: 1`로 쓴다. ParseWAVMono가 이미 downmix를 마쳤으므로 downmixInto는
+// 무비용 패스스루가 되고, 리샘플 경로는 라이브 캡처와 **동일 코드**가 된다.
+// 이것이 이 배선의 핵심 목적이다 — 48k 파일 리플레이가 곧 라이브 리샘플러의 회귀 테스트가 된다
+// (기존 골든은 전부 16k 입력이라 `ident` 패스스루로 빠져나가 리샘플러를 한 줄도 통과하지 않았다).
 func NewFileSourceFromWAV(path string, targetSampleRate, blockSize int) (*FileSource, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -72,10 +79,48 @@ func NewFileSourceFromWAV(path string, targetSampleRate, blockSize int) (*FileSo
 	if err != nil {
 		return nil, err
 	}
-	if sr != targetSampleRate {
-		return nil, fmt.Errorf("audio: WAV sample rate %d != engine %d (resample not supported in Phase 1)", sr, targetSampleRate)
+	if sr == targetSampleRate {
+		return NewFileSource(mono, sr, blockSize), nil
 	}
-	return NewFileSource(mono, sr, blockSize), nil
+	// 엔진 고정 포맷은 16k(GD-005). 적응 목적지가 그 외면 지원하지 않는다.
+	if targetSampleRate != EngineSampleRate {
+		return nil, fmt.Errorf("audio: WAV sample rate %d != target %d, and resample targets only %d Hz",
+			sr, targetSampleRate, EngineSampleRate)
+	}
+	adapted, err := adaptToEngineRate(mono, sr, blockSize)
+	if err != nil {
+		return nil, err
+	}
+	return NewFileSource(adapted, EngineSampleRate, blockSize), nil
+}
+
+// adaptToEngineRate는 mono 샘플을 캡처 Adapter로 16k mono에 맞춘다.
+// 라이브와 동일하게 **블록 단위 스트리밍**으로 밀어넣어(리샘플러 history 유지) 파일/라이브의
+// 출력이 같은 상태 전이를 거치게 한다.
+func adaptToEngineRate(mono []float32, srcRate, blockSize int) ([]float32, error) {
+	if srcRate <= 0 {
+		return nil, fmt.Errorf("audio: invalid WAV sample rate %d", srcRate)
+	}
+	if blockSize <= 0 {
+		blockSize = 1024
+	}
+	ad := NewCaptureAdapter(CaptureConfig{
+		CaptureRateHz: srcRate,
+		Channels:      1, // ParseWAVMono가 이미 downmix 완료
+		Dtype:         "float32",
+		BlockSize:     blockSize,
+	})
+	// 출력 길이 예상치로 1회 할당(비율 기반, 여유분 포함).
+	out := make([]float32, 0, len(mono)*EngineSampleRate/srcRate+blockSize)
+	for off := 0; off < len(mono); off += blockSize {
+		end := off + blockSize
+		if end > len(mono) {
+			end = len(mono)
+		}
+		// ProcessFloat32는 재사용 버퍼를 돌려주므로 즉시 복사해 누적한다.
+		out = append(out, ad.ProcessFloat32(mono[off:end])...)
+	}
+	return out, nil
 }
 
 // Start는 전달 goroutine을 띄우고 즉시 반환한다. EOF 또는 Stop에서 종료한다.

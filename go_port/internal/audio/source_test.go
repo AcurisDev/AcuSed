@@ -102,19 +102,118 @@ func TestParseWAVErrors(t *testing.T) {
 	}
 }
 
-// NewFileSourceFromWAV: sample rate 불일치 → 에러(GD-019).
-func TestFileSourceSampleRateMismatch(t *testing.T) {
+// NewFileSourceFromWAV: sr≠target이면 **적응**한다(GD-068이 GD-019의 에러 반환을 supersede).
+// 이 테스트가 P1 튜닝 하네스의 착수 조건이다 — 시드 클립이 전부 44.1k/48k 스테레오다.
+func TestFileSourceResamplesNonMatchingRate(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/a.wav"
-	if err := os.WriteFile(path, wavInt16([]int16{1, 2, 3, 4}, 1, 8000), 0o644); err != nil {
+	// 8000Hz 1초 mono → 16k로 적응되면 ~16000 샘플.
+	src8k := make([]int16, 8000)
+	for i := range src8k {
+		src8k[i] = int16(8000 * math.Sin(2*math.Pi*440*float64(i)/8000))
+	}
+	if err := os.WriteFile(path, wavInt16(src8k, 1, 8000), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewFileSourceFromWAV(path, 16000, 1024); err == nil {
-		t.Fatal("expected sample-rate mismatch error")
+	src, err := NewFileSourceFromWAV(path, 16000, 1024)
+	if err != nil {
+		t.Fatalf("sr 불일치는 이제 적응돼야 한다: %v", err)
 	}
-	// 일치하면 OK.
-	if _, err := NewFileSourceFromWAV(path, 8000, 1024); err != nil {
-		t.Fatalf("match should succeed: %v", err)
+	if src.sampleRate != 16000 {
+		t.Fatalf("적응 후 sampleRate = %d, want 16000", src.sampleRate)
+	}
+	if n := len(src.samples); n < 15990 || n > 16010 {
+		t.Fatalf("적응 후 샘플 수 %d, want ~16000", n)
+	}
+	// DurationSeconds/stream_ts는 적응 후 16k 기준으로 일관돼야 한다.
+	if d := src.DurationSeconds(); math.Abs(d-1.0) > 0.01 {
+		t.Fatalf("DurationSeconds = %v, want ~1.0", d)
+	}
+	// 엔진 고정 포맷(16k) 외 목적지는 지원하지 않는다.
+	if _, err := NewFileSourceFromWAV(path, 22050, 1024); err == nil {
+		t.Fatal("16k 아닌 target으로의 리샘플은 에러여야 한다")
+	}
+}
+
+// 16k 입력은 **바이트 동일** 패스스루여야 한다(`ident`).
+// 기존 골든(detect·sed_onnx·sed_logmel·logmel·asr_*)이 전부 16k 입력이므로, 이것이 깨지면
+// 그 골든들이 함께 깨진다. 여기서 국소적으로 잠가 원인을 즉시 특정할 수 있게 한다.
+func TestFileSource16kIsBytewisePassthrough(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/a.wav"
+	in := make([]int16, 4096)
+	for i := range in {
+		in[i] = int16(12000 * math.Sin(2*math.Pi*997*float64(i)/16000))
+	}
+	if err := os.WriteFile(path, wavInt16(in, 1, 16000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src, err := NewFileSourceFromWAV(path, 16000, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := make([]float32, len(in))
+	for i, v := range in {
+		want[i] = float32(v) / 32768.0
+	}
+	if len(src.samples) != len(want) {
+		t.Fatalf("16k 패스스루 길이 %d != %d", len(src.samples), len(want))
+	}
+	for i := range want {
+		if src.samples[i] != want[i] { // 비트 동일
+			t.Fatalf("16k 패스스루가 샘플 %d을 바꿨다: %v != %v", i, src.samples[i], want[i])
+		}
+	}
+}
+
+// 스테레오 48k(= sample_sound/scream_*.wav의 실제 포맷) → downmix + 16k 적응.
+func TestFileSourceStereo48kAdaptation(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/s.wav"
+	const n = 48000
+	inter := make([]int16, n*2)
+	for i := 0; i < n; i++ {
+		v := int16(9000 * math.Sin(2*math.Pi*300*float64(i)/48000))
+		inter[2*i], inter[2*i+1] = v, v // L=R
+	}
+	if err := os.WriteFile(path, wavInt16(inter, 2, 48000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src, err := NewFileSourceFromWAV(path, 16000, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.sampleRate != 16000 {
+		t.Fatalf("sampleRate = %d, want 16000", src.sampleRate)
+	}
+	if got := len(src.samples); got < 15990 || got > 16010 {
+		t.Fatalf("샘플 수 %d, want ~16000", got)
+	}
+	// 300Hz는 통과대역 → 진폭 보존(9000/32768 = 0.2747, RMS = amp/√2).
+	wantRMS := (9000.0 / 32768.0) / math.Sqrt2
+	if got := rmsTail(src.samples, len(src.samples)/4); math.Abs(got-wantRMS)/wantRMS > 0.01 {
+		t.Fatalf("적응 후 RMS %.5f, want ~%.5f", got, wantRMS)
+	}
+}
+
+// 적응 결과는 블록 분할 방식과 무관해야 한다(리샘플러 history가 블록 경계를 넘어 유지된다).
+func TestAdaptToEngineRateBlockInvariant(t *testing.T) {
+	in := sineAt(48000, 1234, 0.4, 48000)
+	a, err := adaptToEngineRate(in, 48000, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := adaptToEngineRate(in, 48000, 337) // 다른(비정렬) 블록 크기
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a) != len(b) {
+		t.Fatalf("블록 크기에 따라 길이가 다르다: %d vs %d", len(a), len(b))
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			t.Fatalf("블록 크기에 따라 샘플 %d이 다르다: %v vs %v", i, a[i], b[i])
+		}
 	}
 }
 

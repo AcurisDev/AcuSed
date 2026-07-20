@@ -6,6 +6,19 @@ package audio
 // EngineSampleRate는 엔진 고정 샘플레이트다.
 const EngineSampleRate = 16000
 
+// 리샘플 기본 품질(GD-068). phase당 탭 수 = 필터가 걸치는 **입력 샘플 수**이므로,
+// 48k→16k(L=1·M=3)에서는 이 값이 곧 총 필터 길이다.
+//
+// 128의 근거(실측, `resample_quality_test.go`): 구 기본값 32는 10kHz 앨리어싱을 -21.9dB밖에
+// 못 막았고(torchaudio -45.2dB), 전이대역이 넓어 **7kHz 통과대역까지 -2.5dB 깎아먹었다**.
+// 128탭은 10kHz -119.9dB / 7kHz 통과대역 -0.02%로 모든 프로브에서 torchaudio를 상회한다.
+// 비용은 48k 1초당 1.0ms → 2.8ms(RTF 0.003, Apple M1 Pro) — 실시간 대비 무시할 수준.
+// 96탭도 앨리어싱 스펙은 만족하나 7kHz가 -1.17%라 통과대역 평탄성(±0.5%)에서 탈락했다.
+const (
+	DefaultResampleTaps = 128
+	DefaultResampleBeta = 8.6 // Kaiser beta ≈ -80dB 스톱밴드
+)
+
 // CaptureConfig는 캡처(디바이스) 설정이다. 엔진 Settings와 **분리**(플랫폼별 교체, §C9).
 type CaptureConfig struct {
 	Device        string // 디바이스 id/이름(backend별 해석)
@@ -14,9 +27,9 @@ type CaptureConfig struct {
 	Dtype         string // "int16" | "float32"
 	BlockSize     int    // 캡처 블록 프레임 수
 
-	// 리샘플 품질(GD-026). 0이면 기본.
-	ResampleTaps int     // phase당 탭 수(기본 32)
-	ResampleBeta float64 // Kaiser beta(기본 8.6 ≈ -80dB)
+	// 리샘플 품질(GD-026/068). 0이면 기본.
+	ResampleTaps int     // phase당 탭 수(기본 DefaultResampleTaps)
+	ResampleBeta float64 // Kaiser beta(기본 DefaultResampleBeta)
 }
 
 // Int16ToFloat32는 int16 PCM을 float32 [-1,1)로 변환한다(/32768).
@@ -60,11 +73,11 @@ type Adapter struct {
 func NewCaptureAdapter(cfg CaptureConfig) *Adapter {
 	taps := cfg.ResampleTaps
 	if taps <= 0 {
-		taps = 32
+		taps = DefaultResampleTaps
 	}
 	beta := cfg.ResampleBeta
 	if beta <= 0 {
-		beta = 8.6
+		beta = DefaultResampleBeta
 	}
 	ch := cfg.Channels
 	if ch <= 0 {

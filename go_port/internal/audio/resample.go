@@ -35,7 +35,7 @@ func NewResampler(inRate, outRate, tapsPerPhase int, beta float64) *Resampler {
 	l := outRate / g
 	m := inRate / g
 	if tapsPerPhase < 1 {
-		tapsPerPhase = 32
+		tapsPerPhase = DefaultResampleTaps
 	}
 	poly := designPolyphase(l, m, tapsPerPhase, beta)
 	return &Resampler{
