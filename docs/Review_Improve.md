@@ -61,9 +61,11 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 > - 새 결정은 GD-xxx로 decisions.md(요약표+상세 둘 다). history/impl_history/handoff 3종 기록. 슬라이스 커밋.
 > - 기본 빌드 CGO-free 유지. 기본 동작(플래그/설정 안 주면 오늘과 동일) 불변.
 
-### P0. 캡처 적응 경로 정합 (FileSource resample + 안티앨리어싱 + parity 골든) ★P1의 선행★
+### P0. 캡처 적응 경로 정합 (FileSource resample + 안티앨리어싱 + parity 골든) — ✅ **완료(2026-07-20, [GD-068](decisions.md))**
 
 > 2026-07-20 추가. 최초 리뷰(07-13)에서 누락 — 코드 대조 중 **P1이 현 코드로 착수 즉시 막힌다**는 것이 드러나 신설.
+> **완료**: 상세 [history/012_resample_fidelity.md](history/012_resample_fidelity.md). 탭 32→128(10kHz -21.9→-119.9dB), FileSource가 라이브와 동일 `Adapter` 경유, parity 골든 13종 신설. 시드 클립 12종 전부 리플레이 확인 → **P1 착수 조건 충족**.
+> 실행 중 추가로 드러난 것: 32탭은 앨리어싱뿐 아니라 **7kHz 통과대역까지 -2.5dB 깎고 있었다**(리뷰에 없던 결함).
 
 **목표**: 파일 리플레이가 실제 디바이스와 **같은 적응 경로**를 타게 하고, 그 경로를 골든으로 잠근다.
 
@@ -173,8 +175,8 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 ## 3. 우선순위·의존관계·프롬프트 매핑
 
 ```
-P0 캡처 적응 정합     ── ★최우선★. P1이 시드 클립을 열려면 필수. handoff 미해결 결함과 동일 코드
-P1 튜닝 하네스        ── P0 뒤. 이후 모든 튜닝·P5 판단의 기반
+P0 캡처 적응 정합     ── ✅ 완료(2026-07-20, GD-068). P1 선행조건 해소
+P1 튜닝 하네스        ── ★현재 최우선★(P0 완료로 착수 가능). 이후 모든 튜닝·P5 판단의 기반
 P2+P3 YAML 외부화     ── 독립, P0/P1과 병행 가능(한 슬라이스)
 P4 class_defaults     ── P2+P3 뒤가 자연스러움(같은 로더 확장 맥락)
 P5 aggregate_groups   ── P1 실측 결과 확인 후 착수 여부 결정(조건부)
@@ -185,7 +187,7 @@ P6 캘리브레이션        ── P1에 흡수(별도 슬라이스 없음)
 
 | 프롬프트(예정) | 내용 | 선행 |
 |---|---|---|
-| [`docs/prompts/012_resample_fidelity.md`](prompts/012_resample_fidelity.md) ✅작성됨 | **P0**: FileSource 적응 배선 + 탭 상향 + 리샘플러 parity 골든 (GD-019 supersede) | — |
+| [`docs/prompts/012_resample_fidelity.md`](prompts/012_resample_fidelity.md) **✅완료** | **P0**: FileSource 적응 배선 + 탭 상향 + 리샘플러 parity 골든 (GD-019 supersede → [GD-068](decisions.md)) | — |
 | `docs/prompts/013_eval_harness.md` | P1: acu-sed-eval(매니페스트 평가 + 스윕 + 분포 수집) | 012 |
 | `docs/prompts/014_runtime_yaml.md` | P2+P3: speech/asr YAML 확장 섹션 + 로더 + cmd 배선 | — |
 | `docs/prompts/015_class_defaults.md` | P4: class_defaults 스키마 + 로더 전개 + 동등성 테스트 | 014 |

@@ -32,10 +32,22 @@
 | 실기 통합 스모크 | 실행·측정·기록: 마이크 불필요 사다리(V0 게이트/태그빌드/골든 · V1 파일 dummy · V2 파일+ONNX+Python parity 1.68e-7 · V5-file ASR dummy·onnx 트리거) 전부 PASS | ✅ | 2026-07-08 |
 | 러너 관측성 | `--log-events`(콘솔 실시간) + asr_result를 OnEvent/`--out`으로 라우팅 + OnEvent 직렬화 계약(race 수정) + 순수 포매터 `app.FormatEventLine` | ✅ | 2026-07-09 |
 | ASR 관측성·config | ASR 상태 전이 콘솔 노출(`OnStatus`) + `--log-verbose` 하트비트 + Go 런타임 config 분리(`go_port/configs/`, human_speech 문턱 상향) | ✅ | 2026-07-13 |
+| 캡처 적응 경로 정합(P0) | `FileSource` resample 배선(라이브와 동일 `Adapter`) + `ResampleTaps` 32→128 + 리샘플러 parity 골든 13종(torchaudio 교차검증) — **P1 튜닝 하네스 선행 해소** | ✅ | 2026-07-20 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
+> **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응 경로 정합) 완료** — handoff의 "미해결 최우선 결함"(리샘플러) 해소 + 시드 클립 12종 리플레이 가능 → P1 착수 조건 충족. 다음은 P1 튜닝 하네스(`013_eval_harness`).
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+
+---
+
+## 2026-07-20 — 캡처 적응 경로 정합 (P0: FileSource resample + 안티앨리어싱 + parity 골든)
+
+- **상태**: ✅ · **상세**: [history/012_resample_fidelity.md](history/012_resample_fidelity.md)
+- **한 줄**: 한 코드에 모여 있던 세 결함을 함께 해소 — ①`NewFileSourceFromWAV`가 sr≠16k를 에러로 막아 **시드 클립(44.1k/48k/24k 스테레오)을 열 수조차 없던 것**을 라이브와 **동일한 `audio.Adapter`** 경유로 적응, ②`ResampleTaps` 32→**128**(10kHz 앨리어싱 -21.9→-119.9dB, 덤으로 **7kHz 통과대역 -2.5dB 감쇠라는 미문서화 결함**도 -0.02%로 해소, 비용 RTF 0.003), ③**어떤 골든도 지나지 않던 경로**에 parity 골든 13종 신설. 16k 입력은 바이트 동일 패스스루라 기존 골든 전부 불변.
+- **결정**: [GD-068](decisions.md)(적응 정책·탭 수 근거·**리샘플러 parity의 정의**) / [GD-019](decisions.md) **Superseded**.
+- **검증**: 기본 게이트 green(기존 골든 전 항목 통과 = 16k 경로 불변 증명) + 신규 스톱밴드 테스트는 **32탭에서 fail·128탭에서 pass**(회귀 감지력 증명, `TestLegacy32TapsFailsSpec`으로 고정) + 실증: `sample_sound/` **12개 클립 전부** 리플레이 성공(변경 전 `scream_1.wav`는 에러 종료).
+- **주의(후임자)**: 리샘플러 parity는 **"torchaudio 샘플 재현"이 아니다** — 독립 구현(Kaiser 폴리페이즈 vs Hann sinc 보간)이라 샘플 일치는 원리적으로 불가능. 절대 스톱밴드 스펙 + 느슨한 교차검증으로 정의했다. 지표 설계 함정 3종(잡음 바닥 가드·처프 부적합·원파형 상관 부적합)은 history 참조.
 
 ---
 

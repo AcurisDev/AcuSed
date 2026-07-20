@@ -26,7 +26,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-016 | detect 골든에 보조 메커니즘 시나리오 추가(생성기 확장) | Accepted |
 | GD-017 | sed 루프 배선: sink func + MaxWindows<=0 무제한 + select 기반 graceful poll | Accepted |
 | GD-018 | Settings=internal/config; audio input 루프는 rt 비의존(AudioEvent sink) — 순환 회피 | Accepted |
-| GD-019 | FileSource는 sample_rate 일치 요구(resample 유예), downmix+dtype만 적응 | Accepted |
+| GD-019 | FileSource는 sample_rate 일치 요구(resample 유예), downmix+dtype만 적응 | ~~Accepted~~ **Superseded by [GD-068](#gd-068--파일-리플레이-캡처-적응-경로-정합--리샘플러-품질-스펙)** |
 | GD-020 | 조립은 cmd(runPipeline) 얇게, Runner(rt)로 goroutine+panic 승격, context+WaitGroup 종료 | Accepted |
 | GD-021 | ONNX 모델 런타임 경로 로딩(go:embed 금지), CGO는 tag/인터페이스 뒤 격리, 골든에 model sha256 기록 | Accepted |
 | GD-022 | detect 스테이지=internal/detect.RunStage(rt 소비), event_output=다타입 Queue[msg.Message], backend factory tag 격리 | Accepted |
@@ -75,6 +75,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-065 | ASR ONNX end-to-end 골든: `tools/golden/gen_asr_onnx_golden.py`(Python `OnnxNemoAsrModel` 호출) → `testdata/asr_onnx/<scn>/`(logits/probs/topk/top1/text, model+labels sha256); 4 시나리오; Go tag onnx 테스트가 대조: **top1 인덱스·라벨 정확일치 + probs ±1e-3 + confidence ±1e-3**(실측 probs 1.3e-6·logits 2e-4, 모델 saturate). 모델/ORT 없으면 skip | Accepted |
 | GD-066 | 러너 관측성(파이프라인 계약 불변): `asr_result`를 OnEvent sink로 라우팅(AsrResults 카운트는 1회 유지) + **OnEvent 직렬화 호출을 계약화**(event_consumer·asr_consumer 동시 호출 race 제거) + `--log-events`(기본 off; class_event·severity_change·asr_result만, `--out`과 독립·병용) + 순수 포매터 `app.FormatEventLine` | Accepted |
 | GD-067 | ASR 대기 구간 관측성 + Go 런타임 config 분리(관측·설정만, 파이프라인 계약/parity 불변): ①`asr.StageParams.OnStatus` 훅으로 ASR 상태 전이(COLLECTING/PREPROCESSING/PROCESSING/IDLE)를 콘솔 노출 — ASR은 `collect_timeout`(2.5s)+`tail_margin`(0.5s) 동안 **설계상 대기**하는데 그 사이 detect 전이가 없어 콘솔이 죽어 보였다(추론은 6ms로 무관). ②`--log-verbose`로 per-frame `severity_status`/`yamnet_scores` 하트비트. ③`go_port/configs/event_detection.yaml`(Python/src는 수정 금지 SSoT라 사본) — `human_speech` onset 0.35→0.60·active 0.55→0.75 | Accepted |
+| GD-068 | 파일 리플레이 캡처 적응 경로 정합 + 리샘플러 품질 스펙(GD-019 supersede): ①`NewFileSourceFromWAV`가 sr≠16k를 에러가 아니라 **라이브와 동일한 `audio.Adapter`**로 적응(16k 입력은 `ident` 바이트 동일 유지). ②`ResampleTaps` 기본 **32→128**(실측: 10kHz 앨리어싱 -21.9→-119.9dB, 7kHz 통과대역 -2.5dB→-0.02%; 비용 RTF 0.003). ③리샘플러 parity를 **"torchaudio 샘플 재현"이 아니라 "절대 스톱밴드 스펙 + 느슨한 교차검증"**으로 정의 | Accepted |
 
 ---
 
@@ -148,7 +149,11 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - 근거: go_porting_plan.md §C8, GD-007.
 
 ## GD-019 — FileSource 포맷 적응 정책
-- **Accepted (resample은 GD-026에서 해제).** FileSource는 **WAV sample_rate가 엔진 sample_rate와 일치**해야 한다(다르면 `NewFileSourceFromWAV` 에러). FileSource 자체는 downmix(다채널→mono)+dtype(int16·float32→float32 [-1,1])만 하고 **resample은 하지 않는다**(파일은 오프라인 변환 권장). **LiveSource(라이브 캡처)는 resample 필요** → GD-026에서 순수 Go 안티앨리어싱 리샘플러로 해제. stream_ts는 누적 샘플수/sr로 주입(결정적, wall-clock 미사용).
+> **Superseded by [GD-068](#gd-068--파일-리플레이-캡처-적응-경로-정합--리샘플러-품질-스펙) (2026-07-20).**
+> "파일은 오프라인 변환 권장"이 실사용에서 막혔다: 시드 클립(`Python/src/sample_sound/`)이 전부
+> 44.1k/48k/24k 스테레오라 P1 튜닝 하네스가 **클립을 열 수조차 없었다**. 아래는 당시 판단의 기록이다.
+
+- **Accepted (resample은 GD-026에서 해제 → 파일 경로는 GD-068에서 해제).** FileSource는 **WAV sample_rate가 엔진 sample_rate와 일치**해야 한다(다르면 `NewFileSourceFromWAV` 에러). FileSource 자체는 downmix(다채널→mono)+dtype(int16·float32→float32 [-1,1])만 하고 **resample은 하지 않는다**(파일은 오프라인 변환 권장). **LiveSource(라이브 캡처)는 resample 필요** → GD-026에서 순수 Go 안티앨리어싱 리샘플러로 해제. stream_ts는 누적 샘플수/sr로 주입(결정적, wall-clock 미사용).
 - 근거: go_porting_plan.md §C9, GD-005, [GD-026](decisions.md).
 
 ## GD-020 — 조립/종료 방식
@@ -546,3 +551,30 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(D) `go_port/configs/event_detection.yaml`**: `Python/src/`는 수정 금지 SSoT라 Go 런타임 config는 **사본**으로 분리한다(배포 시 Python 트리 의존 제거 효과도 있음). 원본과의 유일한 차이는 `human_speech`: `onset_threshold` 0.35→**0.60**, `active_threshold`(기본 0.55)→**0.75**(히스테리시스 순서 idle<decay<onset<active 유지). 나머지 516개 클래스는 원본과 **완전 동일**(521 클래스 전 필드 덤프 diff로 확인).
   - **주의(실측)**: raw Speech 점수는 **이봉분포**라(진짜 음성 0.98~0.999 / 비음성 0.01~0.22) 이 문턱 조정은 실사용에서 거의 아무것도 바꾸지 않는다. FSM 게이트가 EMA가 아니라 **raw의 peak-hold**(`signal = max(smoothed, peak_hold)`)인 것도 확인. "Go가 음성을 과하게 잡는다"의 진짜 원인은 민감도가 아니라 **config 차이**였다 — Python은 `--event-config` 없이 돌면 `human_speech`가 **아예 없는** 내장 프리셋(7 카테고리/29 클래스)을 쓴다. 이 조정은 안전 마진일 뿐이다.
 - 근거: 실측(latency probe 6.1ms, config 521 클래스 diff, raw Speech 분포), `internal/asr/stage.go`(COLLECTING/tail_margin), `internal/detect/detector.go:87`(peak-hold 게이트), `internal/asr/config.go`(타이밍 상수).
+
+## GD-068 — 파일 리플레이 캡처 적응 경로 정합 + 리샘플러 품질 스펙
+- **Accepted.** [GD-019](#gd-019--filesource-포맷-적응-정책)(FileSource는 sr 일치 요구)를 **Superseded**한다. 세 결함이 한 코드에 모여 있었다: ①시드 클립이 전부 44.1k/48k/24k 스테레오라 **P1 튜닝 하네스가 착수 즉시 막힘**, ②리샘플러 안티앨리어싱 부실, ③**어떤 골든도 이 경로를 통과하지 않음**(기존 골든은 전부 16k 입력 → `ident` 패스스루). ①을 풀면 48k 파일 리플레이가 곧 ③의 회귀 테스트가 되고, 그 위에서 ②를 고쳐야 P1이 **결함 섞인 스펙트럼 위에서 임계값을 잡는 사고**를 피한다.
+
+- **(A) 파일 리플레이 적응 정책**: `NewFileSourceFromWAV`가 sr≠target일 때 에러 대신 **`audio.Adapter`를 경유**해 16k mono로 적응한다. 리샘플러를 직접 호출하지 않고 **LiveSource가 쓰는 바로 그 적응기**를 `Channels: 1`로 쓴다(ParseWAVMono가 이미 downmix를 마쳐 `downmixInto`는 무비용 패스스루). 목적은 "파일과 라이브가 **같은 적응 코드**를 탄다"는 것 — 경로가 갈리면 골든의 의미가 준다. 라이브와 동일하게 **블록 단위 스트리밍**으로 밀어넣어 리샘플러 history 유지까지 같은 상태를 거친다(블록 크기 불변성 테스트로 잠금). 적응 목적지는 엔진 고정 16k(GD-005)뿐이며 그 외 target은 에러. `sampleRate`/`DurationSeconds()`/`stream_ts`는 **적응 후 16k 기준**으로 일관.
+  - **16k 입력은 오늘과 바이트 동일**(`ident` 패스스루). 기존 골든 전부 green이 이것의 증명이고, `TestFileSource16kIsBytewisePassthrough`가 국소 증명이다.
+
+- **(B) `ResampleTaps` 기본 32 → 128** (`DefaultResampleTaps`, beta는 8.6 유지). 48k→16k는 gcd 약분으로 L=1·M=3이라 `designPolyphase`의 프로토타입 길이 `n = p*l = p` — **phase당 탭 수가 곧 총 필터 길이**다. 실측 근거(`resample_quality_test.go`):
+
+  | | 32탭(구) | 128탭(신) | torchaudio |
+  |---|---|---|---|
+  | 10kHz 앨리어싱 감쇠 | **-21.9dB** | **-119.9dB** | -45.2dB |
+  | 9kHz | -12.2dB | -72.8dB | -16.8dB |
+  | 7kHz 통과대역 | **-24.6%(-2.5dB)** | -0.02% | -18.5%(-1.8dB) |
+
+  - **부수 발견**: 문서화돼 있던 앨리어싱 누출 외에, 32탭은 전이대역이 너무 넓어 **7kHz 통과대역까지 -2.5dB 깎아먹고 있었다**(리뷰 문서에 없던 두 번째 결함).
+  - 96탭도 앨리어싱 스펙은 만족하나 7kHz가 -1.17%라 통과대역 평탄성(±0.5%)에서 탈락 → 128 채택.
+  - **비용(추정 아닌 측정)**: 48k 1초 리샘플 1.03ms → 2.85ms(Apple M1 Pro, RTF 0.003). 실시간 대비 무시할 수준. group delay는 p/(2·inRate)=1.33ms로 hop 0.48s 대비 무의미.
+
+- **(C) 리샘플러 parity의 정의 — ★후임자가 가장 헷갈릴 지점★**: 이 골든은 **"torchaudio 출력을 재현한다"가 목표가 아니다.** detect/asr 골든은 Python 원본의 **1:1 포팅**이라 ±1e-4(GD-009)가 옳지만, 리샘플러는 **독립 구현**이다 — torchaudio는 Hann 창 sinc 보간(`sinc_interp_hann`, width=6, `rolloff=0.99`), Go는 Kaiser windowed-sinc 폴리페이즈. 임펄스 응답이 다르므로 **샘플 단위 일치는 원리적으로 불가능**하며, tight tolerance를 걸면 영원히 red다. 대신 3층으로 잠근다:
+  1. **절대 스톱밴드 스펙**(fixture 불필요, 진짜 게이트): 10kHz 이상 앨리어싱 누출 ≤ -45dB. **하한이 8kHz가 아닌 이유**: 전이대역은 0폭일 수 없어 "8kHz 바로 위 -45dB"는 어떤 FIR로도 불가능하고, 기준인 torchaudio 자신도 8.5kHz에서 -10.8dB뿐이다. 리뷰 문서가 인용한 "torchaudio -45dB"는 **10kHz 실측치**였다.
+  2. **torchaudio 교차검증**(느슨): `stopband.json` 대비 **모든 프로브에서 torchaudio 이상** + 대역 에너지비(≤6kHz ±0.5dB / 6~8kHz ±6dB — 이 구간은 롤오프 설계 차이가 **정당하게** 드러난다) + 시간영역 상관.
+  3. **16k 패스스루 바이트 동일**.
+  - **지표 선택에서 배운 것(재현 방지용 기록)**: ⓐ **잡음 바닥 가드 필수** — 1kHz 순음의 2~4kHz 대역은 전체 대비 -148dB라, 가드 없이는 두 구현의 *잡음 바닥*을 비교해 오탐한다(전체 에너지 대비 -60dB 미만 대역은 건너뛴다). ⓑ **스윕(chirp)을 시나리오로 쓰면 안 된다** — 처프는 대역 에너지가 곧 "그 주파수를 지나던 시각"이라 판정 창 가중과 얽혀, **앨리어싱을 더 잘 막는 구현이 오히려 낮은 점수**를 받는다(실측: Go가 2~4kHz에서 -7.6dB로 "실패"). 정상(stationary) 신호로 대체했다. ⓒ **원파형 상호상관은 주 지표로 부적합** — group delay 차이가 **분수 샘플**이라 정수 lag 정렬로는 고역 위상이 안 맞는다(1kHz 순음 0.998 vs 5kHz 성분 신호 0.07). 크기 영역 비교가 표준이고, 타이밍은 지연에 둔감한 **포락 상관**이 맡는다.
+
+- **검증**: 기존 골든 전부 green(16k 경로 불변 증명). 신규 스톱밴드 테스트는 **32탭에서 fail·128탭에서 pass**(회귀 테스트가 실제로 회귀를 잡는다는 증명 — `TestLegacy32TapsFailsSpec`으로 상시 고정). 실증: `sample_sound/` **12개 클립 전부**(48k/44.1k/24k 스테레오) `acu-sed-smoke` 리플레이 성공 — 변경 전에는 `scream_1.wav`가 `sample rate 48000 != engine 16000` 에러로 종료했다.
+- 근거: [Review_Improve.md](Review_Improve.md) §2 P0, `go_port/testdata/resample/README.md`, [GD-005](decisions.md)·[GD-009](decisions.md)·[GD-019](decisions.md)·[GD-026](decisions.md).
