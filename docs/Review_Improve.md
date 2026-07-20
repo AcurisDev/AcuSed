@@ -170,7 +170,10 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 
 `scream_3`이 이 절이 예측한 시나리오 그대로다 — **비명 1건이 상관 카테고리 3개를 동시 ACTIVE로 점화**해 1.9초 만에 EMERGENCY를 관통한다. §1.2의 설계 의도("단독 2.8 < 3.0이라 반복/동반 증거 요구")가 **SUM으로 우회**되고 있다.
 
-**판단**: 레벨 자체는 EMERGENCY가 맞는 케이스라(비명은 실제 응급) 이 실측만으로 "오탐"이라 단정하지 않는다. 문제는 **마진 소실** — 3.0 대비 7~9면 어떤 임계값 조정도 무의미해진다. → **착수 권고.** 설계 시 `loud_unknown`(level_residual, 거의 전 클립 점화)을 그룹에 넣을지부터 정할 것.
+**판단**: 레벨 자체는 EMERGENCY가 맞는 케이스라(비명은 실제 응급) 이 실측만으로 "오탐"이라 단정하지 않는다. 문제는 **마진 소실** — 3.0 대비 7~9면 어떤 임계값 조정도 무의미해진다. → **착수 권고**([`docs/prompts/014_aggregate_groups.md`](prompts/014_aggregate_groups.md) 작성됨).
+
+**선행 결정 — `loud_unknown`은 다른 카테고리와 종류가 다르다(2026-07-20 코드 대조)**: [detector.go](../go_port/internal/detect/detector.go)의 level-residual 블록은 `weighted[__loud_unknown__] = levelFactor × (1 − maxKnown)`로 합성 점수를 만든다 — 즉 **알려진 클래스의 여집합**이고 구조적으로 탐지와 **음의 상관**을 갖는다(scream 0.83이면 residual은 0.17 언저리). 운영 config는 weight **2.3** + `recent_latch_steps: 8`(≈**3.84초**).
+→ 비명과의 "동시" 점화는 같은 순간의 중복 증거가 아니라 **latch가 끌고 온 시간적 아티팩트**일 가능성이 있다. 그렇다면 그룹 MAX는 오답(의미 축이 다름)이고 latch/weight 쪽이 맞다. **014에서 하네스로 확인 후 결정.** 아울러 weight 2.3은 ACTIVE 하나로 EMERGENCY 임계의 **77%**라 그 자체가 검토 대상이다.
 
 **설계 방향(착수 시)**:
 - YAML에 옵션 그룹(없으면 현행 SUM 그대로 — 하위호환·parity 유지):
@@ -194,9 +197,9 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 ```
 P0 캡처 적응 정합     ── ✅ 완료(2026-07-20, GD-068). P1 선행조건 해소
 P1 튜닝 하네스        ── ✅ 완료(2026-07-20, GD-069). P6 흡수 + P5 판단 근거 확보
-P2+P3 YAML 외부화     ── 독립, P0/P1과 병행 가능(한 슬라이스)
-P4 class_defaults     ── P2+P3 뒤. **조건부**: 전역 defaults가 이미 있어 실제 중복 실측 후 판단
-P5 aggregate_groups   ── ★착수 권고★(013 실측이 우려 확인)
+P5 aggregate_groups   ── ★다음★(014). 013 실측이 우려 확인 + 검증 수단 준비됨
+P2+P3 YAML 외부화     ── 015. **발화 클립 확충 후**가 낫다(현 시드엔 발화 클립 0개)
+P4 class_defaults     ── 016. **조건부**: 전역 defaults가 이미 있어 실제 중복 실측 후 판단
 P6 캘리브레이션        ── ✅ P1에 흡수 완료(521클래스 전수 백분위)
 ```
 
@@ -205,10 +208,13 @@ P6 캘리브레이션        ── ✅ P1에 흡수 완료(521클래스 전수 
 | 프롬프트(예정) | 내용 | 선행 |
 |---|---|---|
 | [`docs/prompts/012_resample_fidelity.md`](prompts/012_resample_fidelity.md) **✅완료** | **P0**: FileSource 적응 배선 + 탭 상향 + 리샘플러 parity 골든 (GD-019 supersede → [GD-068](decisions.md)) | — |
-| [`docs/prompts/013_eval_harness.md`](prompts/013_eval_harness.md) ✅작성됨 | P1: acu-sed-eval(매니페스트 평가 + 스윕 + 분포 수집) | 012 |
-| `docs/prompts/014_runtime_yaml.md` | P2+P3: speech/asr YAML 확장 섹션 + 로더 + cmd 배선 | — |
-| (조건부) `015_class_defaults.md` | P4: 카테고리 단위 defaults — **중복 실측 후 착수 여부 결정**(전역 defaults는 이미 존재) | 014 |
-| `016_aggregate_groups.md` **★착수 권고★** | P5: 상관 그룹 MAX (013 실측이 우려 확인: agg 7~9.4 vs 임계 3.0) | 013 ✅ |
+| [`docs/prompts/013_eval_harness.md`](prompts/013_eval_harness.md) **✅완료** | P1(+P6): acu-sed-eval(매니페스트 평가 + 스윕 + 분포 수집) → [GD-069](decisions.md) | 012 |
+| [`docs/prompts/014_aggregate_groups.md`](prompts/014_aggregate_groups.md) ✅작성됨 | **P5**: 상관 그룹 MAX (013 실측이 우려 확인: agg 7~9.4 vs 임계 3.0) | 013 ✅ |
+| `docs/prompts/015_runtime_yaml.md` | P2+P3: speech/asr YAML 확장 섹션 + 로더 + cmd 배선 | — |
+| (조건부) `016_class_defaults.md` | P4: 카테고리 단위 defaults — **중복 실측 후 착수 여부 결정**(전역 defaults는 이미 존재) | 015 |
+
+> **P5를 앞당긴 이유**(2026-07-20): 013 실측으로 P5는 정당화가 끝났고 검증 수단(하네스)도 준비됐다. 반면 P2+P3는 **현 시드 클립에 발화 클립이 하나도 없어**(폭발·유리·비명뿐) 임계값 정합을 판단할 근거 데이터가 없다 — 클립 확충 후가 낫다.
+> 이에 따라 번호가 밀렸다: P5 **016→014**, P2+P3 **014→015**, P4 **015→016**. "프롬프트 번호 = history 번호" 불변식(다음 history가 014)을 지키기 위한 재매핑이다.
 
 **추가 후보(미배정)**: `asr.StageParams.TriggerActive`가 nil이라 **연속 발화 시 첫 ASR 결과 이후 재트리거가 안 된다**([stage.go:89](../go_port/internal/asr/stage.go#L89), GD-051). 실기 튜닝 중 "말을 계속하는데 ASR이 한 번만 돈다"로 드러날 동작 결함 — 013 하네스 완성 후 소슬라이스로 다룬다.
 
