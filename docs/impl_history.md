@@ -34,11 +34,23 @@
 | ASR 관측성·config | ASR 상태 전이 콘솔 노출(`OnStatus`) + `--log-verbose` 하트비트 + Go 런타임 config 분리(`go_port/configs/`, human_speech 문턱 상향) | ✅ | 2026-07-13 |
 | 캡처 적응 경로 정합(P0) | `FileSource` resample 배선(라이브와 동일 `Adapter`) + `ResampleTaps` 32→128 + 리샘플러 parity 골든 13종(torchaudio 교차검증) — **P1 튜닝 하네스 선행 해소** | ✅ | 2026-07-20 |
 | 튜닝·회귀 하네스(P1) | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution) + 12클립 실측 기준선 — **P6 흡수, P5 착수 권고 근거 확보** | ✅ | 2026-07-20 |
+| 상관 카테고리 그룹(P5) | `detect` `aggregate_groups`(mode max+secondary_weight / residual_max) — 비명 클립 aggregate **6.1~9.4→3.5~5.6** 마진 정상화, EMERGENCY 유지. 골든 12종 불변 | ✅ | 2026-07-20 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
-> **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응 경로 정합)·P1(튜닝 하네스, P6 흡수) 완료.** 다음은 P2+P3 YAML 외부화(014) → P4(015) → **P5(016, 013 실측으로 착수 권고)**.
+> **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응)·P1(튜닝 하네스, P6 흡수)·P5(상관 그룹) 완료.** 남은 것은 P2+P3 YAML 외부화(015) → P4 class_defaults(016) + **튜닝 슬라이스**(014가 드러낸 scream_2 민감도·loud_unknown weight 재평가).
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+
+---
+
+## 2026-07-20 — 상관 카테고리 그룹 (P5: aggregate SUM 인플레이션 완화)
+
+- **상태**: ✅ · **상세**: [history/014_aggregate_groups.md](history/014_aggregate_groups.md)
+- **한 줄**: **detect 코어를 건드리는 첫 슬라이스.** `aggregate_groups`(Go 확장)로 한 사건이 상관 카테고리 여럿을 동시 점화해 생기는 SUM 인플레이션을 제어 — 비명 클립 max_agg **6.1~9.4 → 3.5~5.6**으로 마진 정상화하면서 EMERGENCY 도달은 유지. **그룹 미선언 시 기존과 비트 동일**(골든 12종이 증명).
+- **결정**: [GD-070](decisions.md) — 스키마·비트 동일 보장 방식·soft_policy 처리·`secondary_weight` 근거·**`loud_unknown` 판단**.
+- **두 가지 발견(둘 다 실측이 가설을 뒤집었다)**: ①**순수 MAX는 과교정** — scream_3이 EMERGENCY→WARNING으로 떨어졌다. 동반 증거에 0점을 주면 §1.2의 "동반 증거를 **요구**한다"를 반대로 어긴다 → `secondary_weight` 0.25(스윕으로 결정). ②**`loud_unknown`은 latch 아티팩트가 아니라 대수적 항등식** — `1 − maxKnown`이라 알려진 클래스와의 raw 합이 **정확히 1.0000**이다. 동시 점화는 독립 증거가 아니라 이중 계상 → `residual_max`.
+- **검증**: 기본 게이트 green + 태그 3종 + detect 골든 12종 불변 + 신규 단위 11종(soft_policy 상호작용 포함) + 12클립 전후 비교표 + scream_3 궤적(EMERGENCY 도달 1.92s→2.40s로 한 홉 지연 = 동반 증거 요구가 작동).
+- **민감도 손실(기록)**: scream_2 WARNING→ATTENTION. 이전 WARNING은 잔차 이중 계상 덕이라 정당한 탐지가 아니었다 — 임계값 튜닝 슬라이스로 이관.
 
 ---
 

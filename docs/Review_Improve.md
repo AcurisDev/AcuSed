@@ -155,7 +155,9 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 - 검증: "전개 후 config == 기존 풀명시 config" 동등성 테스트(현 운영 YAML을 defaults 스타일로 리팩터한 버전과 원본을 로드해 DeepEqual). 골든 테스트 green.
 - 기존 풀명시 YAML도 계속 유효(스키마는 추가만, 제거 없음).
 
-### P5. 상관 카테고리 그룹 (SUM 인플레이션 완화) — ✅ **실측 완료 → 착수 권고**
+### P5. 상관 카테고리 그룹 (SUM 인플레이션 완화) — ✅ **완료(2026-07-20, [GD-070](decisions.md))**
+
+> 상세 [history/014_aggregate_groups.md](history/014_aggregate_groups.md). 비명 클립 max_agg **6.1~9.4 → 3.5~5.6**(EMERGENCY 유지). 스케치의 순수 MAX는 **과교정**이라 `secondary_weight` 0.25를 도입했고, `loud_unknown`은 **대수적 항등식**임이 드러나 `residual_max` 전용 모드로 처리했다.
 
 **목표**: 한 사건이 상관 카테고리 여러 개를 동시 점화해 severity가 과도 상승하는 것을 제어.
 

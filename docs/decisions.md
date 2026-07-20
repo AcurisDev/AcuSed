@@ -77,6 +77,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-067 | ASR 대기 구간 관측성 + Go 런타임 config 분리(관측·설정만, 파이프라인 계약/parity 불변): ①`asr.StageParams.OnStatus` 훅으로 ASR 상태 전이(COLLECTING/PREPROCESSING/PROCESSING/IDLE)를 콘솔 노출 — ASR은 `collect_timeout`(2.5s)+`tail_margin`(0.5s) 동안 **설계상 대기**하는데 그 사이 detect 전이가 없어 콘솔이 죽어 보였다(추론은 6ms로 무관). ②`--log-verbose`로 per-frame `severity_status`/`yamnet_scores` 하트비트. ③`go_port/configs/event_detection.yaml`(Python/src는 수정 금지 SSoT라 사본) — `human_speech` onset 0.35→0.60·active 0.55→0.75 | Accepted |
 | GD-068 | 파일 리플레이 캡처 적응 경로 정합 + 리샘플러 품질 스펙(GD-019 supersede): ①`NewFileSourceFromWAV`가 sr≠16k를 에러가 아니라 **라이브와 동일한 `audio.Adapter`**로 적응(16k 입력은 `ident` 바이트 동일 유지). ②`ResampleTaps` 기본 **32→128**(실측: 10kHz 앨리어싱 -21.9→-119.9dB, 7kHz 통과대역 -2.5dB→-0.02%; 비용 RTF 0.003). ③리샘플러 parity를 **"torchaudio 샘플 재현"이 아니라 "절대 스톱밴드 스펙 + 느슨한 교차검증"**으로 정의 | Accepted |
 | GD-069 | 리플레이 기반 튜닝·회귀 하네스 `acu-sed-eval`(P1): 판정 로직은 `internal/eval` 순수 패키지(tag·모델·클립 없이 테스트) + cmd는 `app.Run` 재사용하는 **오프라인 소비자**. ①기준선을 **"추측한 도메인 기대"가 아니라 "실측 후 고정"**으로 정의 — FAIL 시 엔진/기대치 중 무엇이 틀렸는지 구분 가능하게. ②분포 수집은 `yamnet_scores`(상위 8개)가 아니라 **모델 데코레이터로 전체 class_scores** 관측(저점수 클래스 유실 방지). ③**P5(aggregate_groups, 016) 착수 권고** — 실측상 비명 1건이 3~6 카테고리 동시 점화로 aggregate 7~9.4(EMERGENCY 임계 3.0) | Accepted |
+| GD-070 | 상관 카테고리 그룹 `aggregate_groups`(P5, Go 확장): 한 사건이 상관 카테고리 여러 개를 동시 점화해 aggregate가 과도 상승하는 것을 제어. **미선언 시 기존 SUM과 비트 동일**(골든 12종이 증명). mode `max`(+`secondary_weight`)와 `residual_max`. ①순수 MAX는 **과교정**이라 동반 증거 계수 0.25 도입(설계 의도는 동반 증거를 요구하는 것이지 무시하는 게 아니다). ②`loud_unknown`은 latch 아티팩트가 아니라 **대수적 항등식**(raw 합이 정확히 1.0000) → `residual_max`. ③soft/nonsoft 판정은 **억제 이전** 기여로(WARNING 캡 오작동 방지) | Accepted |
 
 ---
 
@@ -609,3 +610,49 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
   `scream_3`이 §P5가 예측한 시나리오 그대로다: **비명 1건이 상관 카테고리 3개를 동시 ACTIVE로 점화**해 1.44s에 WARNING, 1.92s에 EMERGENCY를 관통한다. Review §1.2가 기록한 설계 의도("단독 2.8 < EMERGENCY 3.0이라 반복/동반 증거를 요구")가 **상관 카테고리 SUM으로 우회되고 있다**.
   - 다만 **레벨 자체는 EMERGENCY가 맞는 케이스**라(비명은 실제 응급) 이 실측만으로 "오탐"이라 단정하지 않는다. 문제는 **마진 소실**이다 — 임계 3.0 대비 7~9는 어떤 임계값 조정도 무의미하게 만든다. → **016 착수를 권고**하되, 그룹 MAX 도입 시 `loud_unknown`(level_residual, 거의 전 클립에서 점화)을 그룹에 넣을지부터 정해야 한다.
 - 근거: 실측(12클립 × ORT 1.22.2 waveform ONNX), `go_port/testdata/eval/seed_clips.yaml`, [Review_Improve.md](Review_Improve.md) §2 P1·P5·P6, [GD-043](decisions.md)·[GD-066](decisions.md)·[GD-068](decisions.md).
+
+## GD-070 — 상관 카테고리 그룹 `aggregate_groups`
+- **Accepted.** [Review_Improve.md](Review_Improve.md) §2 **P5** 구현. [GD-069](decisions.md)(013 하네스) 실측이 착수 조건을 충족시켰다. **detect 코어를 건드리는 첫 슬라이스**라 parity 보존이 최우선 제약이었다.
+- **문제 정의**: "레벨이 틀렸다"가 아니라 **마진 소실**이다. EMERGENCY 임계 3.0인데 실측 aggregate가 6.1~9.4면 어떤 임계값 조정도 무의미해지고, Review §1.2의 설계 의도("단독 2.8 < 3.0이라 **반복/동반 증거를 요구**")가 상관 카테고리 SUM으로 우회된다.
+
+- **(A) 스키마**(Go 확장 — Python 원본에 없다, Go 정본 YAML만):
+  ```yaml
+  aggregate_groups:
+    - name: human_distress
+      mode: max                 # 그룹 내 최대 + secondary_weight × (나머지 합)
+      secondary_weight: 0.25
+      categories: [human_scream_shout, human_crying_wailing, human_pain_groan, children_emergency]
+    - name: unexplained_loudness
+      mode: residual_max        # 그룹 밖 최대를 넘을 때만 반영
+      categories: [loud_unknown]
+  ```
+  로더는 **로드 시점에 검증**한다(알 수 없는 mode/카테고리, 중복 선언, `secondary_weight` 범위, mode=max 외 secondary 금지). 잘못된 그룹은 **조용히 점수를 억제**해 "왜 EMERGENCY가 안 뜨지"로 나타나므로 런타임에 무시하면 안 된다. 반면 코드로 직접 구성한 config의 알 수 없는 카테고리는 조용히 건너뛴다(패닉 금지).
+
+- **(B) ★그룹 미선언 시 비트 동일 보장 방식★**: `computeAggregateScore`는 기여 계산과 **누산 순서**(카테고리 정의 순서 = 부동소수 순서 = Python)를 그대로 두고, 억제 단계만 `len(d.groups) > 0`일 때 끼워넣는다. 기여를 슬라이스에 담았다가 같은 순서로 더하는 것은 float64 연산 시퀀스가 동일하므로 비트 동일이다. **detect 골든 12종 green이 그 증명**이며, 하위호환(기존 YAML 그대로 유효)은 협상 대상이 아니었다.
+
+- **(C) ★순수 MAX는 과교정 → `secondary_weight` 0.25★**: Review 스케치대로 순수 MAX를 먼저 구현해 측정했더니 **scream_3이 8.115 → 2.715로 EMERGENCY→WARNING까지 떨어졌다**. 원인은 순수 MAX가 **동반 증거에 0점을 준다**는 것이다 — §1.2의 의도는 동반 증거를 **요구**하는 것이지 **무시**하는 게 아니므로 의도를 반대로 어긴다. 하네스 스윕으로 채택값 결정:
+
+  | w | scream_1 | scream_3 | scream_4 | scream_5 |
+  |---|---|---|---|---|
+  | 0.00 | 3.208 | **2.715 (WARNING)** | 3.887 | 4.893 |
+  | 0.15 | 3.360 | 3.398 | 4.050 | 5.291 |
+  | **0.25** | **3.462** | **3.852** | **4.158** | **5.556** |
+  | 0.50 | 3.717 | 4.989 | 4.428 | 6.219 |
+
+  0.25 = "동반 증거는 1/4만 인정" — 코로보레이션은 살리되 선형 합산은 하지 않는다.
+
+- **(D) ★`loud_unknown` 판단 — latch 아티팩트가 아니라 대수적 항등식★**: 013이 이 판단을 열어둔 채 끝냈고, 프롬프트는 두 가설(latch 아티팩트 / 진짜 동시 증거)을 제시했으나 **실측 결과는 제3의 답**이었다. `cmd/acu-sed-smoke --out` class_event 덤프:
+
+  | 클립 | ts | 알려진 클래스 raw | `__loud_unknown__` raw | 합 |
+  |---|---|---|---|---|
+  | scream_1 | 0.96 | Screaming 0.6079 | 0.3921 | **1.0000** |
+  | scream_1 | 1.92 | Buzzer 0.4966 | 0.5034 | **1.0000** |
+
+  코드가 `weighted[__loud_unknown__] = levelFactor × (1 − maxKnown)`으로 만들기 때문이다 — 잔차는 **알려진 클래스의 여집합**이고, 동시 점화는 독립 증거가 아니라 **항등식**이다. 그대로 SUM하면 하나의 증거를 둘로 쪼개 **이중 계상**한다. 시간적 아티팩트가 아니므로 latch 조정으로는 고칠 수 없다 → **`residual_max`**(이미 설명된 소리면 잔차는 기여하지 않음; **설명되지 않은 큰 소리는 살아남음** — 과교정 방지). `weight 2.3`은 **건드리지 않았다**: 이중 계상이 해소되면 2.3은 "정말 정체불명의 큰 소리"에서만 온전히 실린다(Explosion_1에서 실제로 살아남아 4.488 유지).
+
+- **(E) ★soft_policy 상호작용★**: 그룹 MAX가 비-soft 카테고리를 억제하면 `anyNonsoft`가 false로 뒤집혀 **의도치 않은 WARNING 캡**이 걸린다. → soft/nonsoft 판정은 **억제 이전** 기여로 한다. 그룹은 "점수 인플레이션"을 다루는 장치이지 "점화 여부"를 바꾸는 장치가 아니기 때문이다. 전용 테스트로 고정.
+
+- **(F) 기타**: max 기준은 **최종 contrib**(state rank/weight 아님). 적용 순서는 **max → residual_max**(잔차의 비교 대상은 억제 후 실효 기여여야 한다). 억제는 `computeAggregateScore` 한 곳에만 넣어 `ProcessScores`·`Snapshot` **양 경로**가 자동으로 동일하다.
+
+- **효과(12클립 실측)**: 비명 클립 max_agg **6.1~9.4 → 3.5~5.6**, EMERGENCY 도달 유지. scream_3은 EMERGENCY 도달이 **1.92s → 2.40s로 한 홉 늦춰졌다**(동반 증거 요구가 실제로 작동). glass_3은 EMERGENCY→WARNING(3.719→2.802)으로 **013의 `TODO(tuning)` 항목이 자연 해소**. **민감도 손실**: scream_2 WARNING→ATTENTION(2.034→1.151) — 이전 WARNING은 잔차 이중 계상 덕이라 정당한 탐지가 아니었으므로, 구조 교정을 되돌리는 대신 임계값 튜닝 슬라이스로 넘긴다.
+- 근거: 실측(12클립 × ORT 1.22.2 waveform ONNX), [history/014_aggregate_groups.md](history/014_aggregate_groups.md), [Review_Improve.md](Review_Improve.md) §1.2·§2 P5, [GD-009](decisions.md)·[GD-069](decisions.md).
