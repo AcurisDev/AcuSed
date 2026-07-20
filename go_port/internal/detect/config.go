@@ -124,15 +124,38 @@ type AggregateFsmConfig struct {
 	ScoreInfluence         float64 `json:"score_influence"`
 }
 
+// AggregateGroupMode는 그룹 합산 방식이다.
+const (
+	// GroupModeMax: 그룹 내 **최대 기여만** 반영하고 나머지는 0. 한 사건이 상관 카테고리
+	// 여러 개를 동시 점화할 때의 SUM 인플레이션을 막는다(Review §P5).
+	GroupModeMax = "max"
+	// GroupModeResidualMax: 그룹 밖 최대 기여를 **넘을 때만** 반영한다(넘지 못하면 0).
+	// level_residual 카테고리 전용 — 그 합성 점수는 `levelFactor × (1 − maxKnown)`이라
+	// **알려진 클래스의 여집합**이다. 즉 알려진 탐지와 동시에 점화되는 것은 독립 증거가
+	// 아니라 **대수적 항등식**이고(실측: raw 합이 정확히 1.0000), 그대로 SUM하면 하나의
+	// 증거를 둘로 쪼개 이중 계상한다. "이미 설명된 소리면 잔차는 기여하지 않는다"가 의미다.
+	GroupModeResidualMax = "residual_max"
+)
+
+// AggregateGroupSpec은 상관 카테고리 그룹이다(Go 확장 — Python 원본에 없는 스키마).
+// **선언하지 않으면 기존 SUM 경로가 그대로 돈다**(하위호환·parity 유지).
+type AggregateGroupSpec struct {
+	Name       string   `json:"name"`
+	Mode       string   `json:"mode"`
+	Categories []string `json:"categories"`
+}
+
 // EventDetectionConfig는 최상위 설정이다.
 type EventDetectionConfig struct {
-	Categories              []CategorySpec     `json:"categories"`
-	Aggregate               AggregateFsmConfig `json:"aggregate"`
-	LevelGate               LevelGateConfig    `json:"level_gate"`
-	PollTimeoutS            float64            `json:"poll_timeout_s"`
-	EmitClassEvents         bool               `json:"emit_class_events"`
-	EmitSeverityEvents      bool               `json:"emit_severity_events"`
-	EnableFsmTransitionLogs bool               `json:"enable_fsm_transition_logs"`
+	Categories []CategorySpec     `json:"categories"`
+	Aggregate  AggregateFsmConfig `json:"aggregate"`
+	LevelGate  LevelGateConfig    `json:"level_gate"`
+	// AggregateGroups는 Go 확장(GD-070). 비어 있으면 기존 SUM과 **비트 동일**.
+	AggregateGroups         []AggregateGroupSpec `json:"aggregate_groups,omitempty"`
+	PollTimeoutS            float64              `json:"poll_timeout_s"`
+	EmitClassEvents         bool                 `json:"emit_class_events"`
+	EmitSeverityEvents      bool                 `json:"emit_severity_events"`
+	EnableFsmTransitionLogs bool                 `json:"enable_fsm_transition_logs"`
 }
 
 // ---------------------------------------------------------------------------

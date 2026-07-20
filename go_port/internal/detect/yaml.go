@@ -57,10 +57,17 @@ func ParseConfigYAML(raw []byte) (EventDetectionConfig, error) {
 		aggregate = aggregateFromDict(aggData)
 	}
 
+	// aggregate_groups는 Go 확장(GD-070). 키가 없으면 nil → 기존 SUM 경로 그대로.
+	groups, err := aggregateGroupsFromData(data["aggregate_groups"], categories)
+	if err != nil {
+		return EventDetectionConfig{}, err
+	}
+
 	return EventDetectionConfig{
 		Categories:              categories,
 		Aggregate:               aggregate,
 		LevelGate:               levelGate,
+		AggregateGroups:         groups,
 		PollTimeoutS:            getFloat(data, "poll_timeout_s", 0.5),
 		EmitClassEvents:         getBool(data, "emit_class_events", true),
 		EmitSeverityEvents:      getBool(data, "emit_severity_events", true),
@@ -420,4 +427,57 @@ func maxFloat(a, b float64) float64 {
 		return a
 	}
 	return b
+}
+
+// aggregateGroupsFromData는 `aggregate_groups`를 파싱·검증한다(Go 확장, GD-070).
+//
+// 검증을 로더에서 강하게 하는 이유: 잘못 선언된 그룹은 **조용히 점수를 억제**해
+// "왜 EMERGENCY가 안 뜨지"로 나타난다. 런타임에 무시하지 말고 로드 시점에 거부한다.
+func aggregateGroupsFromData(v interface{}, categories []CategorySpec) ([]AggregateGroupSpec, error) {
+	items := asSlice(v)
+	if len(items) == 0 {
+		return nil, nil
+	}
+	known := make(map[string]bool, len(categories))
+	for _, c := range categories {
+		known[c.Name] = true
+	}
+	seen := map[string]string{} // 카테고리 → 이미 속한 그룹
+	var out []AggregateGroupSpec
+	for i, it := range items {
+		gd := asMap(it)
+		name, _ := gd["name"].(string)
+		if name == "" {
+			return nil, fmt.Errorf("detect: aggregate_groups[%d]: 'name'이 필요하다", i)
+		}
+		mode, _ := gd["mode"].(string)
+		if mode == "" {
+			mode = GroupModeMax
+		}
+		if mode != GroupModeMax && mode != GroupModeResidualMax {
+			return nil, fmt.Errorf("detect: aggregate_groups[%q]: 알 수 없는 mode %q (%s|%s)",
+				name, mode, GroupModeMax, GroupModeResidualMax)
+		}
+		catsRaw := asSlice(gd["categories"])
+		if len(catsRaw) == 0 {
+			return nil, fmt.Errorf("detect: aggregate_groups[%q]: 'categories'가 비었다", name)
+		}
+		var cats []string
+		for _, cv := range catsRaw {
+			cn, _ := cv.(string)
+			if cn == "" {
+				return nil, fmt.Errorf("detect: aggregate_groups[%q]: 빈 카테고리 이름", name)
+			}
+			if !known[cn] {
+				return nil, fmt.Errorf("detect: aggregate_groups[%q]: 카테고리 %q가 config에 없다", name, cn)
+			}
+			if g, dup := seen[cn]; dup {
+				return nil, fmt.Errorf("detect: 카테고리 %q가 그룹 %q와 %q에 중복 선언됐다", cn, g, name)
+			}
+			seen[cn] = name
+			cats = append(cats, cn)
+		}
+		out = append(out, AggregateGroupSpec{Name: name, Mode: mode, Categories: cats})
+	}
+	return out, nil
 }

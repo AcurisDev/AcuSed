@@ -350,6 +350,17 @@ type Detector struct {
 	levelResidualLabels map[string]bool
 	agg                 *aggregateFsm
 	firstCall           bool
+	// groups는 aggregate_groups를 **카테고리 인덱스로 미리 해석**해 둔 것이다(GD-070).
+	// 비어 있으면 computeAggregateScore가 억제 단계를 통째로 건너뛴다 → 기존과 비트 동일.
+	groups []aggregateGroup
+}
+
+// aggregateGroup은 해석된 그룹이다(이름 조회를 매 스텝 하지 않도록 인덱스로 고정).
+type aggregateGroup struct {
+	name   string
+	mode   string
+	idx    []int  // 그룹 소속 카테고리의 d.cats 인덱스
+	member []bool // len(d.cats): 소속 여부(residual_max의 "그룹 밖" 판정용)
 }
 
 // NewDetector는 config로 detector를 만든다.
@@ -386,6 +397,28 @@ func NewDetector(cfg EventDetectionConfig) *Detector {
 		}
 	}
 	d.agg = newAggregateFsm(cfg.Aggregate)
+
+	// aggregate_groups 해석(GD-070). 로더가 이미 검증했지만, 코드로 직접 구성한 config도
+	// 있으므로 여기서는 **알 수 없는 카테고리를 조용히 건너뛴다**(패닉 금지).
+	idxByCat := make(map[string]int, len(d.cats))
+	for i, c := range d.cats {
+		idxByCat[c.spec.Name] = i
+	}
+	for _, g := range cfg.AggregateGroups {
+		ag := aggregateGroup{name: g.Name, mode: g.Mode, member: make([]bool, len(d.cats))}
+		if ag.mode == "" {
+			ag.mode = GroupModeMax
+		}
+		for _, cn := range g.Categories {
+			if i, ok := idxByCat[cn]; ok {
+				ag.idx = append(ag.idx, i)
+				ag.member[i] = true
+			}
+		}
+		if len(ag.idx) > 0 {
+			d.groups = append(d.groups, ag)
+		}
+	}
 	return d
 }
 
@@ -530,15 +563,18 @@ func (d *Detector) computeBest() (map[string]ClassState, map[string]*classFsm) {
 }
 
 // computeAggregateScore는 카테고리 순서로 기여를 SUM한다(부동소수 순서 = Python).
+//
+// **그룹 미선언(기본) 시 기존과 비트 동일하다**(GD-070): 기여 계산과 누산 순서가 그대로이고,
+// 억제 단계는 `len(d.groups) > 0`일 때만 들어간다. detect 골든 12종이 그 증명이다.
 func (d *Detector) computeAggregateScore(
 	bestState map[string]ClassState,
 	bestFsm map[string]*classFsm,
 	repeatCats map[string]bool,
 ) float64 {
 	scoreInfluence := d.cfg.Aggregate.ScoreInfluence
-	aggScore := 0.0
+	contribs := make([]float64, len(d.cats))
 	anySoft, anyNonsoft := false, false
-	for _, c := range d.cats {
+	for i, c := range d.cats {
 		bs := bestState[c.spec.Name]
 		spec := c.spec
 		mult := stateMultiplier[bs]
@@ -561,7 +597,10 @@ func (d *Detector) computeAggregateScore(
 			}
 		}
 		contrib := spec.SeverityWeight * mult * scoreFactor * escMult
-		aggScore += contrib
+		contribs[i] = contrib
+		// **soft/nonsoft는 억제 이전 기여로 판정한다**(GD-070). 그룹은 "점수 인플레이션"을
+		// 다루는 장치이지 "점화 여부"를 바꾸는 장치가 아니다. 억제된 비-soft 카테고리를
+		// 안 센다면 anyNonsoft가 false로 뒤집혀 **의도치 않은 WARNING 캡**이 걸린다.
 		if contrib > 0.0 {
 			if spec.SoftPolicy.NoConfirmAlone {
 				anySoft = true
@@ -570,10 +609,62 @@ func (d *Detector) computeAggregateScore(
 			}
 		}
 	}
+
+	// 그룹 억제(선언 시에만). 미선언이면 이 블록 자체를 건너뛰어 기존 경로와 동일하다.
+	if len(d.groups) > 0 {
+		d.applyGroupSuppression(contribs)
+	}
+
+	// 누산 순서 = 카테고리 정의 순서(부동소수 순서 = Python).
+	aggScore := 0.0
+	for _, v := range contribs {
+		aggScore += v
+	}
 	if anySoft && !anyNonsoft {
 		aggScore = math.Min(aggScore, d.cfg.Aggregate.WarningThreshold-1e-6)
 	}
 	return aggScore
+}
+
+// applyGroupSuppression은 그룹 규칙에 따라 contribs를 제자리 억제한다(GD-070).
+//
+// 적용 순서: **max 그룹 먼저, 그다음 residual_max**. residual은 "이미 설명된 소리면 기여하지
+// 않는다"는 의미이므로, 비교 대상은 억제 후의 **실효 기여**여야 한다(max 그룹이 눌러놓은
+// 중복분까지 근거로 삼으면 잔차가 부당하게 억제된다).
+func (d *Detector) applyGroupSuppression(contribs []float64) {
+	for _, g := range d.groups {
+		if g.mode != GroupModeMax {
+			continue
+		}
+		best, bestIdx := 0.0, -1
+		for _, i := range g.idx {
+			if contribs[i] > best {
+				best, bestIdx = contribs[i], i
+			}
+		}
+		for _, i := range g.idx {
+			if i != bestIdx {
+				contribs[i] = 0.0
+			}
+		}
+	}
+	for _, g := range d.groups {
+		if g.mode != GroupModeResidualMax {
+			continue
+		}
+		// 그룹 **밖** 최대 기여.
+		outsideMax := 0.0
+		for i, v := range contribs {
+			if !g.member[i] && v > outsideMax {
+				outsideMax = v
+			}
+		}
+		for _, i := range g.idx {
+			if contribs[i] <= outsideMax {
+				contribs[i] = 0.0 // 이미 알려진 탐지가 더 강하다 → 잔차는 중복 계상
+			}
+		}
+	}
 }
 
 // Snapshot은 현재 상태 스냅샷을 반환한다(대응: get_snapshot). 스텝을 진행하지 않는다.
