@@ -28,6 +28,9 @@ type Observed struct {
 	MaxAggregate    float64
 	ClassEvents     int
 	SeverityChanges int
+	// SegmentCmds는 Speech FSM이 확정해 실제로 추출·저장·알림된 세그먼트 수다(015).
+	// `enable_speech_fsm`이 꺼진 클립에서는 항상 0이다.
+	SegmentCmds int
 
 	// Categories는 한 번이라도 비-IDLE로 점화된 카테고리(정렬).
 	Categories []string
@@ -122,9 +125,11 @@ func (r *Recorder) note(ts float64, level string, agg float64, active map[string
 	r.obs.Trajectory = append(r.obs.Trajectory, pt)
 }
 
-// Finish는 관측을 마감해 Observed를 반환한다(windows = detect 처리 프레임 수).
-func (r *Recorder) Finish(windows int) Observed {
+// Finish는 관측을 마감해 Observed를 반환한다(windows = detect 처리 프레임 수,
+// segmentCmds = 추출·저장된 speech 세그먼트 수).
+func (r *Recorder) Finish(windows, segmentCmds int) Observed {
 	r.obs.Windows = windows
+	r.obs.SegmentCmds = segmentCmds
 	r.obs.Categories = sortedKeys(r.categories)
 	r.obs.Labels = sortedKeys(r.labels)
 	sort.Slice(r.obs.Trajectory, func(i, j int) bool {
@@ -175,6 +180,12 @@ func Judge(e Expect, o Observed) []string {
 	}
 	if e.MaxAggregate != nil && o.MaxAggregate > *e.MaxAggregate {
 		fails = append(fails, fmt.Sprintf("max_aggregate=%.3f > 최대 %.3f", o.MaxAggregate, *e.MaxAggregate))
+	}
+	if e.MinSegmentCmds != nil && o.SegmentCmds < *e.MinSegmentCmds {
+		fails = append(fails, fmt.Sprintf("segment_cmds=%d < 최소 %d", o.SegmentCmds, *e.MinSegmentCmds))
+	}
+	if e.MaxSegmentCmds != nil && o.SegmentCmds > *e.MaxSegmentCmds {
+		fails = append(fails, fmt.Sprintf("segment_cmds=%d > 최대 %d", o.SegmentCmds, *e.MaxSegmentCmds))
 	}
 	return fails
 }

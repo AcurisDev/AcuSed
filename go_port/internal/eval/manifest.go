@@ -35,6 +35,15 @@ type Expect struct {
 	// MinAggregate/MaxAggregate는 aggregate 점수 **최댓값**의 허용 범위다.
 	MinAggregate *float64 `yaml:"min_aggregate,omitempty"`
 	MaxAggregate *float64 `yaml:"max_aggregate,omitempty"`
+	// MinSegmentCmds/MaxSegmentCmds는 Speech FSM이 **확정한 세그먼트 수**다(015).
+	// `enable_speech_fsm: true`인 클립에서만 의미가 있다.
+	//
+	// **왜 detect 이벤트와 별개인가**: detect human_speech는 `max(EMA, peak_hold)`를 0.60과
+	// 비교해 "음성이 났다"를 알리고(이벤트/severity/ASR 트리거), Speech FSM은 **EMA만**을
+	// 0.35와 비교해 발화의 시작·끝 **경계**를 정한다(컷팅). 보는 신호도 임계값도 다르므로
+	// 한쪽이 잡혔다고 다른 쪽이 잡히지 않는다 — 두 층을 따로 고정해야 회귀가 잡힌다.
+	MinSegmentCmds *int `yaml:"min_segment_cmds,omitempty"`
+	MaxSegmentCmds *int `yaml:"max_segment_cmds,omitempty"`
 }
 
 // Clip은 매니페스트의 한 항목이다.
@@ -42,8 +51,15 @@ type Clip struct {
 	Wav string `yaml:"wav"`
 	// Note는 사람용 메모(판정에 쓰이지 않는다). 기준선과 도메인 기대가 어긋나는 항목에
 	// `TODO(tuning):`를 남기는 자리다.
-	Note   string `yaml:"note,omitempty"`
-	Expect Expect `yaml:"expect"`
+	Note string `yaml:"note,omitempty"`
+	// EnableSpeechFsm은 이 클립에서 Speech FSM 스테이지를 함께 돌린다(기본 off, 015).
+	//
+	// **왜 전역이 아니라 클립별 opt-in인가**: Speech FSM을 켜면 sed_score가 raw 큐 + tee로
+	// fan-out된다(GD-029). detect 소비 경로는 불변이지만 큐/goroutine이 하나 늘어 드롭
+	// 거동이 이론적으로 달라질 수 있다. 기존 12클립 기준선(013)을 **건드리지 않기 위해**
+	// 발화 클립에서만 켠다.
+	EnableSpeechFsm bool   `yaml:"enable_speech_fsm,omitempty"`
+	Expect          Expect `yaml:"expect"`
 }
 
 // Manifest는 클립 목록 + 평가 설정이다.

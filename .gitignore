@@ -28,6 +28,11 @@ Python/src/models/*.npz
 # 임시 녹음 파일 (334개 .wav)
 Python/src/temp_record/
 
+# 합성 발화 평가 클립 (tools/eval/gen_speech_clips.py 생성물).
+# 소재인 temp_record가 미추적이라 파생물도 커밋하지 않는다 — 매니페스트·생성기만 커밋하고,
+# 클립이 없으면 acu-sed-eval이 SKIP한다.
+go_port/testdata/eval/clips/
+
 # 로컬 개발 헬퍼 (개인 절대경로 포함 → 미추적)
 /acu-run.sh
 /test_16k_smoke.wav

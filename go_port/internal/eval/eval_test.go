@@ -143,7 +143,7 @@ func TestRecorderFoldsEvents(t *testing.T) {
 	r.OnEvent(msg.SeverityChange{Base: msg.Base{StreamTs: 1.44}, NewLevel: "WARNING", AggregateScore: 2.4})
 	r.OnEvent(msg.SeverityChange{Base: msg.Base{StreamTs: 2.88}, NewLevel: "ATTENTION", AggregateScore: 1.1})
 
-	o := r.Finish(6)
+	o := r.Finish(6, 0)
 	if o.Windows != 6 || o.ClassEvents != 3 || o.SeverityChanges != 2 {
 		t.Fatalf("카운트 오류: %+v", o)
 	}
@@ -174,7 +174,7 @@ func TestRecorderDedupesTrajectoryByTimestamp(t *testing.T) {
 		ActiveCategories: map[string]string{"a": "ACTIVE"}})
 	r.OnEvent(msg.SeverityStatus{Base: msg.Base{StreamTs: 1.92}, Level: "WARNING", AggregateScore: 2.6,
 		ActiveCategories: map[string]string{"a": "ACTIVE"}})
-	o := r.Finish(2)
+	o := r.Finish(2, 0)
 	if len(o.Trajectory) != 2 {
 		t.Fatalf("궤적 길이 = %d, want 2 (같은 ts 중복 제거)", len(o.Trajectory))
 	}
@@ -418,5 +418,54 @@ func TestManifestRoundTrip(t *testing.T) {
 	}
 	if back.Clips[0].Expect.MaxSeverity != "ATTENTION" || *back.Clips[0].Expect.MinClassEvents != 2 {
 		t.Fatalf("왕복 불일치: %+v", back.Clips[0].Expect)
+	}
+}
+
+// ---- 세그먼트 수 판정(015) ----
+
+// Speech FSM 층은 detect 이벤트와 **다른 신호**를 본다(detect: max(EMA,peak) vs 0.60,
+// speech FSM: EMA vs 0.35). 한쪽이 잡혔다고 다른 쪽이 잡히지 않으므로 따로 고정해야 한다.
+func TestJudgeSegmentCmds(t *testing.T) {
+	obs := Observed{SegmentCmds: 2}
+	if f := Judge(Expect{MinSegmentCmds: intp(2), MaxSegmentCmds: intp(2)}, obs); len(f) != 0 {
+		t.Fatalf("정확값 일치는 PASS여야 한다: %v", f)
+	}
+	// 미탐(세그먼트가 줄어듦)
+	if f := Judge(Expect{MinSegmentCmds: intp(3)}, obs); len(f) != 1 {
+		t.Fatalf("min 위반을 잡아야 한다: %v", f)
+	}
+	// 과분절(세그먼트가 늘어남) — min만 고정하면 놓치는 회귀다.
+	if f := Judge(Expect{MaxSegmentCmds: intp(1)}, obs); len(f) != 1 {
+		t.Fatalf("max 위반을 잡아야 한다: %v", f)
+	}
+	// 미지정이면 판정하지 않는다.
+	if f := Judge(Expect{}, obs); len(f) != 0 {
+		t.Fatalf("미지정은 판정 없음: %v", f)
+	}
+	// "0개여야 한다"(무음 클립)를 표현할 수 있어야 한다 — 포인터 사용의 근거.
+	if f := Judge(Expect{MaxSegmentCmds: intp(0)}, Observed{SegmentCmds: 1}); len(f) != 1 {
+		t.Fatalf("0 고정 위반을 잡아야 한다: %v", f)
+	}
+}
+
+// enable_speech_fsm은 클립별 opt-in이다(기존 12클립 기준선을 건드리지 않기 위해).
+func TestParseManifestSpeechFsmOptIn(t *testing.T) {
+	m, err := ParseManifest([]byte(`
+clips:
+  - wav: a.wav
+  - wav: b.wav
+    enable_speech_fsm: true
+    expect:
+      min_segment_cmds: 1
+      max_segment_cmds: 1
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Clips[0].EnableSpeechFsm {
+		t.Fatal("기본은 off여야 한다")
+	}
+	if !m.Clips[1].EnableSpeechFsm || *m.Clips[1].Expect.MinSegmentCmds != 1 {
+		t.Fatalf("opt-in 파싱 실패: %+v", m.Clips[1])
 	}
 }
