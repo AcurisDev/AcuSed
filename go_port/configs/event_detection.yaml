@@ -3754,10 +3754,13 @@ asr:
   trigger_category: human_speech   # 이 카테고리의 class_event가 ASR을 트리거
   max_audio_seconds: 2.5
   lookback_seconds: 1.5            # window(0.96) + onset_hold(0.48) + margin
-  tail_margin_seconds: 0.5         # hop(0.48s) 1회분
+  tail_margin_seconds: 0.25        # 0.5→0.25 (2026-07-22 실기: 연속 발화 인식 간격 단축)
   min_segment_seconds: 0.5         # 이보다 짧은 구간은 스킵
-  collect_timeout_seconds: 2.5     # wall clock
-  cooldown_seconds: 1.0            # wall clock
+  collect_timeout_seconds: 1.2     # 2.5→1.2 (연속 발화 중 DECAY가 안 와 timeout을 꽉 채우던 것을 단축)
+  cooldown_seconds: 0.3            # 1.0→0.3 (결과 사이 공백 축소)
+  # ↑ 결과 간격 ≈ cooldown+collect+tail ≈ 0.3+1.2+0.25 ≈ 1.75s (기존 ~4s).
+  #   트레이드오프: 인식 단위가 짧아지고(~1.2s+lookback) 빈도·CPU 증가. lookback(1.5)>cooldown(0.3)이라
+  #   재진입이 공백을 되돌려 읽어 커버리지 갭 없음(중복은 KWS 분류라 무해). 실기 판단 후 필요 시 재조정.
   poll_timeout_seconds: 0.1
   preprocess:
     normalize_peak: false
