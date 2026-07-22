@@ -38,8 +38,17 @@
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
-> **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응)·P1(튜닝 하네스, P6 흡수)·P5(상관 그룹)·P2+P3(speech/asr YAML 외부화) 완료.** 남은 것은 P4 class_defaults(016, **조건부** — 전역 defaults가 이미 있어 실제 중복 실측 후 판단) + **튜닝 슬라이스**(014의 scream_2 민감도·loud_unknown weight, 015의 speech FSM 미탐).
+> **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응)·P1(튜닝 하네스, P6 흡수)·P5(상관 그룹)·P2+P3(speech/asr YAML 외부화) 완료 + 016 품질 슬라이스(speech 미탐·ASR 재트리거) 완료.** 남은 것은 P4 class_defaults(**조건부** — 전역 defaults가 이미 있어 실제 중복 실측 후 판단)와 014가 남긴 튜닝(scream_2 민감도·loud_unknown weight).
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+
+---
+
+## 2026-07-22 — speech 경로 품질 결함 2종 (weak_cut 튜닝 + ASR 재트리거)
+
+- **상태**: ✅ · **상세**: [history/016_speech_quality.md](history/016_speech_quality.md)
+- **한 줄**: 도구가 완비된 뒤의 **첫 품질 슬라이스**. ①015가 0으로 잠가둔 `speech_weak_cut`(detect는 잡는데 FSM은 못 자름)을 **`ema_alpha` 0.25→0.35**로 해소 — 근본 원인은 임계값이 아니라 **EMA가 짧은 발화 안에서 enter까지 못 올라오는 것**이었다(2차원 그리드 18조합 + 시드 12클립 오탐 검사 근거). ②`TriggerActive` 배선으로 **연속 발화 재트리거 갭**(GD-051) 해소 — asr_results 1→≥2.
+- **★설계 판단**: `candidate_hold` 2→1로도 ①이 풀리지만 **지속성 요구를 없애는** 것이라 미채택. ②는 단일 bool이 아닌 **라벨별 집합**으로 추적(Python `is_category_active` 대응 — 단일 bool이면 같은 카테고리 다른 라벨의 IDLE이 활성을 거짓으로 끈다).
+- **결정**: [GD-072](decisions.md) — 튜닝 근거·탐색 방법(sweep 도구 대신 1회성 2차원 스크립트)·배선 위치·검증 3층.
 
 ---
 

@@ -79,6 +79,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-069 | 리플레이 기반 튜닝·회귀 하네스 `acu-sed-eval`(P1): 판정 로직은 `internal/eval` 순수 패키지(tag·모델·클립 없이 테스트) + cmd는 `app.Run` 재사용하는 **오프라인 소비자**. ①기준선을 **"추측한 도메인 기대"가 아니라 "실측 후 고정"**으로 정의 — FAIL 시 엔진/기대치 중 무엇이 틀렸는지 구분 가능하게. ②분포 수집은 `yamnet_scores`(상위 8개)가 아니라 **모델 데코레이터로 전체 class_scores** 관측(저점수 클래스 유실 방지). ③**P5(aggregate_groups, 016) 착수 권고** — 실측상 비명 1건이 3~6 카테고리 동시 점화로 aggregate 7~9.4(EMERGENCY 임계 3.0) | Accepted |
 | GD-070 | 상관 카테고리 그룹 `aggregate_groups`(P5, Go 확장): 한 사건이 상관 카테고리 여러 개를 동시 점화해 aggregate가 과도 상승하는 것을 제어. **미선언 시 기존 SUM과 비트 동일**(골든 12종이 증명). mode `max`(+`secondary_weight`)와 `residual_max`. ①순수 MAX는 **과교정**이라 동반 증거 계수 0.25 도입(설계 의도는 동반 증거를 요구하는 것이지 무시하는 게 아니다). ②`loud_unknown`은 latch 아티팩트가 아니라 **대수적 항등식**(raw 합이 정확히 1.0000) → `residual_max`. ③soft/nonsoft 판정은 **억제 이전** 기여로(WARNING 캡 오작동 방지) | Accepted |
 | GD-071 | Speech/ASR 설정 YAML 외부화 + 발화 기준선(P2+P3, Go 확장): 운영 YAML에 `speech_fsm:`/`asr:` 섹션 추가, 로더는 **소비자 패키지**(`speech.LoadFromYAML`/`asr.LoadFromYAML`) — 공용 `internal/config`는 speech·asr가 이미 그걸 import해 **순환이라 불가능**. 섹션 없으면 Default 그대로(동등성 테스트로 증명). 부분 지정은 **키 존재 검사**라 "0 명시"와 "미지정"이 구분된다. ★P2 재정의: detect(0.60/0.75)와 speech_fsm(0.35/0.20)은 "같은 값의 이원화"가 아니라 **서로 다른 신호**를 본다 — detect는 `max(EMA, peak_hold)`, speech FSM은 **EMA만**. ★실측 발견: detect가 잡는 발화의 **10건 중 1건**을 speech FSM이 못 자른다(candidate_hold 미충족) → 기준선 `speech_weak_cut`으로 고정 | Accepted |
+| GD-072 | speech 경로 품질 결함 2종 해소(설정 튜닝 + 기존 훅 배선, 코어/parity 불변): ①**`speech_fsm.ema_alpha` 0.25→0.35** — 015가 0으로 잠가둔 `speech_weak_cut`(detect는 잡는데 FSM은 못 자름) 해소. 근본 원인은 임계값이 아니라 **EMA가 짧은 발화 안에서 enter까지 못 올라오는 것**. 2차원 그리드 18조합 실측: α≥0.35면 enter/hold 어느 조합에서도 해소, `candidate_hold` 2→1로도 되지만 **지속성 요구를 없애는** 것이라 미채택. 시드 12클립 오탐 0. ②**`TriggerActive` 배선**(app 레벨 관찰, detect 코어 불변) — 연속 발화 시 재진입 경로가 죽어 첫 결과 후 ASR이 멈추던 갭. **라벨별 집합**으로 추적(Python `is_category_active` = 카테고리 안 어느 한 클래스라도 ONSET/ACTIVE) | Accepted |
 
 ---
 
@@ -678,3 +679,24 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 - **(G) ASR은 기준선에서 제외**: `collect_timeout`/`cooldown`이 **wall clock**(monotonic, Python `time.monotonic()` parity)이라 즉시 끝나는 파일 리플레이에서 재현성이 없다. `enable_speech_fsm`은 **클립별 opt-in** — 켜면 sed_score가 tee로 fan-out되므로(GD-029) 기존 12클립 기준선을 건드리지 않기 위함.
 - 근거: 실측(소재 10개 개별 검사 + 12클립 전후 대조), [history/015_runtime_yaml.md](history/015_runtime_yaml.md), [Review_Improve.md](Review_Improve.md) §2 P2+P3, [GD-029](decisions.md)·[GD-031](decisions.md)·[GD-067](decisions.md)·[GD-069](decisions.md).
+
+## GD-072 — speech 경로 품질 결함 2종 해소(weak_cut 튜닝 + ASR 재트리거 배선)
+- **Accepted.** 실측으로 확인·잠금돼 있던 동작 결함 2건을 해소한다. 015까지로 도구가 완비돼(YAML 런타임 설정 + eval 하네스) **재빌드 없이 튜닝하고 전후를 기준선으로 증명**할 수 있게 된 뒤의 첫 품질 슬라이스다. detect 코어·parity·골든 불변, speech FSM **코드도 불변**(설정만).
+
+### ① `speech_weak_cut` 미탐 해소 — `ema_alpha` 0.25 → 0.35
+
+- **문제(015에서 잠금)**: detect가 발화로 잡는 **10건 중 1건**에서 Speech FSM이 세그먼트를 만들지 못했다. detect는 `max(EMA, peak_hold)` vs onset 0.60, FSM은 **EMA만** vs enter 0.35 + `candidate_hold_steps=2`라 신호가 다르다.
+- **근본 원인은 임계값이 아니라 EMA 속도였다**: α=0.25에서 짧은 발화의 EMA 궤적이 `0.40 → 0.30 → 0.225 → 0.169`로, enter를 넘은 직후 hold 2스텝을 채우기 전에 떨어져 `CANDIDATE→IDLE`로 되돌아간다.
+- **탐색 방법**: `acu-sed-eval sweep`은 detect 카테고리 파라미터 전용 + 1차원이라 쓸 수 없었다. 이번 결함은 두 파라미터를 함께 움직여야 풀리므로 **1회성 2차원 스크립트**(`tools/eval/sweep_speech.py`, 18조합)로 탐색하고 결과표를 [history/016](history/016_speech_quality.md)에 남겼다. speech 파라미터는 4개뿐이고 자주 건드리지 않아 sweep 도구를 2차원으로 키우는 것은 과설계로 판단.
+- **채택 근거**: ①α≥0.35면 enter/hold **어느 조합에서도** 해소된다(경계에 걸쳐 있지 않다) ②`candidate_hold` 2→1로도 해소되지만 **1프레임 초과만으로 확정**돼 순간 잡음에 취약해진다 — hold는 그걸 막으라고 있는 파라미터라 미채택 ③시드 12클립에 speech FSM을 켜고 확인한 오탐 검사에서 폭발·유리 **전 조합 0** ④세그먼트 경계 개선(2번 세그먼트 시작 11.50→11.02로 발화에 근접, 꼬리 무음 단축).
+- **기준선**: 시드 12클립 **불변**(PASS 12), 발화 기준선은 `speech_weak_cut` 0→1만 변경(diff 리뷰 후 재생성). 다시 0이 되면 회귀다.
+
+### ② ASR 연속 발화 재트리거 — `TriggerActive` 배선
+
+- **문제**: detect는 class_event를 **상태 전이에만** 발행한다. 연속 발화 중에는 시작의 ONSET/ACTIVE 이후 새 트리거가 오지 않으므로, `TriggerActive`가 nil이면 쿨다운 후 큐가 빈 시점에 ASR이 "음성이 끝났다"고 보고 IDLE로 남는다(재진입 경로가 `asr/stage.go`에 이미 있지만 훅이 없어 죽어 있었다, GD-051). 실측: 연속 3발화에서 `asr_result=1`, 구간도 `[0.90,13.44]`로 잡혀 `max_audio` 2.5s만 처리되고 **나머지 10초분 발화가 버려진다**.
+- **배선 위치 — app 레벨 관찰**: `event_output`이 이미 `collectEvent`로 흐르므로 **관찰만** 추가한다. detect 코어·큐 계약·소비자 수가 전부 불변이다. 대안(Detector 스냅샷 API)은 parity 경로의 표면을 넓힌다.
+- **★단일 bool이 아니라 라벨별 집합**: Python `is_category_active`는 "그 카테고리의 **어느 한 클래스라도** ONSET/ACTIVE"다(`event_detection.py:826`). 한 카테고리에 여러 클래스가 있으므로(human_speech = Speech/Conversation/…) 단일 bool로 마지막 이벤트만 반영하면 `Speech:ACTIVE` 뒤의 `Conversation:IDLE`이 활성을 **거짓으로 꺼버린다**. 전용 테스트로 고정.
+- **EnableAsr일 때만** 추적기를 만들고 훅을 주입한다 — off면 오늘과 동일(Python도 `get_trigger_active=None`이면 동일).
+- **검증 3층(전부 결정적·tag-free)**: 추적기 단위 3종 / `asr.RunStage` 재진입(Clock 주입: nil→1건, 훅→2건 이상, false→1건) / `app.Run` end-to-end(카테고리를 ACTIVE로 유지 → `asr_results>=2`; **배선을 빼면 1로 FAIL**하는 것을 확인해 회귀 검출력 확보).
+- **왜 하네스 기준선에 못 넣는가**: 파일 리플레이를 빠르게 돌리면 오디오 소진 후 detect가 IDLE로 내려가 **재진입 조건 자체가 사라진다**(smoke 실측은 수정 후에도 1). ASR은 wall clock 의존이라 애초에 기준선에서 제외돼 있다(GD-071 (G)). → end-to-end 증명은 점수를 유지하는 합성 모델로 만들었다.
+- 근거: 2차원 스윕 18조합 + 오탐 검사 12클립 + 전후 기준선, [history/016_speech_quality.md](history/016_speech_quality.md), [GD-031](decisions.md)·[GD-051](decisions.md)·[GD-069](decisions.md)·[GD-071](decisions.md).
