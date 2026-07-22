@@ -102,6 +102,10 @@ func Run(parent context.Context, opts Options) Result {
 	var mu sync.Mutex
 	var events []msg.Message
 
+	// ASR 트리거 카테고리의 활성 여부 추적기(GD-072). EnableAsr일 때만 만든다 — nil이면
+	// TriggerActive를 주입하지 않아 오늘과 동일하게 동작한다(Python도 None이면 동일).
+	var triggerActive *triggerActiveTracker
+
 	// collectEvent는 이벤트를 집계에 쌓고 sink(opts.OnEvent)로 흘린다.
 	// OnEvent는 mu를 잡은 채 호출한다 — event_consumer와 asr_consumer가 동시에 부르므로(GD-066)
 	// sink 구현(파일 encoder 등)이 자체 동기화 없이도 안전하도록 **직렬화 호출**을 계약으로 보장한다.
@@ -110,6 +114,9 @@ func Run(parent context.Context, opts Options) Result {
 		mu.Lock()
 		defer mu.Unlock()
 		events = append(events, m)
+		if triggerActive != nil {
+			triggerActive.observe(m) // 관찰만 — 이벤트 흐름/스키마 불변
+		}
 		if opts.OnEvent != nil {
 			opts.OnEvent(m)
 		}
@@ -184,6 +191,7 @@ func Run(parent context.Context, opts Options) Result {
 	if opts.EnableAsr {
 		detectParams.AsrTrigger = w.AsrTrigger
 		detectParams.AsrTriggerCategory = asrCfg.TriggerCategory
+		triggerActive = newTriggerActiveTracker(asrCfg.TriggerCategory)
 	}
 	runner.Go(ctx, "detect", func(ctx context.Context) error {
 		defer work.Done()
@@ -258,6 +266,9 @@ func Run(parent context.Context, opts Options) Result {
 				SampleRateHz:     opts.Settings.AudioSampleRateHz,
 				ThreadName:       "asr_thread",
 				OnSystemEvent:    w.Bus.Emit,
+				// 쿨다운 후 큐가 비었을 때 "카테고리가 아직 활성"이면 링 최신 지점에서 재수집한다
+				// (GD-072). 이게 없으면 연속 발화 시 첫 결과 뒤 재트리거가 안 된다.
+				TriggerActive: triggerActive.isActive,
 				OnStatus: func(st asr.State, segStart, segLatest float64) {
 					if opts.OnAsrStatus != nil {
 						opts.OnAsrStatus(st.String(), segStart, segLatest)

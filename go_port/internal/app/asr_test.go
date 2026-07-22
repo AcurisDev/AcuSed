@@ -150,3 +150,51 @@ func TestPipelineAsrDisabledByDefault(t *testing.T) {
 		t.Fatalf("asr_results = %d, want 0 (ASR off by default)", res.AsrResults)
 	}
 }
+
+// ★ 연속 발화 재트리거 end-to-end(GD-072). detect는 class_event를 **상태 전이에만** 발행하므로
+// 발화가 계속되는 동안에는 새 트리거가 오지 않는다 → `TriggerActive` 훅이 없으면 ASR은 첫 결과
+// 뒤 IDLE로 남는다(실측: 연속 3발화 클립에서 asr_result=1).
+//
+// 여기서는 Speech 점수를 **계속 높게** 유지해 detect를 ACTIVE로 붙잡아 둔 채 ctx 타임아웃까지
+// 돌린다. 배선이 살아 있으면 쿨다운마다 링 최신 지점에서 재수집해 결과가 여러 건 나온다.
+// (파일 리플레이를 빠르게 돌리면 오디오가 끝난 뒤 detect가 IDLE로 내려가 재현되지 않는다 —
+//
+//	그래서 점수를 유지하는 합성 모델을 쓴다.)
+func TestPipelineAsrReentersWhileCategoryActive(t *testing.T) {
+	s := smokeSettings()
+	s.SedScoreQueueMaxsize = 4096
+	// 계속 0.5 유지 → detect는 ONSET→ACTIVE 후 **전이 없이 ACTIVE로 머문다**(추가 트리거 없음).
+	model := &rampModel{label: "Speech", scores: []float64{0.5}}
+	samples := make([]float32, 2000)
+	for i := range samples {
+		samples[i] = 0.5
+	}
+	src := audio.NewFileSource(samples, s.AudioSampleRateHz, 64)
+
+	asrCfg := asr.DefaultConfig()
+	asrCfg.TriggerCategory = "human_speech"
+	// 재진입 구간은 [newest-lookback, newest]라 lookback >= min_segment여야 스킵되지 않는다.
+	asrCfg.LookbackSeconds = 0.05
+	asrCfg.TailMarginSeconds = 0.0
+	asrCfg.CooldownSeconds = 0.02
+	asrCfg.MinSegmentSeconds = 0.01
+	asrCfg.CollectTimeoutSeconds = 0.05
+	asrCfg.PollTimeoutS = 0.002
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	res := Run(ctx, Options{
+		Settings: s, Src: src, Model: model, DetectCfg: asrDetectConfig(),
+		MaxWindows: 100000, PollSleep: time.Millisecond,
+		EnableAsr: true, AsrConfig: asrCfg,
+	})
+
+	// 훅이 배선되지 않았다면 첫 결과 뒤 재진입이 없어 정확히 1건에서 멈춘다.
+	if res.AsrResults < 2 {
+		t.Fatalf("asr_results = %d, want >=2 (카테고리가 ACTIVE인 동안 재진입해야 한다)", res.AsrResults)
+	}
+	if len(res.SystemEvents) != 0 {
+		t.Fatalf("unexpected system events: %+v", res.SystemEvents)
+	}
+}

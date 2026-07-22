@@ -221,3 +221,54 @@ type panicAsrModel struct{}
 func (panicAsrModel) Transcribe(pcm []float32, sampleRateHz int) (msg.AsrResult, error) {
 	panic("asr boom")
 }
+
+// ★ 연속 발화 재트리거(GD-072). detect는 class_event를 **상태 전이에만** 발행하므로,
+// 연속 발화 중에는 시작의 ONSET 이후 새 트리거가 오지 않는다. TriggerActive가 nil이면
+// ASR은 첫 결과 뒤 IDLE로 남아 다시 돌지 않는다 — 실측에서 연속 3발화가 asr_result=1이었다.
+//
+// 이 테스트는 **결함을 먼저 재현하고(nil → 1건) 수정을 증명한다(훅 → 2건 이상)**.
+// wall clock 의존을 피하려고 Clock을 주입한다(파일 리플레이에서 관측 불가한 이유이기도 하다).
+func TestAsrStageReentryNeedsTriggerActive(t *testing.T) {
+	// 쿨다운이 있어야 재진입 경로(쿨다운 대기 → 큐 빔 → TriggerActive 확인)를 지난다.
+	cfg := stageConfig()
+	cfg.CooldownSeconds = 0.5
+	// 재진입 구간은 [newest-lookback, newest]로 잡히므로 **lookback >= min_segment**가 아니면
+	// MinSegmentOK에 걸려 스킵된다(운영값 1.5 >= 0.5과 같은 관계를 테스트에서도 유지).
+	cfg.LookbackSeconds = 0.5
+
+	run := func(triggerActive func() bool) int {
+		rb := fillRing(8.0)
+		in := newTriggerQueue("asr_trigger")
+		out := newTriggerQueue("asr_output")
+		// 발화 시작의 두 전이만 온다(연속 발화라 이후 전이 없음) — ACTIVE가 구간을 넓혀
+		// 첫 건이 MinSegmentOK를 통과한다.
+		in.PutNowait(classEvent("ONSET", 0.5), 0.5, "test")
+		in.PutNowait(classEvent("ACTIVE", 1.5), 1.5, "test")
+
+		// 주입 시계: 호출할 때마다 조금씩 흘러 쿨다운이 결정적으로 만료된다.
+		var ticks float64
+		clock := func() float64 { ticks += 0.05; return ticks }
+
+		// 재진입이 없는 케이스는 2건을 못 채워 ctx 타임아웃까지 도는 게 정상이라 짧게 잡는다.
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		n, _ := RunStage(ctx, in, rb, DummyAsrModel{}, IdentityPreprocessor{}, out, StageParams{
+			Config: cfg, SampleRateHz: stageSR, ThreadName: "asr_thread",
+			MaxTranscriptions: 2, // 2건 나오면 즉시 종료(안 나오면 ctx 타임아웃까지)
+			TriggerActive:     triggerActive,
+			Clock:             clock,
+		})
+		return n
+	}
+
+	if got := run(nil); got != 1 {
+		t.Fatalf("TriggerActive=nil이면 재진입이 없어 1건이어야 한다(결함 재현), got %d", got)
+	}
+	if got := run(func() bool { return true }); got < 2 {
+		t.Fatalf("TriggerActive가 활성을 알리면 재진입해 2건 이상이어야 한다, got %d", got)
+	}
+	// 카테고리가 비활성이면 재진입하지 않는다(과도 트리거 방지).
+	if got := run(func() bool { return false }); got != 1 {
+		t.Fatalf("TriggerActive=false면 재진입하면 안 된다, got %d", got)
+	}
+}
