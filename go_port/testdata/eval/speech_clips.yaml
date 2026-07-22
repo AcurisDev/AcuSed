@@ -1,0 +1,84 @@
+# 발화 클립 매니페스트 — Speech FSM 행동 회귀 기준선 (015, GD-071)
+#
+# ★ 기대치는 도메인 기대가 아니라 **현재 동작의 실측**이다(GD-069 규율). 추측으로 박아넣으면
+#   FAIL이 났을 때 "엔진이 틀린 건지 기대치가 틀린 건지" 구분할 수 없다.
+#
+# ★ 클립은 **합성**이다 — `tools/eval/gen_speech_clips.py`로 생성한다(리포 미커밋).
+#   소재인 `Python/src/temp_record/*_raw.wav`는 실측 녹음이 아니라 **ASR 디버그 덤프**라
+#   (asr_thread.py의 _wav_dir) 166/167개가 정확히 2.5초 = max_audio_seconds 상한이고
+#   트리거 경계에서 잘려 있다. 그대로 쓰면 `silence_hangover_steps: 6`(=2.88초)을 채울
+#   뒤꼬리 무음이 없어 **세그먼트가 원리적으로 닫히지 않는다**(실측: segment_cmd=0).
+#   → 발화 사이·뒤에 충분한 무음을 넣어 시작·끝 경계가 생기는 클립을 합성한다.
+#
+# ★ 이 기준선이 잠그는 것은 **두 층**이다:
+#     detect human_speech : max(EMA, peak_hold) vs onset 0.60  → class_event / severity
+#     speech FSM          : EMA만            vs enter 0.35     → segment_cmds(컷팅 경계)
+#   보는 신호도 임계값도 달라 한쪽만으로는 다른 쪽의 회귀를 잡지 못한다.
+#
+# ★ ASR은 이 기준선에 **없다**. asr의 collect_timeout/cooldown은 wall clock(monotonic)
+#   기준인데(Python parity) 파일 리플레이는 즉시 끝나므로 재현성이 없다.
+#
+# 실행:
+#   cd go_port
+#   python3 ../tools/eval/gen_speech_clips.py          # 클립 생성(1회)
+#   ORT_DYLIB_PATH=<libonnxruntime.dylib> CGO_ENABLED=1 go run -tags onnx ./cmd/acu-sed-eval evaluate \
+#     --manifest testdata/eval/speech_clips.yaml \
+#     --model ../Python/src/models/model_fixed_b1_15360.onnx \
+#     --class-map ../Python/src/models/yamnet_class_map.csv
+#
+# 실측 환경: ORT 1.22.2 / waveform ONNX(model_fixed_b1_15360.onnx) / configs/event_detection.yaml
+config: configs/event_detection.yaml
+clips:
+    - wav: testdata/eval/clips/speech_single.wav
+      note: "발화 1회 → 세그먼트 1개. Speech FSM 정상 경로의 기준."
+      enable_speech_fsm: true
+      expect:
+        final_severity: NORMAL
+        max_severity: ATTENTION
+        must_include_categories:
+            - human_speech
+        min_class_events: 4
+        min_segment_cmds: 1
+        max_segment_cmds: 1
+    - wav: testdata/eval/clips/speech_double.wav
+      note: "발화 2회 + 긴 갭 → 세그먼트 2개(각각 닫힘)."
+      enable_speech_fsm: true
+      expect:
+        final_severity: NORMAL
+        max_severity: ATTENTION
+        must_include_categories:
+            - human_speech
+        min_class_events: 8
+        min_segment_cmds: 2
+        max_segment_cmds: 2
+    - wav: testdata/eval/clips/speech_merged.wav
+      note: "발화 2회 + 짧은 갭(1.5s) → hangover 미만이라 1개로 병합. 병합 규칙 고정."
+      enable_speech_fsm: true
+      expect:
+        final_severity: NORMAL
+        max_severity: ATTENTION
+        must_include_categories:
+            - human_speech
+        min_class_events: 4
+        min_segment_cmds: 1
+        max_segment_cmds: 1
+    - wav: testdata/eval/clips/speech_weak_cut.wav
+      note: "TODO(tuning): detect는 발화로 잡는데(class_events=4) Speech FSM은 세그먼트를 못 만든다(0). EMA가 enter 0.35를 넘은 뒤 candidate_hold 2스텝을 채우기 전에 떨어진다. 소재 10개 중 1개 꼴. **의도된 동작이 아니라 실측이다** — P2 임계값 정합의 근거."
+      enable_speech_fsm: true
+      expect:
+        final_severity: NORMAL
+        max_severity: NORMAL
+        must_include_categories:
+            - human_speech
+        min_class_events: 4
+        min_segment_cmds: 0
+        max_segment_cmds: 0
+    - wav: testdata/eval/clips/silence_only.wav
+      note: "무음 → 무반응. 오탐 감시(must_not_trigger의 실질 역할)."
+      enable_speech_fsm: true
+      expect:
+        final_severity: NORMAL
+        max_severity: NORMAL
+        min_class_events: 0
+        min_segment_cmds: 0
+        max_segment_cmds: 0

@@ -33,6 +33,7 @@ import (
 	"github.com/acuris/pytogo/internal/detect"
 	"github.com/acuris/pytogo/internal/eval"
 	"github.com/acuris/pytogo/internal/sed"
+	"github.com/acuris/pytogo/internal/speech"
 )
 
 func main() {
@@ -102,15 +103,16 @@ func (c *commonFlags) register(fs *flag.FlagSet) {
 }
 
 // setup은 매니페스트·config·모델을 준비한다.
-func (c *commonFlags) setup() (eval.Manifest, detect.EventDetectionConfig, sed.Model, config.Settings, error) {
+func (c *commonFlags) setup() (eval.Manifest, detect.EventDetectionConfig, sed.Model, config.Settings, speech.Config, error) {
 	var zero detect.EventDetectionConfig
 	settings := config.Default()
+	speechCfg := speech.DefaultConfig()
 	if c.manifest == "" {
-		return eval.Manifest{}, zero, nil, settings, fmt.Errorf("--manifest는 필수다")
+		return eval.Manifest{}, zero, nil, settings, speechCfg, fmt.Errorf("--manifest는 필수다")
 	}
 	mf, err := eval.LoadManifest(c.manifest)
 	if err != nil {
-		return eval.Manifest{}, zero, nil, settings, err
+		return eval.Manifest{}, zero, nil, settings, speechCfg, err
 	}
 
 	cfgPath := c.config
@@ -121,7 +123,12 @@ func (c *commonFlags) setup() (eval.Manifest, detect.EventDetectionConfig, sed.M
 	if cfgPath != "" {
 		cfg, err = detect.LoadConfigFromYAML(cfgPath)
 		if err != nil {
-			return mf, zero, nil, settings, fmt.Errorf("config 로드(%s): %w", cfgPath, err)
+			return mf, zero, nil, settings, speechCfg, fmt.Errorf("config 로드(%s): %w", cfgPath, err)
+		}
+		// 같은 파일의 Go 확장 섹션 `speech_fsm:`도 읽는다(GD-071). 섹션이 없으면 기본값.
+		speechCfg, err = speech.LoadFromYAML(cfgPath)
+		if err != nil {
+			return mf, zero, nil, settings, speechCfg, fmt.Errorf("speech config 로드(%s): %w", cfgPath, err)
 		}
 	}
 
@@ -136,9 +143,9 @@ func (c *commonFlags) setup() (eval.Manifest, detect.EventDetectionConfig, sed.M
 		SampleRateHz:       settings.AudioSampleRateHz,
 	})
 	if err != nil {
-		return mf, zero, nil, settings, fmt.Errorf("백엔드(%s): %w", c.backend, err)
+		return mf, zero, nil, settings, speechCfg, fmt.Errorf("백엔드(%s): %w", c.backend, err)
 	}
-	return mf, cfg, model, settings, nil
+	return mf, cfg, model, settings, speechCfg, nil
 }
 
 // replayClip은 클립 하나를 리플레이해 관측을 반환한다.
@@ -149,7 +156,8 @@ func (c *commonFlags) setup() (eval.Manifest, detect.EventDetectionConfig, sed.M
 //   - RingBufferSeconds를 클립 길이 이상으로 잡는다. FileSource는 realtime 페이싱 없이 즉시
 //     전량 전달하므로, 링이 짧으면 overwrite되어 SED가 뒤처지고 윈도우가 **에러 없이** 스킵된다.
 func replayClip(ctx context.Context, wavPath string, cfg detect.EventDetectionConfig,
-	model sed.Model, settings config.Settings, blockSize int, timeout time.Duration) (eval.Observed, error) {
+	model sed.Model, settings config.Settings, blockSize int, timeout time.Duration,
+	speechCfg speech.Config, enableSpeechFsm bool) (eval.Observed, error) {
 
 	src, err := audio.NewFileSourceFromWAV(wavPath, settings.AudioSampleRateHz, blockSize)
 	if err != nil {
@@ -167,14 +175,18 @@ func replayClip(ctx context.Context, wavPath string, cfg detect.EventDetectionCo
 	defer cancel()
 
 	res := app.Run(cctx, app.Options{
-		Settings:   settings,
-		Src:        src,
-		Model:      model,
-		DetectCfg:  cfg,
-		MaxWindows: windows,
-		OnEvent:    rec.OnEvent,
+		Settings:        settings,
+		Src:             src,
+		Model:           model,
+		DetectCfg:       cfg,
+		MaxWindows:      windows,
+		OnEvent:         rec.OnEvent,
+		EnableSpeechFsm: enableSpeechFsm,
+		SpeechCfg:       speechCfg,
+		// SegmentCfg는 기본(pid 기반 임시 dir) — 평가는 세그먼트 **개수**만 보고
+		// 파일 내용은 보지 않는다. Notifier도 기본 CollectorNotifier.
 	})
-	obs := rec.Finish(res.SedScores)
+	obs := rec.Finish(res.SedScores, res.SegmentCmds)
 	// 처리 프레임이 계획보다 적으면 타임아웃/드롭이 있었다는 뜻 — 조용히 넘기지 않는다.
 	if res.SedScores < windows {
 		return obs, fmt.Errorf("처리 프레임 %d < 계획 %d (타임아웃 또는 드롭 의심)", res.SedScores, windows)
@@ -184,19 +196,22 @@ func replayClip(ctx context.Context, wavPath string, cfg detect.EventDetectionCo
 
 // evaluateAll은 매니페스트 전체를 평가한다.
 func evaluateAll(ctx context.Context, mf eval.Manifest, cfg detect.EventDetectionConfig,
-	model sed.Model, settings config.Settings, blockSize int, timeout time.Duration) eval.Report {
+	model sed.Model, settings config.Settings, blockSize int, timeout time.Duration,
+	speechCfg speech.Config) eval.Report {
 
 	var rep eval.Report
 	for _, clip := range mf.Clips {
 		r := eval.ClipResult{Clip: clip}
 		if _, err := os.Stat(clip.Wav); err != nil {
-			// 시드 클립은 gitignore 자산이라 리포에 없다 → FAIL이 아니라 SKIP.
+			// 클립이 없으면 FAIL이 아니라 SKIP. 시드 클립(sample_sound)은 리포에 커밋돼
+			// 있지만, 합성 발화 클립은 로컬 생성물이다(tools/eval/gen_speech_clips.py).
 			r.Skipped = true
 			r.SkipReason = fmt.Sprintf("클립 없음: %s", clip.Wav)
 			rep.Results = append(rep.Results, r)
 			continue
 		}
-		obs, err := replayClip(ctx, clip.Wav, cfg, model, settings, blockSize, timeout)
+		obs, err := replayClip(ctx, clip.Wav, cfg, model, settings, blockSize, timeout,
+			speechCfg, clip.EnableSpeechFsm)
 		if err != nil {
 			r.Err = err
 			rep.Results = append(rep.Results, r)
@@ -221,12 +236,12 @@ func runEvaluate(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	mf, cfg, model, settings, err := c.setup()
+	mf, cfg, model, settings, speechCfg, err := c.setup()
 	if err != nil {
 		return err
 	}
 
-	rep := evaluateAll(context.Background(), mf, cfg, model, settings, c.blockSize, c.timeout)
+	rep := evaluateAll(context.Background(), mf, cfg, model, settings, c.blockSize, c.timeout, speechCfg)
 	fmt.Print(rep.Format())
 	if *showCoactive {
 		fmt.Print(eval.FormatCoactivity(rep.Results))
@@ -265,14 +280,22 @@ func writeBaseline(path string, mf eval.Manifest, rep eval.Report) error {
 		}
 		ce := r.Observed.ClassEvents
 		clip := eval.Clip{
-			Wav:  r.Clip.Wav,
-			Note: r.Clip.Note,
+			Wav:             r.Clip.Wav,
+			Note:            r.Clip.Note,
+			EnableSpeechFsm: r.Clip.EnableSpeechFsm,
 			Expect: eval.Expect{
 				FinalSeverity:         r.Observed.FinalSeverity,
 				MaxSeverity:           r.Observed.MaxSeverity,
 				MustIncludeCategories: r.Observed.Categories,
 				MinClassEvents:        &ce,
 			},
+		}
+		// 세그먼트 수는 Speech FSM을 켠 클립에서만 의미가 있다. 정확값으로 고정한다
+		// (min만 두면 세그먼트가 늘어나는 회귀 — 과분절 — 를 놓친다).
+		if r.Clip.EnableSpeechFsm {
+			sc := r.Observed.SegmentCmds
+			clip.Expect.MinSegmentCmds = &sc
+			clip.Expect.MaxSegmentCmds = &sc
 		}
 		out.Clips = append(out.Clips, clip)
 	}
@@ -331,7 +354,7 @@ func runSweep(args []string) error {
 	if err != nil {
 		return err
 	}
-	mf, cfg, model, settings, err := c.setup()
+	mf, cfg, model, settings, speechCfg, err := c.setup()
 	if err != nil {
 		return err
 	}
@@ -343,7 +366,7 @@ func runSweep(args []string) error {
 		if err != nil {
 			return err
 		}
-		rep := evaluateAll(context.Background(), mf, patched, model, settings, c.blockSize, c.timeout)
+		rep := evaluateAll(context.Background(), mf, patched, model, settings, c.blockSize, c.timeout, speechCfg)
 		pass, fail, _ := rep.Summary()
 		cell := eval.SweepCell{Value: v, Passed: pass, Total: pass + fail}
 		for _, r := range rep.Results {
@@ -372,7 +395,7 @@ func runDistribution(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	mf, cfg, model, settings, err := c.setup()
+	mf, cfg, model, settings, speechCfg, err := c.setup()
 	if err != nil {
 		return err
 	}
@@ -388,7 +411,8 @@ func runDistribution(args []string) error {
 			fmt.Printf("SKIP %s (클립 없음)\n", clip.Wav)
 			continue
 		}
-		if _, err := replayClip(context.Background(), clip.Wav, cfg, recording, settings, c.blockSize, c.timeout); err != nil {
+		if _, err := replayClip(context.Background(), clip.Wav, cfg, recording, settings, c.blockSize, c.timeout,
+			speechCfg, clip.EnableSpeechFsm); err != nil {
 			fmt.Printf("ERROR %s: %v\n", clip.Wav, err)
 			continue
 		}

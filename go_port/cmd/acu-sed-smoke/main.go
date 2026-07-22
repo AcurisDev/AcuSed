@@ -72,11 +72,23 @@ func main() {
 		log.Fatalf("acu-sed-smoke: backend: %v", err)
 	}
 
+	// --config 하나로 detect + speech_fsm + asr을 모두 로드한다(GD-071). detect는 parity
+	// 경로의 로더가, Go 확장 섹션은 각 소비자 패키지의 로더가 읽는다. 섹션이 없으면 기본값.
 	detectCfg := detect.DefaultConfig()
+	speechCfg := speech.DefaultConfig()
+	asrCfg, asrPrepCfg := asr.DefaultConfig(), asr.DefaultPreprocessConfig()
 	if *cfgPath != "" {
 		detectCfg, err = detect.LoadConfigFromYAML(*cfgPath)
 		if err != nil {
 			log.Fatalf("acu-sed-smoke: load config: %v", err)
+		}
+		speechCfg, err = speech.LoadFromYAML(*cfgPath)
+		if err != nil {
+			log.Fatalf("acu-sed-smoke: load speech config: %v", err)
+		}
+		asrCfg, asrPrepCfg, err = asr.LoadFromYAML(*cfgPath)
+		if err != nil {
+			log.Fatalf("acu-sed-smoke: load asr config: %v", err)
 		}
 	}
 
@@ -169,11 +181,13 @@ func main() {
 	res := app.Run(ctx, app.Options{
 		Settings: settings, Src: src, Model: model, DetectCfg: detectCfg,
 		MaxWindows: *maxWindows, PollSleep: 5 * time.Millisecond, OnEvent: onEvent,
-		EnableSpeechFsm: *enableSpeechFsm, SpeechCfg: speech.DefaultConfig(),
-		SegmentCfg:  func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = *segmentDir; return c }(),
-		EnableAsr:   *enableAsr,
-		AsrModel:    asrModel,
-		OnAsrStatus: onAsrStatus,
+		EnableSpeechFsm: *enableSpeechFsm, SpeechCfg: speechCfg,
+		SegmentCfg:          func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = *segmentDir; return c }(),
+		EnableAsr:           *enableAsr,
+		AsrModel:            asrModel,
+		AsrConfig:           asrCfg,
+		AsrPreprocessConfig: asrPrepCfg,
+		OnAsrStatus:         onAsrStatus,
 	})
 
 	log.Printf("acu-sed-smoke done: backend=%s sed_score=%d class_event=%d severity_change=%d severity_status=%d yamnet_scores=%d segment_cmd=%d asr_result=%d final_severity=%s",

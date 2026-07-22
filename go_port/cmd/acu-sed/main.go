@@ -142,9 +142,21 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		}
 	}
 
+	// --config 하나로 detect + speech_fsm + asr을 모두 로드한다(GD-071). detect는 parity
+	// 경로의 로더가, Go 확장 섹션은 각 소비자 패키지의 로더가 읽는다. 섹션이 없으면 기본값.
 	detectCfg := detect.DefaultConfig()
+	speechCfg := speech.DefaultConfig()
+	asrCfg, asrPrepCfg := asr.DefaultConfig(), asr.DefaultPreprocessConfig()
 	if o.cfgPath != "" {
 		detectCfg, err = detect.LoadConfigFromYAML(o.cfgPath)
+		if err != nil {
+			return app.Result{}, err
+		}
+		speechCfg, err = speech.LoadFromYAML(o.cfgPath)
+		if err != nil {
+			return app.Result{}, err
+		}
+		asrCfg, asrPrepCfg, err = asr.LoadFromYAML(o.cfgPath)
 		if err != nil {
 			return app.Result{}, err
 		}
@@ -223,12 +235,14 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	res := app.Run(ctx, app.Options{
 		Settings: settings, Src: src, Model: model, DetectCfg: detectCfg,
 		MaxWindows: 0, PollSleep: 5 * time.Millisecond, OnEvent: onEvent,
-		EnableSpeechFsm: o.enableSpeechFsm, SpeechCfg: speech.DefaultConfig(),
-		SegmentCfg:  func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = o.segmentDir; return c }(),
-		Notifier:    notifier,
-		EnableAsr:   o.enableAsr,
-		AsrModel:    asrModel,
-		OnAsrStatus: onAsrStatus,
+		EnableSpeechFsm: o.enableSpeechFsm, SpeechCfg: speechCfg,
+		SegmentCfg:          func() segment.Config { c := segment.DefaultConfig(); c.OutputDir = o.segmentDir; return c }(),
+		Notifier:            notifier,
+		EnableAsr:           o.enableAsr,
+		AsrModel:            asrModel,
+		AsrConfig:           asrCfg,
+		AsrPreprocessConfig: asrPrepCfg,
+		OnAsrStatus:         onAsrStatus,
 	})
 	return res, nil
 }
