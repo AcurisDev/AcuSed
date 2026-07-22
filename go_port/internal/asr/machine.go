@@ -65,6 +65,9 @@ type Machine struct {
 	collectStart   float64 // COLLECTING 진입 monotonic.
 	lastAsrEnd     float64 // 마지막 ASR 종료 monotonic(쿨다운 기준).
 	pendingReentry bool    // PROCESSING 후 재진입 보류 플래그.
+	// lastProcessedEndTs는 마지막으로 처리한 구간의 끝(stream_ts)이다 — 재진입 전진 가드용(GD-075).
+	// 음수 초기값 = "아직 처리한 구간 없음".
+	lastProcessedEndTs float64
 }
 
 // NewMachine은 상태기계를 만든다. now가 nil이면 monotonic 기본 시계를 쓴다(테스트는 fake 주입).
@@ -74,7 +77,7 @@ func NewMachine(cfg Config, now func() float64) *Machine {
 	if now == nil {
 		now = defaultClock()
 	}
-	return &Machine{cfg: cfg, now: now, state: Idle, lastAsrEnd: -1e9}
+	return &Machine{cfg: cfg, now: now, state: Idle, lastAsrEnd: -1e9, lastProcessedEndTs: -1e9}
 }
 
 func (m *Machine) State() State                     { return m.state }
@@ -106,6 +109,19 @@ func (m *Machine) HandleIdleTrigger(newState string, onsetTs float64) IdleOutcom
 	}
 	m.beginCollect(onsetTs)
 	return IdleCollecting
+}
+
+// ShouldReenterFromRing은 링 최신 지점이 **직전에 처리한 구간을 충분히 지났는지** 판정한다(GD-075).
+//
+// **왜 필요한가**: 재진입은 "링 최신 지점"에서 다시 수집하는데, 링이 그만큼 나아갔는지 보지
+// 않으면 **같은 오디오를 반복 인식**한다. 실측(017): 파일 리플레이에서 오디오가 끝나 링이
+// 멈추자 동일 구간 `[32.21,33.71]`을 **16번** 연속 인식했다. 라이브에서도 말을 멈춘 뒤
+// latch(4.8초) 동안 침묵을 1초마다 반복 인식하고, 말하는 중에도 구간이 크게 겹친다.
+//
+// 기준은 `min_segment_seconds`다 — 그보다 적게 전진했다면 어차피 새로 인식할 만한 분량이 없다.
+// (Python 원본에는 이 가드가 없다 — 재진입 경로를 살리자 드러난 rough edge라 Go에서 개선했다.)
+func (m *Machine) ShouldReenterFromRing(nowStream float64) bool {
+	return nowStream-m.lastProcessedEndTs >= m.cfg.MinSegmentSeconds
 }
 
 // BeginReentryFromRing은 쿨다운 후 큐가 비었으나 ClassFSM이 아직 ACTIVE일 때 링 최신 지점으로 재진입한다.
@@ -177,7 +193,11 @@ func (m *Machine) ToProcessing() { m.state = Processing }
 
 // RecordDone은 PROCESSING 종료 시 쿨다운 시각 갱신 + 재진입 보류 + IDLE 복귀를 기록한다.
 // 대응: asr_thread PROCESSING 종료부(last_asr_end_mono/_pending_reentry/state=IDLE).
-func (m *Machine) RecordDone() {
+// segmentEndTs는 방금 처리한 구간의 끝(stream_ts) — 재진입 전진 가드가 쓴다(GD-075).
+func (m *Machine) RecordDone(segmentEndTs float64) {
+	if segmentEndTs > m.lastProcessedEndTs {
+		m.lastProcessedEndTs = segmentEndTs
+	}
 	m.lastAsrEnd = m.now()
 	m.pendingReentry = true
 	m.state = Idle

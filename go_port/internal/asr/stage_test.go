@@ -272,3 +272,86 @@ func TestAsrStageReentryNeedsTriggerActive(t *testing.T) {
 		t.Fatalf("TriggerActive=false면 재진입하면 안 된다, got %d", got)
 	}
 }
+
+// ★ 재진입 전진 가드(GD-075). 재진입은 "링 최신 지점"에서 다시 수집하는데, 링이 그만큼
+// 나아갔는지 보지 않으면 **같은 오디오를 반복 인식**한다.
+//
+// 실측(017): 파일 리플레이에서 오디오가 끝나 링이 멈추자 동일 구간을 **16번** 연속 인식했다.
+// 여기서는 링을 고정(더 이상 안 늘어남)해 그 상황을 재현한다 — 가드가 있으면 1건에서 멈춘다.
+func TestAsrStageReentryGuardStopsRepeatOnStalledRing(t *testing.T) {
+	cfg := stageConfig()
+	cfg.CooldownSeconds = 0.05
+	cfg.LookbackSeconds = 0.5
+	cfg.MinSegmentSeconds = 0.2
+
+	rb := fillRing(3.0) // 링이 3.0s에서 멈춘다(파일 EOF와 같은 상황)
+	in := newTriggerQueue("asr_trigger")
+	out := newTriggerQueue("asr_output")
+	in.PutNowait(classEvent("ONSET", 0.5), 0.5, "test")
+	in.PutNowait(classEvent("ACTIVE", 1.5), 1.5, "test")
+
+	var ticks float64
+	clock := func() float64 { ticks += 0.05; return ticks }
+
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	n, _ := RunStage(ctx, in, rb, DummyAsrModel{}, IdentityPreprocessor{}, out, StageParams{
+		Config: cfg, SampleRateHz: stageSR, ThreadName: "asr_thread",
+		MaxTranscriptions: 20, // 가드가 없으면 여기까지 치솟는다
+		TriggerActive:     func() bool { return true },
+		Clock:             clock,
+	})
+	// 링이 멈춰 있으므로 새로 인식할 오디오가 없다 → 첫 건 이후 재진입하면 안 된다.
+	if n > 2 {
+		t.Fatalf("정지한 링에서 %d건 인식 — 같은 오디오를 반복하고 있다(전진 가드 미작동)", n)
+	}
+}
+
+// 링이 계속 전진하면 재진입이 정상 동작해야 한다(가드가 재진입 자체를 막으면 안 된다).
+func TestAsrStageReentryStillWorksWhenRingAdvances(t *testing.T) {
+	cfg := stageConfig()
+	cfg.CooldownSeconds = 0.02
+	cfg.LookbackSeconds = 0.5
+	cfg.MinSegmentSeconds = 0.2
+
+	rb := fillRing(3.0)
+	in := newTriggerQueue("asr_trigger")
+	out := newTriggerQueue("asr_output")
+	in.PutNowait(classEvent("ONSET", 0.5), 0.5, "test")
+	in.PutNowait(classEvent("ACTIVE", 1.5), 1.5, "test")
+
+	// 링을 계속 늘려 라이브 캡처를 흉내낸다.
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		ts := 3.0
+		blk := make([]float32, stageSR/2) // 0.5s
+		for i := range blk {
+			blk[i] = 0.5
+		}
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			rb.Append(blk, len(blk), ts)
+			ts += 0.5
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	var ticks float64
+	clock := func() float64 { ticks += 0.05; return ticks }
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	n, _ := RunStage(ctx, in, rb, DummyAsrModel{}, IdentityPreprocessor{}, out, StageParams{
+		Config: cfg, SampleRateHz: stageSR, ThreadName: "asr_thread",
+		MaxTranscriptions: 3,
+		TriggerActive:     func() bool { return true },
+		Clock:             clock,
+	})
+	if n < 2 {
+		t.Fatalf("링이 전진하는데 %d건뿐 — 가드가 재진입을 과하게 막는다", n)
+	}
+}

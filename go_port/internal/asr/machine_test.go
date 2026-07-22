@@ -58,7 +58,7 @@ func TestMachineIdleTrigger(t *testing.T) {
 func TestMachineCooldown(t *testing.T) {
 	clk := &fakeClock{t: 10.0}
 	m := NewMachine(testConfig(), clk.now)
-	m.RecordDone() // lastAsrEnd=10.0, pendingReentry=true, IDLE
+	m.RecordDone(0) // lastAsrEnd=10.0, pendingReentry=true, IDLE
 	if !m.PendingReentry() {
 		t.Fatal("pendingReentry should be true after RecordDone")
 	}

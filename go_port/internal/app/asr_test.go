@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -155,11 +157,13 @@ func TestPipelineAsrDisabledByDefault(t *testing.T) {
 // 발화가 계속되는 동안에는 새 트리거가 오지 않는다 → `TriggerActive` 훅이 없으면 ASR은 첫 결과
 // 뒤 IDLE로 남는다(실측: 연속 3발화 클립에서 asr_result=1).
 //
-// 여기서는 Speech 점수를 **계속 높게** 유지해 detect를 ACTIVE로 붙잡아 둔 채 ctx 타임아웃까지
-// 돌린다. 배선이 살아 있으면 쿨다운마다 링 최신 지점에서 재수집해 결과가 여러 건 나온다.
-// (파일 리플레이를 빠르게 돌리면 오디오가 끝난 뒤 detect가 IDLE로 내려가 재현되지 않는다 —
+// 여기서는 Speech 점수를 **계속 높게** 유지해 detect를 ACTIVE로 붙잡아 두고, 소스도 **라이브처럼
+// 계속 오디오를 흘린다**(pacedSource). 배선이 살아 있으면 쿨다운마다 링 최신 지점에서 재수집한다.
 //
-//	그래서 점수를 유지하는 합성 모델을 쓴다.)
+// ★소스가 pacing되어야 하는 이유(GD-075): 재진입에는 **전진 가드**가 있다 — 링이 직전 처리
+// 구간을 충분히 지나야 재진입한다. FileSource는 즉시 전량 전달하고 멈추므로 링이 정지해
+// (올바르게) 재진입이 막힌다. 즉 이 테스트가 검증하려는 건 "라이브에서 오디오가 계속 들어올 때
+// 재진입한다"이므로, 소스도 그렇게 모사해야 한다.
 func TestPipelineAsrReentersWhileCategoryActive(t *testing.T) {
 	s := smokeSettings()
 	s.SedScoreQueueMaxsize = 4096
@@ -169,7 +173,7 @@ func TestPipelineAsrReentersWhileCategoryActive(t *testing.T) {
 	for i := range samples {
 		samples[i] = 0.5
 	}
-	src := audio.NewFileSource(samples, s.AudioSampleRateHz, 64)
+	src := &pacedSource{samples: samples, sampleRate: s.AudioSampleRateHz, block: 64, gap: 2 * time.Millisecond}
 
 	asrCfg := asr.DefaultConfig()
 	asrCfg.TriggerCategory = "human_speech"
@@ -197,4 +201,61 @@ func TestPipelineAsrReentersWhileCategoryActive(t *testing.T) {
 	if len(res.SystemEvents) != 0 {
 		t.Fatalf("unexpected system events: %+v", res.SystemEvents)
 	}
+}
+
+// pacedSource는 오디오를 **시간에 걸쳐** 흘리는 소스다(라이브 캡처 모사).
+// FileSource는 realtime 페이싱이 없어 즉시 전량 전달하고 멈추므로, 링이 계속 전진해야
+// 성립하는 동작(ASR 재진입 전진 가드, GD-075)을 검증할 수 없다.
+type pacedSource struct {
+	samples    []float32
+	sampleRate int
+	block      int
+	gap        time.Duration
+
+	mu      sync.Mutex
+	stop    chan struct{}
+	started bool
+}
+
+func (p *pacedSource) Start(onBlock func(pcm []float32, ts float64)) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.started {
+		return errors.New("pacedSource already started")
+	}
+	p.started = true
+	p.stop = make(chan struct{})
+	stop := p.stop
+	go func() {
+		total := 0
+		// 샘플을 소진하면 처음부터 반복한다 — 라이브 마이크처럼 **끊기지 않게**.
+		for {
+			for off := 0; off < len(p.samples); off += p.block {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				end := off + p.block
+				if end > len(p.samples) {
+					end = len(p.samples)
+				}
+				onBlock(p.samples[off:end], float64(total)/float64(p.sampleRate))
+				total += end - off
+				time.Sleep(p.gap)
+			}
+		}
+	}()
+	return nil
+}
+
+func (p *pacedSource) Stop() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.started {
+		return nil
+	}
+	close(p.stop)
+	p.started = false
+	return nil
 }

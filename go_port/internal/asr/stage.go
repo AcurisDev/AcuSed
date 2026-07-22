@@ -86,8 +86,10 @@ func RunStage(
 					continue // DECAY/IDLE만 있었음 → 음성 종료.
 				}
 				// 큐 비었음 → ClassFSM이 아직 ACTIVE면 링 최신 지점으로 재진입.
+				// 단 **링이 직전 처리 구간을 충분히 지났을 때만** — 아니면 같은 오디오를
+				// 반복 인식한다(GD-075, 실측에서 동일 구간 16회 중복).
 				if p.TriggerActive != nil && p.TriggerActive() {
-					if _, newest, ok := rb.AvailableWindow(); ok && newest > 0 {
+					if _, newest, ok := rb.AvailableWindow(); ok && newest > 0 && m.ShouldReenterFromRing(newest) {
 						m.BeginReentryFromRing(newest)
 						continue
 					}
@@ -189,7 +191,7 @@ func RunStage(
 				}), segLatest, p.ThreadName)
 			}
 
-			m.RecordDone()
+			m.RecordDone(segEnd) // segEnd = 방금 처리한 구간 끝 → 재진입 전진 가드 기준(GD-075)
 			flushTriggerQueue(in)
 			pcm = nil
 			transcribed++
