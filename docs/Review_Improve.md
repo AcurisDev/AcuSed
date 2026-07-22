@@ -99,7 +99,11 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 
 **하지 말 것**: detect 코어 수정, 실시간 경로 변경. 이 도구는 순수 오프라인 소비자다.
 
-### P2+P3. Speech/ASR 설정 YAML 외부화 + 임계값 단일 소스화 (한 슬라이스 권장)
+### P2+P3. Speech/ASR 설정 YAML 외부화 + 임계값 단일 소스화 — ✅ **완료(2026-07-22, [GD-071](decisions.md))**
+
+> 상세 [history/015_runtime_yaml.md](history/015_runtime_yaml.md). `speech_fsm:`/`asr:` 확장 섹션 + 소비자 패키지 로더(공용 `internal/config`는 **순환이라 불가능**) + cmd 3종 `--config` 배선 + **발화 기준선 5클립**.
+> **★P2 진단이 부정확했다**: "같은 evidence를 다른 값(0.60 vs 0.35)으로"가 아니라 **다른 신호를 다른 값과** 비교한다 — detect는 `max(EMA, peak_hold)`, speech FSM은 **EMA만**. 그래서 0.35가 관대해 보여도 컷팅이 더 늦다.
+> **★실측 발견**: detect가 발화로 잡는 **10건 중 1건**을 speech FSM이 못 자른다(EMA가 enter를 넘은 뒤 `candidate_hold` 2스텝 전에 떨어져 CANDIDATE→IDLE). 기준선 `speech_weak_cut`에 0으로 **고정**(고친 게 아니라 잠금) → 튜닝 슬라이스 몫.
 
 **목표**: 재빌드 없이 speech·asr 튜닝. detect↔speech 임계값을 한 파일에서 의도적으로 관리.
 
@@ -199,9 +203,10 @@ aggregate:  Σ(카테고리 기여) → severity FSM (NORMAL→ATTENTION(1.0)→
 ```
 P0 캡처 적응 정합     ── ✅ 완료(2026-07-20, GD-068). P1 선행조건 해소
 P1 튜닝 하네스        ── ✅ 완료(2026-07-20, GD-069). P6 흡수 + P5 판단 근거 확보
-P5 aggregate_groups   ── ★다음★(014). 013 실측이 우려 확인 + 검증 수단 준비됨
-P2+P3 YAML 외부화     ── 015. **발화 클립 확충 후**가 낫다(현 시드엔 발화 클립 0개)
+P5 aggregate_groups   ── ✅ 완료(2026-07-20, GD-070). 014
+P2+P3 YAML 외부화     ── ✅ 완료(2026-07-22, GD-071). 015 + 발화 기준선 5클립
 P4 class_defaults     ── 016. **조건부**: 전역 defaults가 이미 있어 실제 중복 실측 후 판단
+튜닝 슬라이스(신규)    ── ★우선순위↑★ 014·015가 남긴 근거로 임계값 조정(scream_2·loud_unknown·Speech FSM 미탐)
 P6 캘리브레이션        ── ✅ P1에 흡수 완료(521클래스 전수 백분위)
 ```
 
@@ -212,7 +217,7 @@ P6 캘리브레이션        ── ✅ P1에 흡수 완료(521클래스 전수 
 | [`docs/prompts/012_resample_fidelity.md`](prompts/012_resample_fidelity.md) **✅완료** | **P0**: FileSource 적응 배선 + 탭 상향 + 리샘플러 parity 골든 (GD-019 supersede → [GD-068](decisions.md)) | — |
 | [`docs/prompts/013_eval_harness.md`](prompts/013_eval_harness.md) **✅완료** | P1(+P6): acu-sed-eval(매니페스트 평가 + 스윕 + 분포 수집) → [GD-069](decisions.md) | 012 |
 | [`docs/prompts/014_aggregate_groups.md`](prompts/014_aggregate_groups.md) ✅작성됨 | **P5**: 상관 그룹 MAX (013 실측이 우려 확인: agg 7~9.4 vs 임계 3.0) | 013 ✅ |
-| `docs/prompts/015_runtime_yaml.md` | P2+P3: speech/asr YAML 확장 섹션 + 로더 + cmd 배선 | — |
+| [`docs/prompts/015_runtime_yaml.md`](prompts/015_runtime_yaml.md) **✅완료** | P2+P3: speech/asr YAML 확장 섹션 + 로더 + cmd 배선 → [GD-071](decisions.md) | — |
 | (조건부) `016_class_defaults.md` | P4: 카테고리 단위 defaults — **중복 실측 후 착수 여부 결정**(전역 defaults는 이미 존재) | 015 |
 
 > **P5를 앞당긴 이유**(2026-07-20): 013 실측으로 P5는 정당화가 끝났고 검증 수단(하네스)도 준비됐다. 반면 P2+P3는 **현 시드 클립에 발화 클립이 하나도 없어**(폭발·유리·비명뿐) 임계값 정합을 판단할 근거 데이터가 없다 — 클립 확충 후가 낫다.

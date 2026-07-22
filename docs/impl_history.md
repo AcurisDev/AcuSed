@@ -38,8 +38,17 @@
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
-> **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응)·P1(튜닝 하네스, P6 흡수)·P5(상관 그룹) 완료.** 남은 것은 P2+P3 YAML 외부화(015) → P4 class_defaults(016) + **튜닝 슬라이스**(014가 드러낸 scream_2 민감도·loud_unknown weight 재평가).
+> **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응)·P1(튜닝 하네스, P6 흡수)·P5(상관 그룹)·P2+P3(speech/asr YAML 외부화) 완료.** 남은 것은 P4 class_defaults(016, **조건부** — 전역 defaults가 이미 있어 실제 중복 실측 후 판단) + **튜닝 슬라이스**(014의 scream_2 민감도·loud_unknown weight, 015의 speech FSM 미탐).
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+
+---
+
+## 2026-07-22 — Speech/ASR 설정 YAML 외부화 + 발화 기준선 (P2+P3)
+
+- **상태**: ✅ · **상세**: [history/015_runtime_yaml.md](history/015_runtime_yaml.md)
+- **한 줄**: speech·asr를 재빌드 없이 튜닝할 수 있게 운영 YAML로 외부화(로더는 **소비자 패키지** — 공용 `internal/config`는 순환이라 불가능)하고, 음성 경로가 회귀 스위트에 하나도 없던 공백을 **발화 기준선 5클립**으로 메웠다. 동작 불변은 동등성 DeepEqual + **기존 12클립 max_agg 소수점까지 동일**로 증명.
+- **★실측 발견**: detect가 발화로 잡는 **10건 중 1건**을 Speech FSM이 못 자른다 — detect는 `max(EMA, peak_hold)` vs 0.60, FSM은 **EMA만** vs 0.35 + `candidate_hold` 2스텝이라, 약한 발화는 CANDIDATE→IDLE로 되돌아간다. P2의 "이원화"가 실제 **미탐**을 만든다는 증거 → 기준선 `speech_weak_cut`에 0으로 고정(고친 게 아니라 잠근 것).
+- **결정**: [GD-071](decisions.md) — 로더 배치(순환 회피)·zero-value 정책(키 존재 검사)·**P2 재정의**·기준선 자산 정책.
 
 ---
 

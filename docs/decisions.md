@@ -78,6 +78,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-068 | 파일 리플레이 캡처 적응 경로 정합 + 리샘플러 품질 스펙(GD-019 supersede): ①`NewFileSourceFromWAV`가 sr≠16k를 에러가 아니라 **라이브와 동일한 `audio.Adapter`**로 적응(16k 입력은 `ident` 바이트 동일 유지). ②`ResampleTaps` 기본 **32→128**(실측: 10kHz 앨리어싱 -21.9→-119.9dB, 7kHz 통과대역 -2.5dB→-0.02%; 비용 RTF 0.003). ③리샘플러 parity를 **"torchaudio 샘플 재현"이 아니라 "절대 스톱밴드 스펙 + 느슨한 교차검증"**으로 정의 | Accepted |
 | GD-069 | 리플레이 기반 튜닝·회귀 하네스 `acu-sed-eval`(P1): 판정 로직은 `internal/eval` 순수 패키지(tag·모델·클립 없이 테스트) + cmd는 `app.Run` 재사용하는 **오프라인 소비자**. ①기준선을 **"추측한 도메인 기대"가 아니라 "실측 후 고정"**으로 정의 — FAIL 시 엔진/기대치 중 무엇이 틀렸는지 구분 가능하게. ②분포 수집은 `yamnet_scores`(상위 8개)가 아니라 **모델 데코레이터로 전체 class_scores** 관측(저점수 클래스 유실 방지). ③**P5(aggregate_groups, 016) 착수 권고** — 실측상 비명 1건이 3~6 카테고리 동시 점화로 aggregate 7~9.4(EMERGENCY 임계 3.0) | Accepted |
 | GD-070 | 상관 카테고리 그룹 `aggregate_groups`(P5, Go 확장): 한 사건이 상관 카테고리 여러 개를 동시 점화해 aggregate가 과도 상승하는 것을 제어. **미선언 시 기존 SUM과 비트 동일**(골든 12종이 증명). mode `max`(+`secondary_weight`)와 `residual_max`. ①순수 MAX는 **과교정**이라 동반 증거 계수 0.25 도입(설계 의도는 동반 증거를 요구하는 것이지 무시하는 게 아니다). ②`loud_unknown`은 latch 아티팩트가 아니라 **대수적 항등식**(raw 합이 정확히 1.0000) → `residual_max`. ③soft/nonsoft 판정은 **억제 이전** 기여로(WARNING 캡 오작동 방지) | Accepted |
+| GD-071 | Speech/ASR 설정 YAML 외부화 + 발화 기준선(P2+P3, Go 확장): 운영 YAML에 `speech_fsm:`/`asr:` 섹션 추가, 로더는 **소비자 패키지**(`speech.LoadFromYAML`/`asr.LoadFromYAML`) — 공용 `internal/config`는 speech·asr가 이미 그걸 import해 **순환이라 불가능**. 섹션 없으면 Default 그대로(동등성 테스트로 증명). 부분 지정은 **키 존재 검사**라 "0 명시"와 "미지정"이 구분된다. ★P2 재정의: detect(0.60/0.75)와 speech_fsm(0.35/0.20)은 "같은 값의 이원화"가 아니라 **서로 다른 신호**를 본다 — detect는 `max(EMA, peak_hold)`, speech FSM은 **EMA만**. ★실측 발견: detect가 잡는 발화의 **10건 중 1건**을 speech FSM이 못 자른다(candidate_hold 미충족) → 기준선 `speech_weak_cut`으로 고정 | Accepted |
 
 ---
 
@@ -656,3 +657,24 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 - **효과(12클립 실측)**: 비명 클립 max_agg **6.1~9.4 → 3.5~5.6**, EMERGENCY 도달 유지. scream_3은 EMERGENCY 도달이 **1.92s → 2.40s로 한 홉 늦춰졌다**(동반 증거 요구가 실제로 작동). glass_3은 EMERGENCY→WARNING(3.719→2.802)으로 **013의 `TODO(tuning)` 항목이 자연 해소**. **민감도 손실**: scream_2 WARNING→ATTENTION(2.034→1.151) — 이전 WARNING은 잔차 이중 계상 덕이라 정당한 탐지가 아니었으므로, 구조 교정을 되돌리는 대신 임계값 튜닝 슬라이스로 넘긴다.
 - 근거: 실측(12클립 × ORT 1.22.2 waveform ONNX), [history/014_aggregate_groups.md](history/014_aggregate_groups.md), [Review_Improve.md](Review_Improve.md) §1.2·§2 P5, [GD-009](decisions.md)·[GD-069](decisions.md).
+
+## GD-071 — Speech/ASR 설정 YAML 외부화 + 발화 기준선
+- **Accepted.** speech·asr를 재빌드 없이 튜닝하기 위해 운영 YAML(`go_port/configs/event_detection.yaml`, Go 정본)에 **Go 확장 섹션** `speech_fsm:`·`asr:`을 추가한다. Python 원본 YAML에는 없는 섹션이고 Python 로더는 이를 보지 않는다(원본 불변).
+
+- **(A) 로더 배치 — 공용 패키지는 불가능**: 최초 설계는 공용 `internal/config/runtime_yaml.go`였으나 **`speech`와 `asr`가 이미 `internal/config`를 import**하고 있어 순환이 된다(`go list -deps`로 확인). → 로더를 **소비자 패키지**에 둔다: `speech.LoadFromYAML`/`ParseFromYAML`, `asr.LoadFromYAML`/`ParseFromYAML`. `internal/detect/yaml.go`(parity 경로, 골든이 잠금)는 **손대지 않고** 같은 파일의 다른 섹션만 읽는다.
+
+- **(B) 하위호환·동등성**: 섹션이 없으면 `DefaultConfig()`가 그대로 나온다. 확장 섹션의 초기값은 **현 코드 기본값과 동일**하게 채워, 외부화 시점에 동작이 변하지 않는다. 증명 2종: ①`ParseFromYAML(섹션 없음) == DefaultConfig` DeepEqual 단위 테스트 ②기존 12클립 기준선이 외부화 전후 **PASS 12·FAIL 0, max_agg 소수점까지 동일**.
+
+- **(C) 부분 지정 zero-value**: 포인터가 아니라 **키 존재 검사**(`if v, ok := sec[key]; ok`)로 한다 — `detect/yaml.go`의 `getFloat(m, key, def)` 관용구와 동일하고, "0을 명시"와 "미지정"이 구분된다. 조용히 스테이지를 망가뜨리는 값은 **로드 시점에 거른다**(`enter<=exit`면 히스테리시스가 무너져 채터링, `trim_frame_length=0`이면 전처리 나눗셈 위험, `min_segment>max_audio`면 전 구간 스킵 — 전부 실행 전엔 안 드러난다). `Enabled`/`DebugWavDir`는 YAML로 받지 않는다(실행 스위치·디버그 편의).
+
+- **(D) ★P2 재정의 — "임계값 이원화"가 아니라 "다른 신호"★**: Review_Improve P2는 detect `human_speech`(0.60/0.75)와 speech FSM(0.35/0.20)이 "같은 evidence를 다른 값으로 본다"고 기술했으나, 코드는 그보다 깊다:
+  - detect: `signal = max(smoothed, peakHold)`를 onset 0.60과 비교 → **트랜지언트에 즉시 반응**
+  - speech FSM: **EMA만**을 enter 0.35와 비교 → EMA가 차오르길 기다림
+  실측에서 detect가 ONSET을 낸 프레임의 EMA는 **0.241**로 아직 0.35에 못 미쳤다(다음 홉 0.408에서 진입). 즉 0.35가 관대해 보여도 **컷팅이 이벤트보다 늦게 시작**한다. 두 숫자를 나란히 놓고 비교하는 것 자체가 오해다 → YAML 주석에 명문화.
+
+- **(E) ★실측 발견 — detect는 잡는데 컷팅이 안 되는 케이스가 실재★**: 소재 10개를 개별 검사한 결과 **1개(0002)**에서 detect는 `class_event=4`(IDLE→ONSET→ACTIVE→DECAY→IDLE)를 내는데 speech FSM은 `segment_cmd=0`이다. 원인: EMA가 enter 0.35를 넘은 뒤 `candidate_hold_steps=2`를 채우기 전에 exit 아래로 떨어져 **CANDIDATE→IDLE로 되돌아간다**(ACTIVE 도달 실패 → 세그먼트 없음). P2가 우려한 비대칭이 **실제 미탐**을 만든다는 증거다. 기준선 클립 `speech_weak_cut`에 **0으로 고정**해, 임계값을 고치면 이 테스트가 깨지도록 남겼다. **값 조정은 하지 않았다** — 튜닝은 별도 슬라이스.
+
+- **(F) 발화 기준선 자산**: 소재 `Python/src/temp_record/*_raw.wav`는 실측 녹음이 아니라 **ASR 디버그 덤프**(`asr_thread.py`의 `_wav_dir`)로 166/167개가 정확히 2.5초(=`max_audio_seconds` 상한)이고 트리거 경계에서 잘려 있다 → 그대로는 `silence_hangover_steps`(2.88s)를 채울 뒤꼬리가 없어 **세그먼트가 원리적으로 안 닫힌다**(실측 0). `tools/eval/gen_speech_clips.py`로 무음 갭(7.0s)과 20ms 페이드를 넣어 합성한다(갭 5.0s는 부족, 직접 접합은 클릭이 `Hammer`/`Knock`으로 오분류 — 둘 다 실측 교정). 클립은 소재가 미추적이라 **미커밋**(생성기·매니페스트만 커밋, 없으면 SKIP).
+
+- **(G) ASR은 기준선에서 제외**: `collect_timeout`/`cooldown`이 **wall clock**(monotonic, Python `time.monotonic()` parity)이라 즉시 끝나는 파일 리플레이에서 재현성이 없다. `enable_speech_fsm`은 **클립별 opt-in** — 켜면 sed_score가 tee로 fan-out되므로(GD-029) 기존 12클립 기준선을 건드리지 않기 위함.
+- 근거: 실측(소재 10개 개별 검사 + 12클립 전후 대조), [history/015_runtime_yaml.md](history/015_runtime_yaml.md), [Review_Improve.md](Review_Improve.md) §2 P2+P3, [GD-029](decisions.md)·[GD-031](decisions.md)·[GD-067](decisions.md)·[GD-069](decisions.md).
