@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -45,6 +47,7 @@ type options struct {
 	captureRate     int
 	captureChannels int
 	captureDtype    string
+	captureDump     string
 	backend         string
 	modelPath       string
 	classMap        string
@@ -76,6 +79,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.source, "source", "live", "input source: live (mic capture, needs -tags live) | file (WAV replay)")
 	fs.StringVar(&o.wav, "wav", "", "input WAV file (16kHz mono/stereo, PCM16 or float32) — source=file")
 	fs.StringVar(&o.device, "device", "", "capture device id/name (source=live; empty=default)")
+	fs.StringVar(&o.captureDump, "capture-dump", "", "write the exact 16k mono audio the engine receives to this WAV path (diagnostics; GD-074)")
 	fs.IntVar(&o.captureRate, "capture-rate", 48000, "capture sample rate (source=live; resampled to 16k)")
 	fs.IntVar(&o.captureChannels, "capture-channels", 1, "capture channels (source=live; downmixed to mono)")
 	fs.StringVar(&o.captureDtype, "capture-dtype", "int16", "capture dtype: int16 | float32 (source=live)")
@@ -126,6 +130,24 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	if err != nil {
 		return app.Result{}, err
 	}
+	// ONNX 백엔드는 C++ 세션을 쥐고 있다. **닫지 않고 os.Exit하면** ORT의 정적 소멸자가
+	// 이미 정리된 런타임 위에서 돌아 `mutex lock failed`로 abort한다 — 파이프라인이 정상
+	// 완료했는데도 exit code가 0이 아니라 SIGABRT(2)가 되어 GD-044 계약이 깨진다(GD-074).
+	// dummy 백엔드는 Closer가 아니라 no-op.
+	if c, ok := model.(io.Closer); ok {
+		defer func() {
+			if cerr := c.Close(); cerr != nil {
+				log.Printf("acu-sed: model close: %v", cerr)
+			}
+		}()
+	}
+	// 세션을 전부 닫은 뒤 ORT 환경까지 파괴해야 정적 소멸자가 abort하지 않는다.
+	// defer는 LIFO라 여기서 걸면 위의 model/asrModel Close **뒤에** 실행된다.
+	defer func() {
+		if serr := app.ShutdownBackend(); serr != nil {
+			log.Printf("acu-sed: backend shutdown: %v", serr)
+		}
+	}()
 
 	// ASR 모델(tag 팩토리, GD-064): 기본 dummy(nil → app이 DummyAsrModel). --asr-backend onnx면
 	// OnnxNemoAsrModel(=-tags onnx 필요). enable-asr가 아니면 구성하지 않는다.
@@ -139,6 +161,13 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		})
 		if err != nil {
 			return app.Result{}, err
+		}
+		if c, ok := asrModel.(io.Closer); ok {
+			defer func() {
+				if cerr := c.Close(); cerr != nil {
+					log.Printf("acu-sed: asr model close: %v", cerr)
+				}
+			}()
 		}
 	}
 
@@ -180,6 +209,26 @@ func run(ctx context.Context, o options) (app.Result, error) {
 			return app.Result{}, err
 		}
 		log.Printf("acu-sed: live capture rate=%d ch=%d dtype=%s → 16k mono", o.captureRate, o.captureChannels, o.captureDtype)
+	}
+
+	// --capture-dump: 엔진이 **실제로 받은** 16k mono를 그대로 WAV로 남긴다(GD-074).
+	// 캡처 적응(GD-068) 이후·RingBuffer 직전 지점이라 "detect가 본 소리"와 동일하다 —
+	// 녹음 도구로 따로 딴 파일과 달리 AGC·다른 디바이스 설정이 끼어들지 않아, 라이브 경로와
+	// 파일 경로를 직접 대조할 수 있다(017 진단의 남은 가설).
+	if o.captureDump != "" {
+		dumpW, derr := audio.NewStreamWAVWriter(o.captureDump, settings.AudioSampleRateHz)
+		if derr != nil {
+			return app.Result{}, fmt.Errorf("capture-dump: %w", derr)
+		}
+		defer func() {
+			if cerr := dumpW.Close(); cerr != nil {
+				log.Printf("acu-sed: capture-dump close: %v", cerr)
+			} else {
+				log.Printf("acu-sed: capture-dump wrote %s (%.2fs)",
+					o.captureDump, float64(dumpW.Samples())/float64(settings.AudioSampleRateHz))
+			}
+		}()
+		src = audio.NewDumpSource(src, dumpW)
 	}
 
 	// segment notifier: 기본 collector, -tags zmq + --zmq-endpoint면 ZmqNotifier(GD-045).

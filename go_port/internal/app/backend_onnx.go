@@ -37,3 +37,7 @@ func newLogMelOnnxModel(spec ModelSpec) (sed.Model, error) {
 		HopSeconds:           hop,
 	})
 }
+
+// ShutdownBackend(tag onnx)는 ORT 환경을 파괴한다 — 모든 세션을 닫은 **뒤** 프로세스 종료 직전 1회.
+// 이걸 빠뜨리면 ORT 정적 소멸자가 abort한다(GD-074). 자세한 근거는 sed/onnx.DestroyEnv 주석.
+func ShutdownBackend() error { return onnx.DestroyEnv() }

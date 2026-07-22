@@ -163,3 +163,16 @@ func shapeToInts(s ort.Shape) []int {
 	}
 	return out
 }
+
+// DestroyEnv는 ORT 환경을 파괴한다(프로세스 종료 직전 1회).
+//
+// **왜 필요한가**: 환경을 살려둔 채 os.Exit하면 ORT의 C++ **정적 소멸자**가 이미 정리된
+// 런타임 위에서 돌아 `mutex lock failed: Invalid argument`로 abort한다 — 파이프라인이
+// 정상 완료했는데도 exit code가 0이 아니라 SIGABRT가 되어 GD-044 계약이 깨진다(GD-074).
+// 모든 세션을 닫은 **뒤에** 호출해야 한다. 초기화된 적이 없으면 no-op.
+func DestroyEnv() error {
+	if !ort.IsInitialized() {
+		return nil
+	}
+	return ort.DestroyEnvironment()
+}
