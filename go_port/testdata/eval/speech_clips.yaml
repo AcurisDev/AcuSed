@@ -63,7 +63,7 @@ clips:
         min_segment_cmds: 1
         max_segment_cmds: 1
     - wav: testdata/eval/clips/speech_weak_cut.wav
-      note: "TODO(tuning): detect는 발화로 잡는데(class_events=4) Speech FSM은 세그먼트를 못 만든다(0). EMA가 enter 0.35를 넘은 뒤 candidate_hold 2스텝을 채우기 전에 떨어진다. 소재 10개 중 1개 꼴. **의도된 동작이 아니라 실측이다** — P2 임계값 정합의 근거."
+      note: "★016(GD-072)에서 해소됨: 0 → 1. 015에서는 detect가 잡는데(class_events=4) FSM이 못 잘라 0으로 **잠가둔** 결함이었다. ema_alpha 0.25→0.35로 EMA가 짧은 발화 안에서 enter까지 올라오게 해 해결. 다시 0이 되면 회귀다."
       enable_speech_fsm: true
       expect:
         final_severity: NORMAL
@@ -71,8 +71,8 @@ clips:
         must_include_categories:
             - human_speech
         min_class_events: 4
-        min_segment_cmds: 0
-        max_segment_cmds: 0
+        min_segment_cmds: 1
+        max_segment_cmds: 1
     - wav: testdata/eval/clips/silence_only.wav
       note: "무음 → 무반응. 오탐 감시(must_not_trigger의 실질 역할)."
       enable_speech_fsm: true
@@ -82,3 +82,14 @@ clips:
         min_class_events: 0
         min_segment_cmds: 0
         max_segment_cmds: 0
+    - wav: testdata/eval/clips/speech_continuous.wav
+      note: "연속 3발화(갭 0.5s) → 하나의 세그먼트로 병합. 이 클립의 **ASR 재트리거**(GD-072)는 하네스가 못 본다(wall clock 의존) — acu-sed-smoke --timeout으로 실측한다."
+      enable_speech_fsm: true
+      expect:
+        final_severity: NORMAL
+        max_severity: ATTENTION
+        must_include_categories:
+            - human_speech
+        min_class_events: 4
+        min_segment_cmds: 1
+        max_segment_cmds: 1

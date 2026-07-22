@@ -50,6 +50,8 @@ SAMPLE_RATE = 16000
 LONG_GAP_S = 7.0
 # 짧은 갭은 위 합계 미만이라 두 발화가 **하나의 세그먼트로 병합**되어야 한다.
 SHORT_GAP_S = 1.5
+# 연속 발화(거의 쉬지 않고 말함) — ASR 재트리거 결함 재현용.
+CONTINUOUS_GAP_S = 0.5
 LEAD_S = 1.0
 
 # 접합부 페이드(초). 무음↔발화를 그냥 이어붙이면 **계단 불연속 = 광대역 클릭**이 생겨
@@ -80,6 +82,13 @@ CLIPS = [
      "detect는 발화로 잡지만 Speech FSM은 세그먼트를 못 만든다(P2 비대칭 실측)"),
     ("silence_only", [], LONG_GAP_S,
      "무음만 → 아무것도 점화되지 않아야 한다(오탐 감시)"),
+    # ★ ASR 연속 발화 재트리거(GD-051 갭) 재현용. 갭이 hangover보다 짧아 **하나의 연속
+    #   발화 구간**으로 보이므로, detect는 시작에서만 트리거 class_event를 낸다.
+    #   `TriggerActive` 훅이 nil이면 ASR은 첫 결과 뒤 재진입 경로가 죽어 다시 돌지 않는다.
+    #   주의: 하네스(정확 윈도우 종료)로는 ASR을 관측할 수 없다 — wall clock 의존이라
+    #   `acu-sed-smoke --timeout`으로 실측한다(GD-071 (G) 참조).
+    ("speech_continuous", [1, 4, 5], CONTINUOUS_GAP_S,
+     "연속 3발화(갭 0.5s) → ASR 재트리거 결함 재현용(하네스 아닌 smoke로 관측)"),
 ]
 
 
