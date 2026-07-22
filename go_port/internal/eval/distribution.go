@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/acuris/pytogo/internal/audio"
 	"github.com/acuris/pytogo/internal/sed"
 )
 
@@ -127,10 +128,21 @@ func (c *ScoreCollector) Stats(threshold float64) []ClassStats {
 type RecordingModel struct {
 	Inner     sed.Model
 	Collector *ScoreCollector
+	// Levels는 윈도우별 rms_dbfs를 모은다(nil 허용, 017/GD-073).
+	//
+	// **왜 여기서 재는가**: `rms_dbfs`는 `msg.SedScore`에 있지만 그 큐는 detect만 소비하고
+	// event_output(OnEvent sink)으로는 흐르지 않는다. 반면 모델 데코레이터는 detect가 보는
+	// 것과 **같은 윈도우 pcm**을 그대로 받으므로, 파이프라인을 건드리지 않고 레벨을 관측할 수 있다.
+	// detect의 level_gate(min_rms_db_for_onset 등)와 대조하려면 이 값이 필요하다.
+	Levels *LevelCollector
 }
 
 // Predict는 내부 모델에 위임하고 결과를 기록한다.
 func (m RecordingModel) Predict(pcm []float32, sampleRate int) (map[string]float64, error) {
+	if m.Levels != nil {
+		// 엔진 경계에서 pcm은 이미 mono다(GD-005) → channels=1.
+		m.Levels.Add(audio.ComputeLevels(pcm, 1).RmsDbfs)
+	}
 	scores, err := m.Inner.Predict(pcm, sampleRate)
 	if err != nil {
 		return scores, err
@@ -139,4 +151,25 @@ func (m RecordingModel) Predict(pcm []float32, sampleRate int) (map[string]float
 		m.Collector.Add(scores)
 	}
 	return scores, nil
+}
+
+// LevelCollector는 윈도우별 rms_dbfs를 모아 백분위를 낸다(017).
+type LevelCollector struct {
+	values []float64
+}
+
+// Add는 한 윈도우의 rms_dbfs를 기록한다.
+func (c *LevelCollector) Add(rmsDbfs float64) { c.values = append(c.values, rmsDbfs) }
+
+// Frames는 수집한 윈도우 수다.
+func (c *LevelCollector) Frames() int { return len(c.values) }
+
+// Stats는 rms_dbfs의 (p05, p50, p95, max)를 반환한다. 비었으면 전부 0.
+func (c *LevelCollector) Stats() (p05, p50, p95, max float64) {
+	if len(c.values) == 0 {
+		return 0, 0, 0, 0
+	}
+	sorted := append([]float64(nil), c.values...)
+	sort.Float64s(sorted)
+	return Percentile(sorted, 5), Percentile(sorted, 50), Percentile(sorted, 95), sorted[len(sorted)-1]
 }

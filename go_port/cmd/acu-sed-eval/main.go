@@ -403,7 +403,10 @@ func runDistribution(args []string) error {
 	// 모델을 감싸 **전체 class_scores**를 관측한다. yamnet_scores 이벤트는 상위 8개뿐이라
 	// 저점수 클래스(P6가 문제 삼는 대상)의 통계가 통째로 사라진다.
 	col := eval.NewScoreCollector()
-	recording := eval.RecordingModel{Inner: model, Collector: col}
+	// 레벨(rms_dbfs)도 같은 데코레이터에서 관측한다 — detect의 level_gate와 대조하려면 필요한데,
+	// rms_dbfs는 sed_score에만 있고 OnEvent로는 흐르지 않는다(017/GD-073).
+	lv := &eval.LevelCollector{}
+	recording := eval.RecordingModel{Inner: model, Collector: col, Levels: lv}
 
 	clips := 0
 	for _, clip := range mf.Clips {
@@ -421,6 +424,13 @@ func runDistribution(args []string) error {
 	if clips == 0 {
 		return fmt.Errorf("평가한 클립이 없다(클립 파일을 확인하라)")
 	}
+
+	// 레벨 요약 — detect level_gate(min_rms_db_for_onset 등)와 대조용.
+	p05, p50l, p95l, maxl := lv.Stats()
+	fmt.Printf("\n입력 레벨 rms_dbfs — p05 %.1f · p50 %.1f · p95 %.1f · max %.1f (윈도우 %d개)\n",
+		p05, p50l, p95l, maxl, lv.Frames())
+	fmt.Printf("  참고: level_gate.min_rms_db_for_onset=%.1f · weight ramp %.1f~%.1f\n",
+		cfg.LevelGate.MinRmsDbForOnset, cfg.LevelGate.WeightLminDb, cfg.LevelGate.WeightLmaxDb)
 
 	stats := col.Stats(*threshold)
 	fmt.Printf("\n클래스별 raw 점수 분포 — 클립 %d개 · 윈도우 %d개 · 클래스 %d종\n",

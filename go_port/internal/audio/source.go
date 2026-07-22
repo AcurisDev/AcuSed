@@ -171,8 +171,14 @@ func (s *FileSource) Stop() error {
 	return nil
 }
 
+// wavFormatExtensible은 WAVE_FORMAT_EXTENSIBLE(0xFFFE)이다.
+// 실제 포맷은 fmt 청크 확장부의 SubFormat GUID 첫 2바이트에 들어 있다 — macOS/Windows 녹음
+// 도구가 흔히 내보내는 형식이라, 이걸 모르면 실기 녹음을 **아예 읽지 못한다**(GD-073).
+const wavFormatExtensible = 0xFFFE
+
 // ParseWAVMono는 WAV 바이트를 파싱해 mono float32([-1,1])와 sample_rate를 반환한다.
-// PCM int16(format 1, 16bit)과 IEEE float32(format 3, 32bit)를 지원하고, 다채널은 평균으로 downmix한다.
+// PCM int16/int32(format 1)과 IEEE float32(format 3, 32bit)를 지원하고, 다채널은 평균으로 downmix한다.
+// WAVE_FORMAT_EXTENSIBLE은 SubFormat GUID를 읽어 위 포맷으로 환원한다.
 func ParseWAVMono(data []byte) ([]float32, int, error) {
 	if len(data) < 12 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
 		return nil, 0, errors.New("audio: not a RIFF/WAVE file")
@@ -204,6 +210,14 @@ func ParseWAVMono(data []byte) ([]float32, int, error) {
 			numChannels = binary.LittleEndian.Uint16(data[body+2 : body+4])
 			sampleRate = binary.LittleEndian.Uint32(data[body+4 : body+8])
 			bitsPerSample = binary.LittleEndian.Uint16(data[body+14 : body+16])
+			// EXTENSIBLE이면 실제 포맷은 SubFormat GUID 첫 2바이트다(fmt 40바이트 이상).
+			// 이걸 무시하고 bitsPerSample만 보면 **int32 PCM을 float32로 오독**한다.
+			if audioFormat == wavFormatExtensible {
+				if size < 40 {
+					return nil, 0, errors.New("audio: WAVE_FORMAT_EXTENSIBLE인데 fmt 청크에 SubFormat이 없다")
+				}
+				audioFormat = binary.LittleEndian.Uint16(data[body+24 : body+26])
+			}
 			haveFmt = true
 		case "data":
 			dataBytes = data[body : body+size]
@@ -248,6 +262,22 @@ func decodeAndDownmix(audioFormat, bitsPerSample uint16, channels int, data []by
 				sum += float32(v) / 32768.0
 			}
 			out[f] = sum / float32(channels)
+		}
+		return out, nil
+	case audioFormat == 1 && bitsPerSample == 32:
+		// int32 PCM. macOS 녹음 도구가 EXTENSIBLE + SubFormat=PCM + 32bit로 자주 내보낸다.
+		bytesPerFrame := 4 * channels
+		frames := len(data) / bytesPerFrame
+		out := make([]float32, frames)
+		const scale = 1.0 / 2147483648.0 // 2^31
+		for f := 0; f < frames; f++ {
+			var sum float64
+			base := f * bytesPerFrame
+			for c := 0; c < channels; c++ {
+				v := int32(binary.LittleEndian.Uint32(data[base+4*c : base+4*c+4]))
+				sum += float64(v) * scale
+			}
+			out[f] = float32(sum / float64(channels))
 		}
 		return out, nil
 	case audioFormat == 3 && bitsPerSample == 32:
