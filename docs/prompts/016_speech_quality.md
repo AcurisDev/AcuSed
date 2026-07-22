@@ -49,6 +49,17 @@
   - **검증 클립**: `gen_speech_clips.py`에 **연속 다발화 클립**(cooldown(1.0s)보다 긴 연속 발화, 발화 사이 무음이 hangover보다 짧음) 추가
     → 현재 동작(asr_results=1)을 먼저 실측·기록한 뒤, 배선 후 ≥2가 됨을 기준선으로 증명(전후 diff가 곧 결함 수정 증거).
 
+(B-2) ★사용자 요구: 연속 발화의 인식 **커버리지 갭 최소화**★ (재트리거 배선 후 이어서)
+  - 배선만으로는 인식 사이에 공백이 남을 수 있다: PROCESSING 종료 → cooldown(1.0s) 대기 → 재진입은
+    `BeginReentryFromRing(now - lookback 1.5s)`라 **lookback이 cooldown 공백을 되돌려 읽는다** — 이론상
+    lookback(1.5) > cooldown(1.0)이면 오디오 커버리지 갭은 없어야 하나, collect/tail 타이밍에 따라 실제는 다를 수 있다.
+  - **측정**: 연속 다발화 클립에서 asr_result들의 `[segment_start_ts, segment_end_ts]` 합집합 vs 실제 발화 구간을 비교해
+    **미커버 구간(초)·중복 구간(초)**을 수치로 뽑는다(하네스 또는 JSONL 후처리 — 최소 구현, 과설계 금지).
+  - **튜닝**: 갭이 있으면 YAML `asr:` 노브로 조인다 — `cooldown_seconds` ↓(예: 1.0→0.3~0.5) 및/또는 `lookback_seconds` 확인.
+    트레이드오프 명시: cooldown을 줄이면 인식 빈도·CPU가 늘고, lookback>cooldown이면 같은 오디오가 **중복 인식**될 수 있다
+    (KWS 분류라 중복은 대체로 무해하나 소비자 중복 처리 고려). 채택값과 근거(측정 수치)를 YAML 주석+history에 기록.
+  - 목표(기준선으로 고정): 연속 발화 클립에서 **미커버 구간 ≈ 0**(발화 중 놓치는 오디오 없음), 중복은 허용 한도 명시.
+
 (C) 기준선 갱신 범위.
   - ①로 speech_clips.yaml(세그먼트 수), ②로 신규 클립 항목이 바뀐다. 시드(비발화) 기준선은 **불변이어야 함**(변하면 회귀).
   - 재생성은 항목별로 의도 명시 + history에 전후 표.
