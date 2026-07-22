@@ -3697,3 +3697,63 @@ categories:
         onset_hold_steps: 2
         decay_hold_steps: 3
         recent_latch_steps: 8
+
+# =====================================================================================
+# Go 확장 섹션 (Python 원본에 없음 — Go 로더만 읽는다, GD-071)
+#
+# detect 로더(`internal/detect/yaml.go`, parity 경로)는 이 섹션들을 **보지 않는다**.
+# 각각 `internal/speech.LoadFromYAML` / `internal/asr.LoadFromYAML`이 읽는다.
+# 섹션을 통째로 지우면 코드의 DefaultConfig()가 그대로 쓰인다(하위호환).
+# 아래 값들은 **현재 코드 기본값과 동일**하다 — 외부화 시점에 동작이 변하지 않게 한 것이고,
+# 이제부터는 이 파일이 단일 소스다(재빌드 없이 튜닝).
+# =====================================================================================
+
+# --- Speech FSM (발화 구간 컷팅) ---
+#
+# ★detect human_speech와의 관계 — 두 층은 "같은 값의 이원화"가 아니다★
+#
+#   detect human_speech : signal = max(EMA, peak_hold) 를 onset 0.60 / active 0.75와 비교
+#                         → "음성이 났다"는 **이벤트**(severity 기여 + ASR 트리거)
+#   speech_fsm(아래)    : EMA만 을 enter 0.35 / exit 0.20과 비교
+#                         → 발화의 시작·끝 **경계**(세그먼트 컷팅)
+#
+# 임계값만 보면 0.35가 0.60보다 관대해 보이지만, **보는 신호가 다르다**. detect는 peak_hold가
+# 있어 트랜지언트에 즉시 반응하는 반면 speech_fsm은 EMA가 차오르길 기다린다 — 실측에서
+# detect가 ONSET을 낸 프레임의 EMA는 0.241로, 아직 0.35에 못 미쳤다(다음 홉에서 0.408로 진입).
+# 즉 **컷팅이 이벤트보다 늦게 시작**한다. 그래서 lookback_seconds로 시작 경계를 앞당긴다.
+#
+# 의도: 컷팅은 관대하게(발화를 잘라먹지 않게), 이벤트/ASR 트리거는 엄격하게(오탐 억제).
+# 값을 바꾸면 `acu-sed-eval evaluate`의 발화 기준선(speech_* 클립)이 깨진다 — 그게 목적이다.
+speech_fsm:
+  evidence_labels: ["Speech", "Conversation", "Narration, monologue", "Babbling", "Whispering"]
+  ema_alpha: 0.25
+  enter_threshold: 0.35        # EMA 기준(detect의 0.60은 max(EMA,peak) 기준 — 직접 비교 금물)
+  exit_threshold: 0.20         # enter > exit (히스테리시스, 로더가 검증)
+  candidate_hold_steps: 2      # CANDIDATE→ACTIVE 확정에 필요한 연속 스텝
+  silence_hangover_steps: 6    # ×hop 0.48s = 2.88초 무음이라야 세그먼트가 닫힌다
+  lookback_seconds: 0.5        # 시작 경계를 앞당김(EMA 지연 보정)
+  lookahead_seconds: 0.2       # 종료 경계를 늘림
+
+# --- ASR (발화 구간 → 인식) ---
+#
+# 주의: collect_timeout_seconds / cooldown_seconds는 **wall clock**(monotonic) 기준이다
+# (Python asr_thread의 time.monotonic() parity). stream_ts가 아니므로, 파일 리플레이를
+# 빠르게 돌리면 이 타임아웃은 사실상 발동하지 않는다 — 리플레이에서 ASR을 관측하려면
+# 실행이 그만큼 지속돼야 한다(그래서 eval 기준선은 ASR을 포함하지 않는다).
+asr:
+  trigger_category: human_speech   # 이 카테고리의 class_event가 ASR을 트리거
+  max_audio_seconds: 2.5
+  lookback_seconds: 1.5            # window(0.96) + onset_hold(0.48) + margin
+  tail_margin_seconds: 0.5         # hop(0.48s) 1회분
+  min_segment_seconds: 0.5         # 이보다 짧은 구간은 스킵
+  collect_timeout_seconds: 2.5     # wall clock
+  cooldown_seconds: 1.0            # wall clock
+  poll_timeout_seconds: 0.1
+  preprocess:
+    normalize_peak: false
+    noise_gate_enabled: false
+    noise_gate_threshold_db: -30.0
+    trim_silence: true
+    trim_threshold_db: -45.0
+    trim_margin_s: 0.3
+    trim_frame_length: 512
