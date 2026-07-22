@@ -43,6 +43,17 @@
 
 ---
 
+## 2026-07-22 — 실기 발화 onset 미탐 진단 (임계값 변경 없음)
+
+- **상태**: ✅ · **상세**: [history/017_speech_onset_calibration.md](history/017_speech_onset_calibration.md)
+- **한 줄**: 사용자 보고 미탐을 실측으로 가렸다. **세 가설(임계값 과상향·레벨 게이트·모델 한계) 전부 반증** — missed 클립의 Speech raw가 **p50 0.9952**(onset 0.60), rms **p50 -38.4dB**(게이트 -55)로 여유가 크고, **미탐 자체가 재현되지 않았다**(missed 4종이 control과 구분 없이 정상 점화). 규율대로 **임계값을 하나도 바꾸지 않았다**.
+- **★부수 발견**: 실기 녹음이 `WAVE_FORMAT_EXTENSIBLE`+**int32 PCM**이라 파서가 **아예 읽지 못했다**(진단 착수 즉시 차단). SubFormat GUID 환원 + int32 디코딩 추가 — bits만 보고 float32로 처리하면 **조용히 오독**하는 함정이라 전용 테스트로 고정.
+- **★역효과 실측**: onset 0.60→0.45만 해도 사용자 ambient 녹음이 human_speech 오탐(배경음 Speech p95 0.63) → GD-067의 0.60은 이 환경에서 정당(Supersede 안 함).
+- **다음**: 파일 경로는 깨끗하므로 **라이브 캡처 경로** 진단이 남았다 — `--log-verbose`로 코드 변경 없이 미탐 순간의 raw 점수 관측 가능(history 017에 판정표).
+- **결정**: [GD-073](decisions.md)
+
+---
+
 ## 2026-07-22 — speech 경로 품질 결함 2종 (weak_cut 튜닝 + ASR 재트리거)
 
 - **상태**: ✅ · **상세**: [history/016_speech_quality.md](history/016_speech_quality.md)

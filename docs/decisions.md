@@ -80,6 +80,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-070 | 상관 카테고리 그룹 `aggregate_groups`(P5, Go 확장): 한 사건이 상관 카테고리 여러 개를 동시 점화해 aggregate가 과도 상승하는 것을 제어. **미선언 시 기존 SUM과 비트 동일**(골든 12종이 증명). mode `max`(+`secondary_weight`)와 `residual_max`. ①순수 MAX는 **과교정**이라 동반 증거 계수 0.25 도입(설계 의도는 동반 증거를 요구하는 것이지 무시하는 게 아니다). ②`loud_unknown`은 latch 아티팩트가 아니라 **대수적 항등식**(raw 합이 정확히 1.0000) → `residual_max`. ③soft/nonsoft 판정은 **억제 이전** 기여로(WARNING 캡 오작동 방지) | Accepted |
 | GD-071 | Speech/ASR 설정 YAML 외부화 + 발화 기준선(P2+P3, Go 확장): 운영 YAML에 `speech_fsm:`/`asr:` 섹션 추가, 로더는 **소비자 패키지**(`speech.LoadFromYAML`/`asr.LoadFromYAML`) — 공용 `internal/config`는 speech·asr가 이미 그걸 import해 **순환이라 불가능**. 섹션 없으면 Default 그대로(동등성 테스트로 증명). 부분 지정은 **키 존재 검사**라 "0 명시"와 "미지정"이 구분된다. ★P2 재정의: detect(0.60/0.75)와 speech_fsm(0.35/0.20)은 "같은 값의 이원화"가 아니라 **서로 다른 신호**를 본다 — detect는 `max(EMA, peak_hold)`, speech FSM은 **EMA만**. ★실측 발견: detect가 잡는 발화의 **10건 중 1건**을 speech FSM이 못 자른다(candidate_hold 미충족) → 기준선 `speech_weak_cut`으로 고정 | Accepted |
 | GD-072 | speech 경로 품질 결함 2종 해소(설정 튜닝 + 기존 훅 배선, 코어/parity 불변): ①**`speech_fsm.ema_alpha` 0.25→0.35** — 015가 0으로 잠가둔 `speech_weak_cut`(detect는 잡는데 FSM은 못 자름) 해소. 근본 원인은 임계값이 아니라 **EMA가 짧은 발화 안에서 enter까지 못 올라오는 것**. 2차원 그리드 18조합 실측: α≥0.35면 enter/hold 어느 조합에서도 해소, `candidate_hold` 2→1로도 되지만 **지속성 요구를 없애는** 것이라 미채택. 시드 12클립 오탐 0. ②**`TriggerActive` 배선**(app 레벨 관찰, detect 코어 불변) — 연속 발화 시 재진입 경로가 죽어 첫 결과 후 ASR이 멈추던 갭. **라벨별 집합**으로 추적(Python `is_category_active` = 카테고리 안 어느 한 클래스라도 ONSET/ACTIVE) | Accepted |
+| GD-073 | 실기 발화 onset 미탐 진단(017) — **임계값 변경 없음**: ①착수 즉시 막힌 갭을 먼저 해소(`WAVE_FORMAT_EXTENSIBLE`+int32 PCM 미지원 → 실기 녹음을 아예 못 읽었다. SubFormat GUID 환원 + int32 디코딩, 오독 방지 테스트). ②실측 결과 **세 가설이 전부 반증**: (a)임계값 과상향 아님(missed 클립 Speech raw **p50 0.9952** ≫ onset 0.60) (b)레벨 게이트 아님(rms **p50 -38.4dB** ≫ -55) (c)모델 한계 아님(YAMNet이 거의 1.0). ③**미탐이 재현되지 않았다** — missed 4종이 control과 구분 없이 정상 점화. 결함은 파일/detect 경로가 아니라 **라이브 캡처 경로**에 있을 가능성이 크다. ④onset 하향은 **역효과 실측**: 0.60→0.45만 해도 사용자 ambient 녹음이 human_speech 오탐 → GD-067의 0.60은 이 환경에서 정당하다(Supersede 안 함) | Accepted |
 
 ---
 
@@ -700,3 +701,39 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **검증 3층(전부 결정적·tag-free)**: 추적기 단위 3종 / `asr.RunStage` 재진입(Clock 주입: nil→1건, 훅→2건 이상, false→1건) / `app.Run` end-to-end(카테고리를 ACTIVE로 유지 → `asr_results>=2`; **배선을 빼면 1로 FAIL**하는 것을 확인해 회귀 검출력 확보).
 - **왜 하네스 기준선에 못 넣는가**: 파일 리플레이를 빠르게 돌리면 오디오 소진 후 detect가 IDLE로 내려가 **재진입 조건 자체가 사라진다**(smoke 실측은 수정 후에도 1). ASR은 wall clock 의존이라 애초에 기준선에서 제외돼 있다(GD-071 (G)). → end-to-end 증명은 점수를 유지하는 합성 모델로 만들었다.
 - 근거: 2차원 스윕 18조합 + 오탐 검사 12클립 + 전후 기준선, [history/016_speech_quality.md](history/016_speech_quality.md), [GD-031](decisions.md)·[GD-051](decisions.md)·[GD-069](decisions.md)·[GD-071](decisions.md).
+
+## GD-073 — 실기 발화 onset 미탐 진단(측정 결과: 임계값 변경 없음)
+- **Accepted.** 사용자 보고("실제 발화인데 detect human_speech가 ONSET조차 못 하는 미탐")를 실측으로 가렸다. 프롬프트가 세운 세 가설 — (a)임계값 과상향 (b)레벨 게이트 (c)모델 한계 — 이 **전부 반증**됐고, 규율대로(**측정 전에 임계값을 움직이지 않는다**) 값은 하나도 바꾸지 않았다.
+
+### (A) 선행 갭: 실기 녹음을 아예 읽지 못했다
+
+`ParseWAVMono`가 `WAVE_FORMAT_EXTENSIBLE`(0xFFFE)을 지원하지 않아 10개 클립 전부 `unsupported WAV format=65534`로 거부됐다. 실제 포맷은 fmt 확장부 **SubFormat GUID** 첫 2바이트에 있고, 이 파일들은 **SubFormat=1(PCM) + 32bit = int32 정수 PCM**이었다. macOS/Windows 녹음 도구가 흔히 쓰는 형식이라 앞으로도 반복된다.
+**함정**: `bitsPerSample`만 보고 float32로 처리하면 int32를 **조용히 오독**한다(에러 없이 값만 쓰레기). → SubFormat 환원 + int32 전용 디코딩, 오독 시 범위를 벗어나는 것으로 검출하는 테스트를 함께 넣었다.
+
+### (B) 측정 결과 (4 missed / 3 control / 3 ambient, 각 6초 48k 스테레오)
+
+| 클립군 | Speech raw p50 | p90 | >0.3 비율 | rms_dbfs p50 |
+|---|---|---|---|---|
+| **missed** | **0.9952** | 0.9998 | 81.8% | **-38.4** |
+| control | 0.9774 | 0.9997 | 60.6% | -36.6 |
+| ambient | 0.0120 | 0.2161 | 9.1% | -46.7 |
+
+- **(a) 반증**: onset은 0.60인데 missed의 Speech가 **p50 0.9952**다. 여유가 0.39 이상이다.
+- **(b) 반증**: `min_rms_db_for_onset`이 -55인데 missed의 rms는 **p50 -38.4dB**다.
+- **(c) 반증**: YAMNet이 거의 1.0을 낸다 — 모델은 이 발화를 아주 잘 잡는다.
+- **★미탐 자체가 재현되지 않았다**: `evaluate`에서 missed 4종이 전부 `human_speech` 정상 점화(class_events 2, ATTENTION)로 **control과 구분되지 않는다**. missed 쪽이 오히려 >0.3 비율이 더 높다.
+
+### (C) 임계값 하향은 역효과 — 실측
+
+| onset | ambient 오탐 |
+|---|---|
+| 0.60(현행) | 없음 |
+| 0.45 | **ambient_03이 human_speech 점화** |
+| 0.35 | **ambient_03이 human_speech 점화** |
+
+사용자 환경의 배경음은 Speech raw **p95 0.63 / max 0.87**로, 0.60 바로 아래까지 올라온다. → **GD-067의 0.60은 이 환경에서 정당하다. Supersede하지 않는다.**
+
+### (D) 결론과 남은 가설
+
+파일 리플레이·detect 경로에는 결함이 없다. 미탐은 **라이브 캡처 경로**에서 발생하거나, 이번 녹음이 미탐 조건을 담지 못했다는 뜻이다. 남은 후보: 캡처 디바이스/게인 차이(녹음 도구는 AGC가 걸렸을 수 있다), `--capture-dtype/-rate/-channels` 불일치, 디바이스 선택 오류. **다음 진단은 라이브 경로에서** 해야 하며, `--log-events --log-verbose`(GD-067)가 per-frame raw 점수를 출력하므로 **코드 변경 없이** 미탐 순간의 Speech 점수·레벨을 볼 수 있다.
+- 근거: [history/017_speech_onset_calibration.md](history/017_speech_onset_calibration.md), 실기 녹음 10종 실측, [GD-067](decisions.md)(유지)·[GD-068](decisions.md)·[GD-069](decisions.md).
