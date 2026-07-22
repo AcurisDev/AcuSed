@@ -81,6 +81,8 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-071 | Speech/ASR 설정 YAML 외부화 + 발화 기준선(P2+P3, Go 확장): 운영 YAML에 `speech_fsm:`/`asr:` 섹션 추가, 로더는 **소비자 패키지**(`speech.LoadFromYAML`/`asr.LoadFromYAML`) — 공용 `internal/config`는 speech·asr가 이미 그걸 import해 **순환이라 불가능**. 섹션 없으면 Default 그대로(동등성 테스트로 증명). 부분 지정은 **키 존재 검사**라 "0 명시"와 "미지정"이 구분된다. ★P2 재정의: detect(0.60/0.75)와 speech_fsm(0.35/0.20)은 "같은 값의 이원화"가 아니라 **서로 다른 신호**를 본다 — detect는 `max(EMA, peak_hold)`, speech FSM은 **EMA만**. ★실측 발견: detect가 잡는 발화의 **10건 중 1건**을 speech FSM이 못 자른다(candidate_hold 미충족) → 기준선 `speech_weak_cut`으로 고정 | Accepted |
 | GD-072 | speech 경로 품질 결함 2종 해소(설정 튜닝 + 기존 훅 배선, 코어/parity 불변): ①**`speech_fsm.ema_alpha` 0.25→0.35** — 015가 0으로 잠가둔 `speech_weak_cut`(detect는 잡는데 FSM은 못 자름) 해소. 근본 원인은 임계값이 아니라 **EMA가 짧은 발화 안에서 enter까지 못 올라오는 것**. 2차원 그리드 18조합 실측: α≥0.35면 enter/hold 어느 조합에서도 해소, `candidate_hold` 2→1로도 되지만 **지속성 요구를 없애는** 것이라 미채택. 시드 12클립 오탐 0. ②**`TriggerActive` 배선**(app 레벨 관찰, detect 코어 불변) — 연속 발화 시 재진입 경로가 죽어 첫 결과 후 ASR이 멈추던 갭. **라벨별 집합**으로 추적(Python `is_category_active` = 카테고리 안 어느 한 클래스라도 ONSET/ACTIVE) | Accepted |
 | GD-073 | 실기 발화 onset 미탐 진단(017) — **임계값 변경 없음**: ①착수 즉시 막힌 갭을 먼저 해소(`WAVE_FORMAT_EXTENSIBLE`+int32 PCM 미지원 → 실기 녹음을 아예 못 읽었다. SubFormat GUID 환원 + int32 디코딩, 오독 방지 테스트). ②실측 결과 **세 가설이 전부 반증**: (a)임계값 과상향 아님(missed 클립 Speech raw **p50 0.9952** ≫ onset 0.60) (b)레벨 게이트 아님(rms **p50 -38.4dB** ≫ -55) (c)모델 한계 아님(YAMNet이 거의 1.0). ③**미탐이 재현되지 않았다** — missed 4종이 control과 구분 없이 정상 점화. 결함은 파일/detect 경로가 아니라 **라이브 캡처 경로**에 있을 가능성이 크다. ④onset 하향은 **역효과 실측**: 0.60→0.45만 해도 사용자 ambient 녹음이 human_speech 오탐 → GD-067의 0.60은 이 환경에서 정당하다(Supersede 안 함) | Accepted |
+| GD-074 | 라이브 캡처 덤프 `--capture-dump`(진단 도구) + ORT 종료 abort 수정: ①캡처 적응 후·RingBuffer 직전, 즉 **detect가 실제로 본 16k mono**를 WAV로 남겨 라이브↔파일 경로를 직접 대조. Source 데코레이터라 파이프라인 불변이나 **ErrSource를 보존**해야 한다(RunInput의 타입 단언으로 디바이스 복원이 켜지므로 그냥 감싸면 GD-027/028이 조용히 죽는다). ②기존 결함: 세션·ORT 환경을 닫지 않고 `os.Exit`해 C++ 정적 소멸자가 `mutex lock failed`로 abort → **exit code 0이 아니라 SIGABRT(2)**(GD-044 위반). model/asrModel을 `io.Closer`로 닫고 `app.ShutdownBackend()`(tag 격리)로 환경 파괴 | Accepted |
+| GD-075 | ASR 재진입 **전진 가드**: 016이 살린 재진입 경로가 링 전진량을 보지 않아 **같은 오디오를 반복 인식**했다(실측 33초 녹음에서 17건 중 16건이 동일 구간). `Machine.lastProcessedEndTs` + `ShouldReenterFromRing`으로 "직전 처리 구간을 `min_segment_seconds` 이상 지났을 때만" 재진입 → 같은 녹음 **17건→2건**. Python 원본엔 없는 가드다(재진입을 살리자 드러난 rough edge라 Go에서 개선). 016의 end-to-end 테스트는 `pacedSource`로 교체(FileSource는 링이 정지해 가드가 올바르게 막는다) | Accepted |
 
 ---
 
@@ -737,3 +739,20 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 파일 리플레이·detect 경로에는 결함이 없다. 미탐은 **라이브 캡처 경로**에서 발생하거나, 이번 녹음이 미탐 조건을 담지 못했다는 뜻이다. 남은 후보: 캡처 디바이스/게인 차이(녹음 도구는 AGC가 걸렸을 수 있다), `--capture-dtype/-rate/-channels` 불일치, 디바이스 선택 오류. **다음 진단은 라이브 경로에서** 해야 하며, `--log-events --log-verbose`(GD-067)가 per-frame raw 점수를 출력하므로 **코드 변경 없이** 미탐 순간의 Speech 점수·레벨을 볼 수 있다.
 - 근거: [history/017_speech_onset_calibration.md](history/017_speech_onset_calibration.md), 실기 녹음 10종 실측, [GD-067](decisions.md)(유지)·[GD-068](decisions.md)·[GD-069](decisions.md).
+
+## GD-074 — 라이브 캡처 덤프 + ORT 종료 abort 수정
+- **Accepted.** 017 진단의 남은 가설(라이브 캡처 경로)을 재려면 "엔진이 실제로 받은 소리"가 필요했다. 녹음 도구로 딴 파일은 AGC·다른 디바이스 설정이 끼어들어 대조가 되지 않는다.
+- **`--capture-dump <path>`**: 캡처 적응(GD-068) **이후**, RingBuffer **직전**의 16k mono를 그대로 WAV로 남긴다 = detect가 본 신호. `Source` 데코레이터라 `app.Run`·파이프라인은 불변이다.
+- **★ErrSource 보존**: `RunInput`은 `src.(ErrSource)` 타입 단언으로 디바이스 중간 분리 복원을 켠다(GD-027/028). 데코레이터가 이 인터페이스를 삼키면 **복원이 조용히 죽는다** → 내부 소스가 ErrSource면 그것도 구현하는 타입을 반환한다. 전용 테스트로 고정.
+- **스트리밍 WAV**: 라이브는 길이를 미리 모르므로 헤더를 placeholder로 쓰고 Close에서 RIFF/data 크기를 되짚는다.
+- **★부수 수정(기존 결함)**: 파이프라인이 정상 완료한 뒤 `os.Exit`에서 ORT의 C++ 정적 소멸자가 `mutex lock failed: Invalid argument`로 abort해 **exit code가 0이 아니라 SIGABRT(2)**였다 — GD-044(정상 0/치명 1/setup 2) 계약 위반. 원인은 세션·환경 미정리. `model`/`asrModel`을 `io.Closer`로 닫고(defer LIFO) `app.ShutdownBackend()`로 ORT 환경을 파괴한다. `ShutdownBackend`는 tag 격리(비-onnx는 no-op). 실측 exit 0.
+- 근거: [history/017_speech_onset_calibration.md](history/017_speech_onset_calibration.md), [GD-027](decisions.md)·[GD-044](decisions.md)·[GD-068](decisions.md).
+
+## GD-075 — ASR 재진입 전진 가드
+- **Accepted.** [GD-072](decisions.md)가 `TriggerActive`를 배선해 연속 발화 재트리거를 살렸는데, 재진입이 **링 전진량을 보지 않는다**는 것이 실기 녹음에서 드러났다.
+- **실측**: 33.7초 라이브 녹음으로 ASR을 돌리자 `asr_result` **17건 중 16건이 동일 구간 `[32.21,33.71]`** 중복이었다. 파일 리플레이는 EOF에서 링이 멈춰 극단적으로 드러나지만, 라이브에도 같은 문제가 남는다: 말을 멈춰도 latch(4.8초) 동안 detect는 ACTIVE라 **침묵을 쿨다운마다 반복 인식**하고, 말하는 중에도 lookback 1.5초 때문에 구간이 크게 겹친다.
+- **처방**: `Machine.lastProcessedEndTs`(마지막 처리 구간 끝) + `ShouldReenterFromRing(newest)` — 링이 그보다 `min_segment_seconds` 이상 전진했을 때만 재진입한다. 기준을 `min_segment`로 잡은 이유: 그보다 적게 전진했으면 어차피 새로 인식할 분량이 없다.
+- **효과**: 같은 녹음에서 **17건 → 2건**(실제 발화 2건만 남음).
+- **Python 원본엔 이 가드가 없다.** 재진입 경로를 살리자 드러난 rough edge라 Go에서 개선했다 — 포팅 충실성보다 동작 정확성을 택한 사례로 명시해 둔다.
+- **016 테스트 교체**: `TestPipelineAsrReentersWhileCategoryActive`가 FileSource를 쓰는데, 즉시 전량 전달 후 링이 멈추므로 가드가 **올바르게** 재진입을 막아 실패했다. 그 테스트가 검증하려는 건 "라이브에서 오디오가 계속 들어올 때 재진입한다"이므로 `pacedSource`(시간에 걸쳐 흘리는 소스)로 교체했다 — 전제가 틀렸던 것이지 가드가 틀린 게 아니다.
+- 근거: 실기 녹음 실측, [history/017_speech_onset_calibration.md](history/017_speech_onset_calibration.md), [GD-051](decisions.md)·[GD-072](decisions.md).
