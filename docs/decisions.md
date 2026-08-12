@@ -84,6 +84,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-074 | 라이브 캡처 덤프 `--capture-dump`(진단 도구) + ORT 종료 abort 수정: ①캡처 적응 후·RingBuffer 직전, 즉 **detect가 실제로 본 16k mono**를 WAV로 남겨 라이브↔파일 경로를 직접 대조. Source 데코레이터라 파이프라인 불변이나 **ErrSource를 보존**해야 한다(RunInput의 타입 단언으로 디바이스 복원이 켜지므로 그냥 감싸면 GD-027/028이 조용히 죽는다). ②기존 결함: 세션·ORT 환경을 닫지 않고 `os.Exit`해 C++ 정적 소멸자가 `mutex lock failed`로 abort → **exit code 0이 아니라 SIGABRT(2)**(GD-044 위반). model/asrModel을 `io.Closer`로 닫고 `app.ShutdownBackend()`(tag 격리)로 환경 파괴 | Accepted |
 | GD-075 | ASR 재진입 **전진 가드**: 016이 살린 재진입 경로가 링 전진량을 보지 않아 **같은 오디오를 반복 인식**했다(실측 33초 녹음에서 17건 중 16건이 동일 구간). `Machine.lastProcessedEndTs` + `ShouldReenterFromRing`으로 "직전 처리 구간을 `min_segment_seconds` 이상 지났을 때만" 재진입 → 같은 녹음 **17건→2건**. Python 원본엔 없는 가드다(재진입을 살리자 드러난 rough edge라 Go에서 개선). 016의 end-to-end 테스트는 `pacedSource`로 교체(FileSource는 링이 정지해 가드가 올바르게 막는다) | Accepted |
 | GD-076 | Scream 헤드(전이학습) 통합 — YAMNet **분류기 불변**, `output_1`(1024 임베딩)→얕은 MLP 헤드→`sigmoid`를 **`__scream_head__` 2차 합성 클래스**로 class_scores에 가산 주입(`__loud_unknown__`과 동일 패턴). opt-in(`--scream-head`), 미지정 시 바이트 동일 → sed_onnx 골든 불변. parity 골든(logit_abs<1e-4) + **sha256 feature-parity 가드**(YAMNet 교체 시 조용한 정확도 누수 차단). 헤드 onnx는 `*.onnx` 정책상 미추적, 텍스트 계약만 커밋. 018=스코어 생성까지(detect 연결은 019) | Accepted |
+| GD-077 | Scream 헤드 **detect 연결**(019): `human_scream_shout`에 `__scream_head__`를 **추가 클래스**로(카테고리 내부 MAX — YAMNet Screaming 유지, INTEGRATION.md §3의 '신호 교체'가 아니라 사용자 결정 '2차 합성 클래스'). 임계값은 헤드 스케일(active 0.915 등). 실측: head off→on 12클립 중 **2건만** 변화 — **scream_2 ATTENTION→WARNING**(YAMNet이 놓친 비명을 헤드가 0.989로 잡아 014 민감도 손실 회복)·scream_4 final EMERGENCY→WARNING(max EMERGENCY 유지). 기준선 2개(head-off seed_clips.yaml 불변 + head-on seed_clips_scream_head.yaml). FA 감소는 시드셋에 오탐-비명이 없어 미측정(020 관문) | Accepted |
 
 ---
 
@@ -779,3 +780,24 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 - **알려진 한계**: 임계값 0.915는 **클립 5%FA 프록시**지 FA/hour 아님(020 관문). 헤드는 통합 활성화용이지 최종 production 아님(발성 고혼동 네거 미포함, INTEGRATION.md §5). 라벨 귀 검증 미완(review_status=pending).
 - 근거: [tl_model/deploy/INTEGRATION.md](../tl_model/deploy/INTEGRATION.md), [history/018_scream_head.md](history/018_scream_head.md), [GD-011](decisions.md)·[GD-021](decisions.md)·[GD-070](decisions.md)(합성 라벨 선례 __loud_unknown__).
+
+## GD-077 — Scream 헤드 detect 연결 (__scream_head__ → human_scream_shout)
+- **Accepted.** [GD-076](decisions.md)(018 배선)의 후속. 헤드가 생성하는 `__scream_head__` 스코어를 detect FSM에 연결한다. 019 = detect 연결 + 하네스 실측. 배포 관문(연속오디오 FA/hour)은 020.
+
+- **(A) ★추가 클래스(augment) — 신호 교체 아님★**: `human_scream_shout` 카테고리에 `__scream_head__`를 **새 클래스로 추가**한다(기존 Screaming/Shout/… 유지). 카테고리 내부 MAX(state rank)라 헤드와 YAMNet 중 더 높은 상태가 카테고리를 구동한다. INTEGRATION.md §3은 "YAMNet Screaming 신호를 헤드 prob로 **교체**"를 제안했으나, 사용자가 "YAMNet 분류기를 건드리지 않는 2차 합성 클래스"(GD-076)를 택했으므로 augment로 간다.
+  - **함의(실측으로 확인)**: augment-MAX는 헤드가 YAMNet의 오탐을 **억제하지 못한다**(MAX가 더 높은 상태를 취하므로). 대신 **YAMNet이 놓친 비명을 헤드가 추가 검출**할 수 있다. 시드셋에서 드러난 실제 이득이 정확히 이것이다(scream_2).
+
+- **(B) 임계값**: 헤드 스케일(base T=0.915, INTEGRATION.md §3): onset 0.824(0.90T)·active 0.915(T)·decay 0.732(0.80T)·idle 0.503(0.55T)·ema 0.55·latch 20. YAMNet 클래스(0.3~0.4대)와 스케일이 다르다(헤드는 sigmoid 확률). subpattern bonus **없음**(헤드는 강한 단독 신호라 혼선 방지). **§3 경고대로 시작점이지 확정 아님** — 연속오디오 FA/hour(020) 전엔 미확정.
+
+- **(C) ★실측 델타(head off→on, 12클립 중 2건만 변화)★**:
+  | 클립 | 변화 | 기전 |
+  |---|---|---|
+  | **scream_2** | ATTENTION→WARNING (agg 1.151→3.078) | **YAMNet Screaming이 놓친 비명을 헤드가 0.989로 잡아** human_scream_shout 점화 → **014 민감도 손실 회복**(핵심 성과) |
+  | scream_4 | final EMERGENCY→WARNING (max EMERGENCY **유지**, 4.158→3.806) | 강한 헤드 신호 → maxKnown↑ → loud_unknown residual_max 억제(GD-070). 검출 자체는 보존, 잔차 이중계상만 감소(더 정확) |
+
+  나머지 10클립 비트 동일. **non-scream 6클립 전부 불변**(head max ≤0.321 < onset 0.824) — 헤드가 비명/비-비명을 깨끗이 분리(scream 0.98~1.0 / non-scream ≤0.32).
+
+- **(D) 기준선 2개**: 헤드는 opt-in이라 모드별 기준선을 둔다. `seed_clips.yaml`(head-off)은 `__scream_head__` 클래스가 스코어 없으면 IDLE이라 **불변**(12/12). `seed_clips_scream_head.yaml`(head-on, 신규)이 델타를 고정(12/12). 둘 다 PASS.
+
+- **(E) ★미측정: FA 감소★**: 헤드의 헤드라인 가치(정밀도, 클립 5%FA 학습 타깃)는 **시드셋에서 측정 불가** — 시드셋엔 YAMNet이 비명으로 오탐하는 클립이 없다(non-scream 6클립 모두 human_scream_shout 미점화). augment-MAX라 애초에 YAMNet 오탐 억제도 불가. FA 감소 검증은 **020 연속오디오/네거 데이터** 관문. Explosion_1이 순간 head 0.807까지 오른 프레임(§018 관찰)도 거기서 주시.
+- 근거: 실측(12클립 × ORT 1.22.2), [history/019_scream_head_detect.md](history/019_scream_head_detect.md), [tl_model/deploy/INTEGRATION.md](../tl_model/deploy/INTEGRATION.md) §3, [GD-070](decisions.md)(residual_max·category MAX)·[GD-076](decisions.md).

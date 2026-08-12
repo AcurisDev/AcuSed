@@ -43,6 +43,16 @@
 
 ---
 
+## 2026-08-12 — Scream 헤드 detect 연결 + 하네스 실측 (019)
+
+- **상태**: ✅ · **상세**: [history/019_scream_head_detect.md](history/019_scream_head_detect.md)
+- **한 줄**: 018이 만든 `__scream_head__`를 `human_scream_shout`에 **추가 클래스**로 연결(카테고리 내부 MAX, 사용자 결정 augment). head off→on 12클립 중 **2건만** 변화 — **scream_2 ATTENTION→WARNING**(YAMNet이 놓친 비명을 헤드가 0.989로 잡아 **014 민감도 손실 회복**), scream_4 final EMERGENCY→WARNING(max EMERGENCY 유지). non-scream 6클립 불변.
+- **결정**: [GD-077](decisions.md) — augment(신호 교체 아님)·§3 임계값(시작점)·기준선 2개(head-off 불변 + head-on 신규).
+- **검증**: 기본 게이트 green(detect 골든 불변) + head-off 12/12(클래스 무해) + head-on 12/12.
+- **★한계★**: FA 감소는 시드셋에 YAMNet 오탐-비명이 없어 **미측정**(020 연속오디오 관문). §3 임계값 미확정.
+
+---
+
 ## 2026-08-12 — Scream 헤드(전이학습) 통합: 배선 + parity (018, 스코어 생성까지)
 
 - **상태**: ✅ · **상세**: [history/018_scream_head.md](history/018_scream_head.md)
