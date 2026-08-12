@@ -83,6 +83,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-073 | 실기 발화 onset 미탐 진단(017) — **임계값 변경 없음**: ①착수 즉시 막힌 갭을 먼저 해소(`WAVE_FORMAT_EXTENSIBLE`+int32 PCM 미지원 → 실기 녹음을 아예 못 읽었다. SubFormat GUID 환원 + int32 디코딩, 오독 방지 테스트). ②실측 결과 **세 가설이 전부 반증**: (a)임계값 과상향 아님(missed 클립 Speech raw **p50 0.9952** ≫ onset 0.60) (b)레벨 게이트 아님(rms **p50 -38.4dB** ≫ -55) (c)모델 한계 아님(YAMNet이 거의 1.0). ③**미탐이 재현되지 않았다** — missed 4종이 control과 구분 없이 정상 점화. 결함은 파일/detect 경로가 아니라 **라이브 캡처 경로**에 있을 가능성이 크다. ④onset 하향은 **역효과 실측**: 0.60→0.45만 해도 사용자 ambient 녹음이 human_speech 오탐 → GD-067의 0.60은 이 환경에서 정당하다(Supersede 안 함) | Accepted |
 | GD-074 | 라이브 캡처 덤프 `--capture-dump`(진단 도구) + ORT 종료 abort 수정: ①캡처 적응 후·RingBuffer 직전, 즉 **detect가 실제로 본 16k mono**를 WAV로 남겨 라이브↔파일 경로를 직접 대조. Source 데코레이터라 파이프라인 불변이나 **ErrSource를 보존**해야 한다(RunInput의 타입 단언으로 디바이스 복원이 켜지므로 그냥 감싸면 GD-027/028이 조용히 죽는다). ②기존 결함: 세션·ORT 환경을 닫지 않고 `os.Exit`해 C++ 정적 소멸자가 `mutex lock failed`로 abort → **exit code 0이 아니라 SIGABRT(2)**(GD-044 위반). model/asrModel을 `io.Closer`로 닫고 `app.ShutdownBackend()`(tag 격리)로 환경 파괴 | Accepted |
 | GD-075 | ASR 재진입 **전진 가드**: 016이 살린 재진입 경로가 링 전진량을 보지 않아 **같은 오디오를 반복 인식**했다(실측 33초 녹음에서 17건 중 16건이 동일 구간). `Machine.lastProcessedEndTs` + `ShouldReenterFromRing`으로 "직전 처리 구간을 `min_segment_seconds` 이상 지났을 때만" 재진입 → 같은 녹음 **17건→2건**. Python 원본엔 없는 가드다(재진입을 살리자 드러난 rough edge라 Go에서 개선). 016의 end-to-end 테스트는 `pacedSource`로 교체(FileSource는 링이 정지해 가드가 올바르게 막는다) | Accepted |
+| GD-076 | Scream 헤드(전이학습) 통합 — YAMNet **분류기 불변**, `output_1`(1024 임베딩)→얕은 MLP 헤드→`sigmoid`를 **`__scream_head__` 2차 합성 클래스**로 class_scores에 가산 주입(`__loud_unknown__`과 동일 패턴). opt-in(`--scream-head`), 미지정 시 바이트 동일 → sed_onnx 골든 불변. parity 골든(logit_abs<1e-4) + **sha256 feature-parity 가드**(YAMNet 교체 시 조용한 정확도 누수 차단). 헤드 onnx는 `*.onnx` 정책상 미추적, 텍스트 계약만 커밋. 018=스코어 생성까지(detect 연결은 019) | Accepted |
 
 ---
 
@@ -756,3 +757,25 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **Python 원본엔 이 가드가 없다.** 재진입 경로를 살리자 드러난 rough edge라 Go에서 개선했다 — 포팅 충실성보다 동작 정확성을 택한 사례로 명시해 둔다.
 - **016 테스트 교체**: `TestPipelineAsrReentersWhileCategoryActive`가 FileSource를 쓰는데, 즉시 전량 전달 후 링이 멈추므로 가드가 **올바르게** 재진입을 막아 실패했다. 그 테스트가 검증하려는 건 "라이브에서 오디오가 계속 들어올 때 재진입한다"이므로 `pacedSource`(시간에 걸쳐 흘리는 소스)로 교체했다 — 전제가 틀렸던 것이지 가드가 틀린 게 아니다.
 - 근거: 실기 녹음 실측, [history/017_speech_onset_calibration.md](history/017_speech_onset_calibration.md), [GD-051](decisions.md)·[GD-072](decisions.md).
+
+## GD-076 — Scream 헤드(YAMNet 임베딩 전이학습) 통합
+- **Accepted.** 남자 비명/고함 인지를 강조하려 외부 팀이 **YAMNet 1024-d 임베딩(`output_1`) 위에 얕은 MLP**(Gemm/BatchNorm/Relu, opset17)를 전이학습한 `scream_head_v1`(`tl_model/deploy/`)을 통합한다. 018 슬라이스는 **스코어 생성까지** — detect config 연결·FSM·임계 튜닝은 019, 연속오디오 FA/hour(배포 관문)는 020.
+
+- **(A) ★통합 전략: YAMNet 분류기를 건드리지 않는 2차 합성 클래스★**(사용자 결정): YAMNet 521-class 출력(`output_0`)은 **불변**. `output_1`(1024 임베딩)만 헤드에 통과시켜 `sigmoid(logit)`을 `class_scores["__scream_head__"]`로 **가산** 주입한다. 이는 이미 있는 `__loud_unknown__`(level_residual 합성 라벨)과 **동일 메커니즘**이다. 결과: YAMNet 재export 없음 → `model_fixed_b1_15360.onnx`(sha256 134b1567…462c) 불변 → **sed_onnx 골든 불변**. 대안(INTEGRATION.md §3의 "YAMNet Screaming 신호 교체")은 detect parity에 영향을 줘 배제.
+
+- **(B) 임베딩 식별**: 출력 텐서에 이름이 없어(`outTensor`는 data+shape만) **크기로 식별**한다 — YAMNet 출력 521/1024/6144이 서로 달라 1024가 임베딩을 유일하게 지목(출력 순서 변화에 견고). `findEmbedding`.
+
+- **(C) opt-in = 바이트 동일**: `cfg.ScreamHeadPath == ""`이면 헤드 세션을 열지 않고 주입도 없다 → **오늘과 완전히 동일**. 기존 골든이 그 증명. `--scream-head <path>`(acu-sed / acu-sed-smoke, backend=onnx)로만 활성.
+
+- **(D) ★2단 parity 방어★**:
+  1. **헤드 회귀**(`scream_head_golden_test.go`): `run_parity.py`의 Go 포팅. 골든 임베딩 10쌍 → logit이 expected와 `logit_abs<1e-4`. 실측 max|Δ|=6.6e-7. 헤드 모델이 바뀌면 잡는다.
+  2. **런타임 임베딩 분포**(sha256 가드): 헤드는 **특정 YAMNet 임베딩으로 학습**됐다. parity 벡터는 "헤드가 스스로를 재현하는가"만 잠그고 "런타임 YAMNet이 학습과 같은 임베딩을 내는가"는 못 잠근다. → 헤드 활성 시 로드된 YAMNet(`ModelPath`)의 sha256이 학습 골든과 다르면 `New()`가 **에러**(경고 아님 — "조용히 정확도가 샌다"가 두려운 실패 모드라 가장 강한 가드). 실측: 다른 YAMNet 투입 시 실제로 에러.
+
+- **(E) ★자산 정책★**(사용자 확정): `scream_head_v1.onnx` 본체는 **`*.onnx` gitignore 정책 일관성 유지로 미추적**(`.gitignore`에 `tl_model/**/*.onnx`), 경로는 `--scream-head` 플래그로 주입(GD-021 방식). **텍스트 계약**(`meta.json`·`INTEGRATION.md`·`README.md`·`parity_vectors.json`·`run_parity.py`)은 리포에 **커밋**해 계약을 보존. parity 골든 fixture는 `go_port/testdata/scream_head/`에 사본으로 커밋(테스트 self-contained).
+
+- **정규화 주의**: 헤드는 **raw 임베딩 그대로** 받는다 — 정규화(train-only mean/std)가 헤드 첫 Linear에 folding 돼 있어 **런타임 전처리 금지**(meta.json.norm).
+
+- **실증(-tags onnx)**: scream_1 `__scream_head__` 0.98~0.997(top 스코어), Explosion_1 0.06(대부분 top-8 미진입) — 독립 Python end-to-end와 일치. Explosion_1이 순간 0.807까지 오른 프레임 있음(발성 고혼동, 019 하네스에서 neg 오탐 주시 대상).
+
+- **알려진 한계**: 임계값 0.915는 **클립 5%FA 프록시**지 FA/hour 아님(020 관문). 헤드는 통합 활성화용이지 최종 production 아님(발성 고혼동 네거 미포함, INTEGRATION.md §5). 라벨 귀 검증 미완(review_status=pending).
+- 근거: [tl_model/deploy/INTEGRATION.md](../tl_model/deploy/INTEGRATION.md), [history/018_scream_head.md](history/018_scream_head.md), [GD-011](decisions.md)·[GD-021](decisions.md)·[GD-070](decisions.md)(합성 라벨 선례 __loud_unknown__).

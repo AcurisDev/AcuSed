@@ -43,6 +43,16 @@
 
 ---
 
+## 2026-08-12 — Scream 헤드(전이학습) 통합: 배선 + parity (018, 스코어 생성까지)
+
+- **상태**: ✅ · **상세**: [history/018_scream_head.md](history/018_scream_head.md)
+- **한 줄**: 외부 팀이 YAMNet 1024-d 임베딩(`output_1`) 위에 얕은 MLP를 전이학습한 `scream_head_v1`을 배선. YAMNet 521-class는 **불변**, `output_1`→헤드→`sigmoid`를 **`__scream_head__` 2차 합성 클래스**로 class_scores에 가산 주입(`__loud_unknown__`과 동일 패턴). opt-in, 미지정 시 바이트 동일 → sed_onnx 골든 불변.
+- **결정**: [GD-076](decisions.md) — 통합 전략(분류기 불변)·임베딩 크기 식별·**2단 parity 방어**(헤드 회귀 골든 + sha256 feature-parity 가드)·자산 정책(onnx 미추적/텍스트 계약 커밋).
+- **검증**: 기본 게이트 green(head off = 오늘과 동일) + 헤드 parity max|Δlogit| **6.6e-7**(<1e-3) + 실증(scream 0.98~0.99 / explosion 0.06) + sha256 가드가 다른 YAMNet 투입 시 실제 에러.
+- **범위**: 스코어 **생성**까지. detect 연결·FSM·임계 튜닝은 **019**, 연속오디오 FA/hour(배포 관문)는 **020**.
+
+---
+
 ## 2026-07-22 — 실기 발화 onset 미탐 진단 (임계값 변경 없음)
 
 - **상태**: ✅ · **상세**: [history/017_speech_onset_calibration.md](history/017_speech_onset_calibration.md)

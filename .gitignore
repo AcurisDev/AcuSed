@@ -25,6 +25,11 @@ Python/src/models/*.onnx
 Python/src/models/*.rknn
 Python/src/models/*.npz
 
+# Scream 헤드(전이학습) 배포 패키지(GD-076): 모델 본체는 *.onnx 정책 일관성 유지로 미추적.
+# 텍스트 계약(meta.json / INTEGRATION.md / README / parity_vectors.json / run_parity.py)은 추적 유지.
+tl_model/**/*.onnx
+tl_model/**/*.rknn
+
 # 임시 녹음 파일 (334개 .wav)
 Python/src/temp_record/
 
