@@ -82,6 +82,7 @@ type commonFlags struct {
 	backend     string
 	modelPath   string
 	classMap    string
+	screamHead  string
 	numSamples  int
 	forceBatch  bool
 	aggregation string
@@ -95,6 +96,7 @@ func (c *commonFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.backend, "backend", "onnx", "SED 백엔드: dummy | onnx | logmel-onnx (onnx 계열은 -tags onnx 필요)")
 	fs.StringVar(&c.modelPath, "model", "", "ONNX 모델 경로")
 	fs.StringVar(&c.classMap, "class-map", "", "class map CSV 경로 (backend=onnx)")
+	fs.StringVar(&c.screamHead, "scream-head", "", "scream 헤드 ONNX 경로 (backend=onnx; __scream_head__ 합성 스코어 주입, GD-076)")
 	fs.IntVar(&c.numSamples, "expected-num-samples", 15360, "ONNX 고정 입력 길이 (backend=onnx)")
 	fs.BoolVar(&c.forceBatch, "force-batch-dim", true, "ONNX 입력을 (1,N)으로 (backend=onnx)")
 	fs.StringVar(&c.aggregation, "aggregation", "max", "ONNX 시간축 집계: max | mean")
@@ -141,6 +143,7 @@ func (c *commonFlags) setup() (eval.Manifest, detect.EventDetectionConfig, sed.M
 		Aggregation:        c.aggregation,
 		HopSeconds:         settings.SedHopSeconds,
 		SampleRateHz:       settings.AudioSampleRateHz,
+		ScreamHeadPath:     c.screamHead,
 	})
 	if err != nil {
 		return mf, zero, nil, settings, speechCfg, fmt.Errorf("백엔드(%s): %w", c.backend, err)

@@ -1,0 +1,145 @@
+# 시드 클립 매니페스트 (★헤드 ON★) — acu-sed-eval 행동 회귀 기준선
+#
+# ★ 이것은 **--scream-head 활성** 기준선이다(GD-076). 헤드 없이 돌리면 __scream_head__ 클래스가
+#   IDLE이라 scream_2/scream_4가 head-off 값으로 돌아가 FAIL한다 → 반드시 --scream-head와 함께 쓴다.
+#   헤드 OFF 기준선은 seed_clips.yaml(변경 없음 — __scream_head__ 클래스는 스코어 없으면 무해).
+#
+# 실행:
+#   ORT_DYLIB_PATH=<...> CGO_ENABLED=1 go run -tags onnx ./cmd/acu-sed-eval evaluate \
+#     --manifest testdata/eval/seed_clips_scream_head.yaml \
+#     --model ../Python/src/models/model_fixed_b1_15360.onnx \
+#     --class-map ../Python/src/models/yamnet_class_map.csv \
+#     --scream-head ../tl_model/deploy/models/scream_head_v1.onnx
+#
+# 019 실측 델타(head off→on, 12클립 중 2건만 변화, 나머지 비트 동일):
+#   scream_2  ATTENTION→WARNING (1.151→3.078)  ← YAMNet이 놓친 비명 회복(핵심)
+#   scream_4  final EMERGENCY→WARNING (max EMERGENCY 유지, 4.158→3.806)  ← loud_unknown 잔차 하락 부수효과
+#   non-scream 6클립: 전부 불변(head max ≤0.321 < onset) — 시드셋엔 YAMNet 오탐-비명이 없어
+#   FA 감소는 여기서 측정 불가(020 연속오디오/네거 데이터 관문).
+#
+# 실측 환경: ORT 1.22.2 / model_fixed_b1_15360.onnx / scream_head_v1.onnx / configs/event_detection.yaml
+config: configs/event_detection.yaml
+clips:
+    - wav: ../Python/src/sample_sound/Explosion_1.wav
+      note: "헤드 영향 없음(비명 아님, __scream_head__ IDLE). 4.488 유지"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - explosion
+            - loud_unknown
+            - music_instrument
+            - nature_weather
+            - vehicle_transport
+        min_class_events: 16
+    - wav: ../Python/src/sample_sound/Explosion_2.wav
+      note: "헤드 영향 없음. 4.337 유지"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - explosion
+            - gunshot
+            - loud_unknown
+        min_class_events: 19
+    - wav: ../Python/src/sample_sound/Explosion_3.wav
+      note: "헤드 영향 없음. 4.229 유지"
+      expect:
+        final_severity: NORMAL
+        max_severity: EMERGENCY
+        must_include_categories:
+            - explosion
+            - loud_unknown
+            - nature_weather
+            - pyrotechnics
+            - vehicle_transport
+        min_class_events: 38
+    - wav: ../Python/src/sample_sound/glass_1.wav
+      note: "헤드 영향 없음. 2.254 유지"
+      expect:
+        final_severity: WARNING
+        max_severity: WARNING
+        must_include_categories:
+            - glass_break_hard
+        min_class_events: 9
+    - wav: ../Python/src/sample_sound/glass_2.wav
+      note: "헤드 영향 없음. 2.451 유지"
+      expect:
+        final_severity: ATTENTION
+        max_severity: WARNING
+        must_include_categories:
+            - glass_break_hard
+        min_class_events: 13
+    - wav: ../Python/src/sample_sound/glass_3.wav
+      note: "헤드 영향 없음. 2.802 유지"
+      expect:
+        final_severity: WARNING
+        max_severity: WARNING
+        must_include_categories:
+            - door_indoor
+            - glass_break_hard
+            - loud_unknown
+        min_class_events: 11
+    - wav: ../Python/src/sample_sound/glass_4.wav
+      note: "헤드 영향 없음(head max 0.321 < onset 0.824). 3.023 유지"
+      expect:
+        final_severity: WARNING
+        max_severity: WARNING
+        must_include_categories:
+            - explosion
+            - glass_break_hard
+            - loud_unknown
+        min_class_events: 7
+    - wav: ../Python/src/sample_sound/scream_1.wav
+      note: "헤드 ACTIVE(0.99)이나 human_scream_shout 이미 점화 → agg 3.462 동일. loud_unknown은 잔차 하락으로 목록서 빠짐(residual_max, 더 정확)"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - alarm
+            - human_pain_groan
+            - human_scream_shout
+        min_class_events: 6
+    - wav: ../Python/src/sample_sound/scream_2.wav
+      note: "★019 핵심★ 헤드가 YAMNet이 놓친 비명을 0.989로 잡음 → human_scream_shout 점화. ATTENTION→WARNING(1.151→3.078). 014 민감도 손실 회복"
+      expect:
+        final_severity: WARNING
+        max_severity: WARNING
+        must_include_categories:
+            - human_pain_groan
+            - human_scream_shout
+        min_class_events: 3
+    - wav: ../Python/src/sample_sound/scream_3.wav
+      note: "헤드 ACTIVE이나 이미 EMERGENCY → 3.852 동일"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - human_crying_wailing
+            - human_pain_groan
+            - human_scream_shout
+        min_class_events: 8
+    - wav: ../Python/src/sample_sound/scream_4.wav
+      note: "max EMERGENCY 유지(검출 보존). final은 EMERGENCY→WARNING(클립 끝 디케이), agg 4.158→3.806(loud_unknown 잔차 하락 부수효과)"
+      expect:
+        final_severity: WARNING
+        max_severity: EMERGENCY
+        must_include_categories:
+            - children_emergency
+            - human_crowd
+            - human_scream_shout
+            - human_speech
+            - loud_unknown
+        min_class_events: 17
+    - wav: ../Python/src/sample_sound/scream_5.wav
+      note: "헤드 ACTIVE이나 이미 EMERGENCY → 5.556 동일"
+      expect:
+        final_severity: EMERGENCY
+        max_severity: EMERGENCY
+        must_include_categories:
+            - alarm
+            - animal_domestic
+            - human_pain_groan
+            - human_scream_shout
+            - siren
+        min_class_events: 15

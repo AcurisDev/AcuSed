@@ -894,6 +894,22 @@ categories:
         decay_hold_steps: 3
         recent_latch_steps: 12
 
+      # 전이학습 헤드(GD-076): YAMNet 임베딩 기반 고정밀 비명 신호. --scream-head로 주입될 때만
+      # class_scores에 존재하고, 없으면 이 클래스는 IDLE 유지(무해). 임계값은 헤드 스케일(base T=0.915,
+      # INTEGRATION.md §3)로 재보정 — YAMNet 클래스(0.3~0.4대)와 스케일이 다르다.
+      # 실측 근거(019): 헤드는 scream 0.98~1.0 / non-scream ≤0.32로 깨끗이 분리하고, **YAMNet
+      # Screaming이 놓친 scream_2를 0.989로 잡는다**(014 민감도 손실 회복). subpattern bonus는
+      # 헤드가 이미 강한 단독 신호라 붙이지 않는다(혼선 방지).
+      - label: "__scream_head__"
+        ema_alpha: 0.55
+        onset_threshold: 0.824    # 0.90 × T
+        active_threshold: 0.915   # T (클립 5%FA 프록시; FA/hour 관문은 020)
+        decay_threshold: 0.732    # 0.80 × T
+        idle_threshold: 0.503     # 0.55 × T
+        onset_hold_steps: 1
+        decay_hold_steps: 4
+        recent_latch_steps: 20
+
   # ── TYPE C-2: 울음/통곡 (Crying/Wailing) ★★★★ ──────────────────
   - name: human_crying_wailing
     severity_weight: 2.8
