@@ -16,6 +16,17 @@ type OnnxYamnetConfig struct {
 	ExpectedNumSamples int    `json:"expected_num_samples"`
 	ForceBatchDim      bool   `json:"force_batch_dim"`
 	Aggregation        string `json:"aggregation"` // "max"(기본) | "mean"
+
+	// --- Scream 헤드(GD-076). 비우면 헤드 비활성 → 오늘과 바이트 동일. ---
+	// ScreamHeadPath는 YAMNet output_1(1024 임베딩)을 받는 얕은 MLP 헤드 ONNX 경로다.
+	// 지정되면 Predict가 class_scores["__scream_head__"] = sigmoid(headLogit)을 **가산** 주입한다.
+	ScreamHeadPath string `json:"scream_head_path"`
+	// ExpectedModelSha256이 비어 있지 않고 헤드가 활성이면, ModelPath의 sha256이 이와 다를 때
+	// New가 **에러**를 낸다(feature-parity 가드). YAMNet이 교체되면 헤드 분포가 어긋나기 때문.
+	ExpectedModelSha256 string `json:"expected_model_sha256"`
+	// EmbeddingDim은 헤드에 넣을 임베딩 텐서를 출력들 중에서 고를 크기다(기본 1024).
+	// YAMNet 출력: output_0[521]·output_1[1024]·output_2[6144] — 크기가 유일해 이름 없이 식별 가능.
+	EmbeddingDim int `json:"embedding_dim"`
 }
 
 // DefaultOnnxYamnetConfig는 Python 기본값을 반환한다.

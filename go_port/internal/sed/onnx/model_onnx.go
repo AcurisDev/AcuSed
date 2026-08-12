@@ -38,6 +38,10 @@ type Model struct {
 	inputName   string
 	outputNames []string
 	classNames  []string
+
+	// head는 선택적 Scream 헤드다(GD-076). nil이면 헤드 비활성 → 오늘과 바이트 동일.
+	head   *ScreamHead
+	embDim int
 }
 
 var _ sed.Model = (*Model)(nil)
@@ -71,11 +75,45 @@ func New(cfg OnnxYamnetConfig) (*Model, error) {
 		return nil, fmt.Errorf("onnx: load class map: %w", err)
 	}
 
-	return &Model{cfg: cfg, session: sess, inputName: inputName, outputNames: outputNames, classNames: names}, nil
+	m := &Model{cfg: cfg, session: sess, inputName: inputName, outputNames: outputNames, classNames: names}
+
+	// Scream 헤드(GD-076): 경로가 지정된 경우에만 활성화. 미지정이면 오늘과 동일.
+	if cfg.ScreamHeadPath != "" {
+		// feature-parity 가드: 헤드는 특정 YAMNet 임베딩으로 학습됐다. YAMNet이 바뀌면 헤드가
+		// 학습하지 않은 분포를 보게 되므로, sha256 불일치는 조용히 넘기지 않고 에러로 막는다.
+		if cfg.ExpectedModelSha256 != "" {
+			got, err := fileSha256(cfg.ModelPath)
+			if err != nil {
+				sess.Destroy()
+				return nil, fmt.Errorf("onnx: scream head sha256 check: %w", err)
+			}
+			if got != cfg.ExpectedModelSha256 {
+				sess.Destroy()
+				return nil, fmt.Errorf("onnx: scream head requires YAMNet sha256 %s, but %s has %s "+
+					"(모델이 교체되면 헤드 임베딩 분포가 어긋난다 — 헤드를 재학습·재export하거나 골든 YAMNet을 쓸 것)",
+					cfg.ExpectedModelSha256, cfg.ModelPath, got)
+			}
+		}
+		embDim := cfg.EmbeddingDim
+		if embDim <= 0 {
+			embDim = 1024
+		}
+		head, err := NewScreamHead(cfg.ScreamHeadPath, embDim)
+		if err != nil {
+			sess.Destroy()
+			return nil, err
+		}
+		m.head = head
+		m.embDim = embDim
+	}
+	return m, nil
 }
 
-// Close는 세션을 해제한다.
+// Close는 세션을 해제한다(헤드 세션 포함).
 func (m *Model) Close() error {
+	if m.head != nil {
+		_ = m.head.Close()
+	}
 	if m.session != nil {
 		return m.session.Destroy()
 	}
@@ -112,7 +150,35 @@ func (m *Model) Predict(pcm []float32, sampleRate int) (map[string]float64, erro
 	if err != nil {
 		return nil, err
 	}
-	return buildScores(m.classNames, agg), nil
+	scores := buildScores(m.classNames, agg)
+
+	// Scream 헤드 주입(GD-076). YAMNet 521-class는 위에서 그대로 만들어졌고, 여기서 임베딩
+	// 기반 헤드 스코어를 **가산**한다(기존 라벨 불변). 018 범위: 스코어 생성까지.
+	if m.head != nil {
+		emb, ok := findEmbedding(tensors, m.embDim)
+		if !ok {
+			return nil, fmt.Errorf("onnx: scream head enabled but no embedding output of size %d found "+
+				"(YAMNet이 output_1[1,%d] 임베딩을 노출해야 한다)", m.embDim, m.embDim)
+		}
+		logit, err := m.head.Logit(emb)
+		if err != nil {
+			return nil, fmt.Errorf("onnx: scream head inference: %w", err)
+		}
+		scores[ScreamHeadLabel] = sigmoid(logit)
+	}
+	return scores, nil
+}
+
+// findEmbedding은 출력 텐서들 중 총 원소 수가 dim인 것을 찾아 그 data를 반환한다.
+// YAMNet 출력 크기(521/1024/6144)는 서로 달라 dim=1024가 임베딩을 유일하게 지목한다
+// (텐서에 이름이 없어 위치 대신 크기로 식별 — 출력 순서 변화에 견고).
+func findEmbedding(tensors []outTensor, dim int) ([]float32, bool) {
+	for _, t := range tensors {
+		if shapeSize(t.shape) == dim && len(t.data) >= dim {
+			return t.data[:dim], true
+		}
+	}
+	return nil, false
 }
 
 // run은 1회 추론이다. batch=true면 (1,N), false면 (N,)로 feed한다.

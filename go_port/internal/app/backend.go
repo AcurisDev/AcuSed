@@ -16,6 +16,9 @@ type ModelSpec struct {
 	Aggregation        string
 	HopSeconds         float64
 	SampleRateHz       int
+	// ScreamHeadPath(GD-076): 지정 시 waveform 백엔드가 YAMNet 임베딩 → 헤드 → __scream_head__
+	// 합성 스코어를 가산 주입한다. 비우면 헤드 비활성(오늘과 바이트 동일). backend=onnx에서만 유효.
+	ScreamHeadPath string
 }
 
 // CaptureSpec은 live source factory 입력이다.

@@ -51,6 +51,7 @@ type options struct {
 	backend         string
 	modelPath       string
 	classMap        string
+	screamHead      string
 	cfgPath         string
 	numSamples      int
 	forceBatch      bool
@@ -86,6 +87,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.backend, "backend", "dummy", "SED backend: dummy | onnx | logmel-onnx (onnx/logmel-onnx need -tags onnx)")
 	fs.StringVar(&o.modelPath, "model", "", "ONNX model path (backend=onnx: waveform / logmel-onnx: CNN-only)")
 	fs.StringVar(&o.classMap, "class-map", "", "class map CSV path (backend=onnx)")
+	fs.StringVar(&o.screamHead, "scream-head", "", "scream head ONNX path (backend=onnx; YAMNet emb→head→__scream_head__ 합성 스코어 가산. 미지정=off, GD-076)")
 	fs.StringVar(&o.cfgPath, "config", "", "event_detection.yaml path (empty = default, no categories)")
 	fs.IntVar(&o.numSamples, "expected-num-samples", 15360, "ONNX fixed input length (backend=onnx)")
 	fs.BoolVar(&o.forceBatch, "force-batch-dim", true, "feed ONNX as (1,N) (backend=onnx)")
@@ -121,6 +123,7 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		Backend:            o.backend,
 		ModelPath:          o.modelPath,
 		ClassMapPath:       o.classMap,
+		ScreamHeadPath:     o.screamHead,
 		ExpectedNumSamples: o.numSamples,
 		ForceBatchDim:      o.forceBatch,
 		Aggregation:        o.aggregation,

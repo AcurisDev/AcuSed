@@ -9,7 +9,7 @@ import (
 
 // newOnnxModel(tag onnx): waveform-input ONNX 백엔드를 만든다.
 func newOnnxModel(spec ModelSpec) (sed.Model, error) {
-	return onnx.New(onnx.OnnxYamnetConfig{
+	cfg := onnx.OnnxYamnetConfig{
 		ModelPath:            spec.ModelPath,
 		ClassMapPath:         spec.ClassMapPath,
 		Providers:            []string{"CPUExecutionProvider"},
@@ -17,7 +17,14 @@ func newOnnxModel(spec ModelSpec) (sed.Model, error) {
 		ExpectedNumSamples:   spec.ExpectedNumSamples,
 		ForceBatchDim:        spec.ForceBatchDim,
 		Aggregation:          spec.Aggregation,
-	})
+	}
+	// Scream 헤드(GD-076): 경로 지정 시에만 활성. feature-parity 가드로 골든 YAMNet sha256을 건다.
+	if spec.ScreamHeadPath != "" {
+		cfg.ScreamHeadPath = spec.ScreamHeadPath
+		cfg.ExpectedModelSha256 = onnx.ExpectedYamnetSha256
+		cfg.EmbeddingDim = 1024
+	}
+	return onnx.New(cfg)
 }
 
 // newLogMelOnnxModel(tag onnx): CNN-only(log-mel 입력) 백엔드를 만든다(logmel CPU 전처리 → CNN).

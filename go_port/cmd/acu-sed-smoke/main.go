@@ -34,6 +34,7 @@ func main() {
 	backend := flag.String("backend", "dummy", "SED backend: dummy | onnx | logmel-onnx (onnx/logmel-onnx need -tags onnx)")
 	modelPath := flag.String("model", "", "ONNX model path (backend=onnx: waveform / logmel-onnx: CNN-only)")
 	classMap := flag.String("class-map", "", "class map CSV path (backend=onnx)")
+	screamHead := flag.String("scream-head", "", "scream head ONNX path (backend=onnx; YAMNet emb→head→__scream_head__ 합성 스코어 가산. 미지정=off, GD-076)")
 	cfgPath := flag.String("config", "", "event_detection.yaml path (empty = default, no categories)")
 	numSamples := flag.Int("expected-num-samples", 15360, "ONNX fixed input length (backend=onnx)")
 	forceBatch := flag.Bool("force-batch-dim", true, "feed ONNX as (1,N) (backend=onnx)")
@@ -67,6 +68,7 @@ func main() {
 		Aggregation:        *aggregation,
 		HopSeconds:         settings.SedHopSeconds,
 		SampleRateHz:       settings.AudioSampleRateHz,
+		ScreamHeadPath:     *screamHead,
 	})
 	if err != nil {
 		log.Fatalf("acu-sed-smoke: backend: %v", err)
