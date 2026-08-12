@@ -30,6 +30,10 @@ Python/src/models/*.npz
 tl_model/**/*.onnx
 tl_model/**/*.rknn
 
+# 실기 평가용 녹음(사용자 녹음/다운로드) — 오디오 자산은 미추적, 관찰 결과만 문서로 커밋.
+sample_data/*.wav
+sample_data/*.mp3
+
 # 임시 녹음 파일 (334개 .wav)
 Python/src/temp_record/
 
