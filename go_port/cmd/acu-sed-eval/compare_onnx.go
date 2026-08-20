@@ -50,6 +50,9 @@ func runCompare(args []string) error {
 	showTop := fs.Int("show-top", 0, "YAMNet 상위 K 클래스 동반 출력(0=off)")
 	levelGate := fs.Float64("level-gate", 0, "레벨 게이트 dB 적용 결과 추가 출력(0=off, 예: -55). detect min_rms_db_for_onset의 프레임 근사(023)")
 	gateSweep := fs.Bool("gate-sweep", false, "게이트 dB 스윕 표(-70~-40)")
+	yamnetThr := fs.Float64("yamnet-thr", 0.15, "and_gate의 YAMNet-scream 최소 임계(025)")
+	andHeadThr := fs.Float64("and-head-thr", 0.824, "and_gate/클립표의 head 임계(기본 019 onset 0.824)")
+	yamnetSweep := fs.Bool("yamnet-sweep", false, "and_gate YAMNet 임계 스윕 표(0.02~0.40) + 안전 마진(025)")
 	outPath := fs.String("out", "", "FrameObs 원본 + 요약을 JSON으로 덤프")
 	blockSize := fs.Int("block-size", 1024, "입력 블록 크기")
 	timeout := fs.Duration("clip-timeout", 120*time.Second, "클립당 타임아웃")
@@ -154,6 +157,15 @@ func runCompare(args []string) error {
 	thrs := eval.LinThresholds(*swLo, *swHi, *swN)
 	for _, mode := range eval.AllCombineModes {
 		fmt.Print(eval.FormatSweep(allObs, mode, *alpha, thrs))
+	}
+
+	// 결합 방식 × hold 클립 단위 검출/오탐 + and_gate(025). 프레임 proxy와 별개 관점.
+	cp2 := eval.CombineParams{Alpha: *alpha, HeadThr: *andHeadThr, YamnetThr: *yamnetThr}
+	fmt.Print(eval.FormatCombineHoldTable(allObs, cp2, []int{1, 2, 3}))
+	fmt.Print(eval.FormatSafetyMargin(allObs, *andHeadThr))
+	if *yamnetSweep {
+		yths := eval.LinThresholds(0.02, 0.40, 20)
+		fmt.Print(eval.FormatYamnetSweep(allObs, *andHeadThr, 1, yths))
 	}
 
 	// 레벨 게이트 관측(023, 기본 off). detect 값 불변 — compare에서 측정만.

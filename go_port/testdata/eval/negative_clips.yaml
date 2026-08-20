@@ -26,13 +26,31 @@
 #     --scream-head ../tl_model/deploy/models/multilabel_head_v1.onnx
 #
 # 클립 출처:
-#   sample_4  — 사용자가 녹음한 "싸우는 듯한 목소리"(격앙된 말소리 + 침묵 구간). 022/023이
-#               분석한 그 클립. 침묵 프레임(rms -72~-84dB)에서 헤드가 0.6~0.7을 내지만
-#               레벨 게이트(-55dB)가 ONSET을 막을 것으로 예측됨 — 이걸 이벤트 층위로 확인.
+#   sample_4        — 사용자가 녹음한 "싸우는 듯한 목소리"(격앙된 말소리 + 침묵 구간). 022/023이
+#                     분석한 그 클립. 침묵 프레임(rms -72~-84dB)에서 헤드가 0.6~0.7을 내지만
+#                     레벨 게이트(-55dB)가 ONSET을 막음. 잔존은 loud-speech(ts19.68 head 0.952).
+#   neg_fight_1/2/3 — 유튜브 한국어 말싸움/예능 30초(16kHz mono, 서로 다른 구간·sha256 상이). 각 61프레임,
+#                     **게이트 차단 0**(전 구간 큰 소리)이라 loud-speech 오탐 검증에 순도 높음.
+#                     head_max 0.891~0.988인데 yamnet_scream_max ≤0.048 → 024가 밝힌 loud-speech 오탐의 정순 표본.
 config: configs/event_detection.yaml
 clips:
     - wav: ../sample_data/sample_4.wav
-      note: "싸우는 듯한 목소리(격앙 말소리+침묵). 비명 오탐 없어야 함. 022/023 분석 대상."
+      note: "싸우는 듯한 목소리(격앙 말소리+침묵). 비명 오탐 없어야 함. 022/023/024 분석 대상."
+      expect:
+        must_not_trigger:
+            - human_scream_shout
+    - wav: ../sample_data/neg_fight_1.wav
+      note: "유튜브 말싸움 30초. 게이트 차단 0(전 구간 큰 소리). head_max~0.98 / yamnet_scream_max~0.048."
+      expect:
+        must_not_trigger:
+            - human_scream_shout
+    - wav: ../sample_data/neg_fight_2.wav
+      note: "유튜브 말싸움 30초(다른 구간). 게이트 차단 0. head_max~0.89 / yamnet_scream_max~0.004."
+      expect:
+        must_not_trigger:
+            - human_scream_shout
+    - wav: ../sample_data/neg_fight_3.wav
+      note: "유튜브 말싸움 30초(다른 구간). 게이트 차단 0. head_max~0.99 / yamnet_scream_max~0.031."
       expect:
         must_not_trigger:
             - human_scream_shout

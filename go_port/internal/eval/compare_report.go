@@ -2,6 +2,7 @@ package eval
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 )
@@ -78,6 +79,102 @@ func FormatGateSweep(obs []FrameObs, mode CombineMode, thr, alpha float64, dbs [
 		fmt.Fprintf(&b, "%8.0f %11.1f%% %9.1f%%\n", db, m.RecallProxy()*100, m.FAProxy()*100)
 	}
 	return b.String()
+}
+
+// FormatCombineHoldTable은 결합 방식(and_gate 포함)을 **클립 단위** 검출/오탐으로 hold별 비교한다(025).
+// 프레임 proxy(FormatCombineTable)와 달리 "클립이 발화하는가"를 본다 — 결합 방식 선택에 직관적.
+func FormatCombineHoldTable(obs []FrameObs, p CombineParams, holds []int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n결합 방식 × hold — 클립 단위 검출(pos)/오탐(neg) (headThr=%.3f yamnetThr=%.3f α=%.2f)\n",
+		p.HeadThr, p.YamnetThr, p.Alpha)
+	fmt.Fprintf(&b, "%-10s", "mode")
+	for _, h := range holds {
+		fmt.Fprintf(&b, "   hold=%d(검출/오탐)", h)
+	}
+	fmt.Fprintln(&b)
+	fmt.Fprintf(&b, "%s\n", strings.Repeat("-", 10+len(holds)*20))
+	for _, mode := range AllCombineModesWithAnd {
+		fmt.Fprintf(&b, "%-10s", mode)
+		for _, h := range holds {
+			pf, pt, nf, nt := ClipCounts(obs, mode, p, h)
+			fmt.Fprintf(&b, "        %d/%d / %d/%d", pf, pt, nf, nt)
+		}
+		fmt.Fprintln(&b)
+	}
+	fmt.Fprintf(&b, "\n해석: 검출 %d/%d 완전 + 오탐 0/%d 이 목표. 단일점수 모드는 YamnetThr 무시(=Combined≥HeadThr).\n",
+		posClips(obs), posClips(obs), negClips(obs))
+	return b.String()
+}
+
+// FormatYamnetSweep은 and_gate의 YAMNet 임계를 훑어 (ythr, 검출, 오탐)을 낸다(025).
+// 평탄 구간(결과 불변 범위)이 넓을수록 튜닝 민감도가 낮아 안전하다.
+func FormatYamnetSweep(obs []FrameObs, headThr float64, holdSteps int, ythrs []float64) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nand_gate YAMNet 임계 스윕 (headThr=%.3f hold=%d) — 클립 단위\n", headThr, holdSteps)
+	fmt.Fprintf(&b, "%10s %14s %12s\n", "yamnet_thr", "검출(pos)", "오탐(neg)")
+	fmt.Fprintf(&b, "%s\n", strings.Repeat("-", 38))
+	for _, yt := range ythrs {
+		pf, pt, nf, nt := ClipCounts(obs, CombineAndGate, CombineParams{HeadThr: headThr, YamnetThr: yt}, holdSteps)
+		fmt.Fprintf(&b, "%10.3f %11d/%d %10d/%d\n", yt, pf, pt, nf, nt)
+	}
+	return b.String()
+}
+
+// FormatSafetyMargin은 클립별 "head≥headThr 프레임의 yamnet_scream 최대"를 POS/NEG로 나눠 낸다(025).
+// and_gate 분리의 신뢰 근거 — 최저 POS와 최고 NEG의 격차가 곧 임계 여유다.
+func FormatSafetyMargin(obs []FrameObs, headThr float64) string {
+	var b strings.Builder
+	sms := SafetyMargins(obs, headThr)
+	fmt.Fprintf(&b, "\n안전 마진 — head≥%.3f 프레임에서의 yamnet_scream 최대 (POS는 높을수록·NEG는 낮을수록 좋음)\n", headThr)
+	fmt.Fprintf(&b, "%-26s %-9s %10s %16s\n", "클립", "truth", "head발화", "yamnet_scream_max")
+	fmt.Fprintf(&b, "%s\n", strings.Repeat("-", 64))
+	minPos, maxNeg := math.Inf(1), math.Inf(-1)
+	for _, sm := range sms {
+		val := "—(head 발화 없음)"
+		if sm.HeadFiredFrames > 0 {
+			val = fmt.Sprintf("%.3f", sm.MaxYamnetScream)
+			if sm.Truth == TruthPositive && sm.MaxYamnetScream < minPos {
+				minPos = sm.MaxYamnetScream
+			}
+			if sm.Truth == TruthNegative && sm.MaxYamnetScream > maxNeg {
+				maxNeg = sm.MaxYamnetScream
+			}
+		}
+		fmt.Fprintf(&b, "%-26s %-9s %10d %16s\n", filepath.Base(sm.Clip), sm.Truth, sm.HeadFiredFrames, val)
+	}
+	if !math.IsInf(minPos, 1) && !math.IsInf(maxNeg, -1) {
+		ratio := math.Inf(1)
+		if maxNeg > 0 {
+			ratio = minPos / maxNeg
+		}
+		fmt.Fprintf(&b, "\n분리 마진: 최저 POS %.3f vs 최고 NEG %.3f", minPos, maxNeg)
+		if math.IsInf(ratio, 1) {
+			fmt.Fprintf(&b, " (NEG=0 → 완전 분리)\n")
+		} else {
+			fmt.Fprintf(&b, " (%.1f배). 이 사이 어느 YamnetThr도 두 부류를 가른다.\n", ratio)
+		}
+	}
+	return b.String()
+}
+
+func posClips(obs []FrameObs) int {
+	n := 0
+	for _, cf := range GroupByClip(obs) {
+		if cf.Truth == TruthPositive {
+			n++
+		}
+	}
+	return n
+}
+
+func negClips(obs []FrameObs) int {
+	n := 0
+	for _, cf := range GroupByClip(obs) {
+		if cf.Truth == TruthNegative {
+			n++
+		}
+	}
+	return n
 }
 
 // TimelineOpts는 타임라인 출력 옵션이다(022).
