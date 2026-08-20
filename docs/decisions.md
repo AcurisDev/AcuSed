@@ -86,6 +86,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-076 | Scream 헤드(전이학습) 통합 — YAMNet **분류기 불변**, `output_1`(1024 임베딩)→얕은 MLP 헤드→`sigmoid`를 **`__scream_head__` 2차 합성 클래스**로 class_scores에 가산 주입(`__loud_unknown__`과 동일 패턴). opt-in(`--scream-head`), 미지정 시 바이트 동일 → sed_onnx 골든 불변. parity 골든(logit_abs<1e-4) + **sha256 feature-parity 가드**(YAMNet 교체 시 조용한 정확도 누수 차단). 헤드 onnx는 `*.onnx` 정책상 미추적, 텍스트 계약만 커밋. 018=스코어 생성까지(detect 연결은 019) | Accepted |
 | GD-077 | Scream 헤드 **detect 연결**(019): `human_scream_shout`에 `__scream_head__`를 **추가 클래스**로(카테고리 내부 MAX — YAMNet Screaming 유지, INTEGRATION.md §3의 '신호 교체'가 아니라 사용자 결정 '2차 합성 클래스'). 임계값은 헤드 스케일(active 0.915 등). 실측: head off→on 12클립 중 **2건만** 변화 — **scream_2 ATTENTION→WARNING**(YAMNet이 놓친 비명을 헤드가 0.989로 잡아 014 민감도 손실 회복)·scream_4 final EMERGENCY→WARNING(max EMERGENCY 유지). 기준선 2개(head-off seed_clips.yaml 불변 + head-on seed_clips_scream_head.yaml). FA 감소는 시드셋에 오탐-비명이 없어 미측정(020 관문) | Accepted |
 | GD-078 | 헤드 효과 측정 하네스 `compare`(프레임 레벨 미탐/오탐) + 멀티라벨 계약: detect FSM 없이 YAMNet-scream vs 헤드-scream을 프레임 단위 비교(2×2 혼동표·결합 4종 augment/replace/gate/weighted·recall/fa_proxy·네거 자동수집). **오프라인 소비자**(코어 불변). 멀티라벨 헤드는 eval 전용 배선(`HeadClasses`→`__head_<class>__` 주입, binary·런타임 불변). 실측: 헤드는 **미탐 감소는 확실**(YAMNet 놓친 32프레임 회복·손실 0), **오탐은 augment(019)면 늘지만 weighted/gate로 YAMNet veto해 완화**(싸움 fa 27%→1%) | Accepted |
+| GD-079 | `compare` 관측성(022): 프레임 **타임라인**(`--timeline`) + **YAMNet top-K**(`--show-top`). 산식·판정 불변(FrameFlag가 021 지표 재사용), 기본 off. **관측이 021 해석을 교정**: 헤드 오탐은 '싸우는 말소리'가 아니라 **침묵(YAMNet Silence 1.000)·한숨/신음** 프레임에서 난다(실제 발화 구간은 헤드 옳게 낮음). 클립-max가 그 해석을 가렸다. weighted-veto 전제(YAMNet=0) 확정 · 오탐 최장 3.4s 연속(FSM latch로 못 지움) | Accepted |
 
 ---
 
@@ -815,9 +816,21 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(D) 멀티라벨 계약 도입**: `multilabel_head_v1`(6클래스 scream/pain/crying/gasp/cough_sneeze/laughter, logits[1,6])을 `tl_model/deploy/`로 도입. onnx `HeadClasses` 지정 시 `__head_<class>__` 주입(scream은 `__scream_head__`로도 → 019 호환). **binary 경로 불변**(019 12/12 확인), **eval 전용**(app/cmd 런타임 미배선). 이전 binary 계약은 `tl_model/deploy/backup/scream_binary_v1/`로 복원(018/019 히스토리가 참조).
 
 - **(E) ★실측 결과(방향성)★**: 멀티라벨 헤드 + seed 4 positive + 네거 3(Explosion/glass/**sample_4 싸움**):
-  - **미탐**: positive headOnly 32 / yamOnly 0 → 헤드가 YAMNet 놓친 32프레임 회복, 손실 0. recall 44%→93%. **확실히 감소**.
+  - **미탐**: positive headOnly 32 / yamOnly 0 → 헤드가 YAMNet 놓친 32프레임 회복, 손실 0. recall **20%→93%**(YAMNet 단독 → augment; 44는 positive 프레임 수이지 recall이 아님). **확실히 감소**.
   - **오탐**: 헤드가 sample_4(싸움)에 0.952로 오탐(YAMNet 0.011). augment/replace는 이걸 그대로 통과(fa 27%). **그러나** YAMNet이 그 케이스에 near-zero라 **weighted(α0.5, thr0.4)로 결합하면 recall 84% @ fa 1%** — YAMNet이 헤드 오탐을 veto. **019 augment(max)가 구조적으로 못 하던 오탐 완화가 결합 방식으로 가능**.
   - 최선 방식: 미탐 최소=augment, 균형=weighted, gate=과교정.
 
 - **(F) 한계**: 데이터 얇음(pos 44/neg 67 프레임, 네거 대부분 sample_4 단일). `scream_2`는 매니페스트가 human_scream_shout positive로 라벨 안 해 집계 제외. FA/hour 아님.
 - 근거: 실측(멀티라벨 v2 × ORT 1.22.2), [history/021_head_effect_harness.md](history/021_head_effect_harness.md), [GD-076](decisions.md)·[GD-077](decisions.md).
+
+## GD-079 — `compare` 관측성 (타임라인 + YAMNet top-K)
+- **Accepted.** [GD-078](decisions.md)(021 compare)의 후속. compare가 집계 숫자(혼동표·recall/fa)만 내 "왜 그런 결과인지"를 못 봐서, **출력 가시성**을 올렸다. **산식·판정 로직 불변** — `FrameFlag`가 021 지표와 **동일 판정**을 재사용하고, 기존 compare 단위 테스트가 그대로 green. 새 플래그는 **기본 off**(미지정 시 021과 출력 동일).
+
+- **(A) 추가**: `FrameObs.YamnetTop`(--show-top>0일 때만, omitempty로 기존 JSON 불변) · `FormatTimeline`(클립별 프레임 궤적 + flag) · `LongestFlaggedRun`(연속 오탐 길이). flag 규칙: negative≥thr→FA · positive<thr→MISS · positive headOnly→RECOVER(021 headOnly와 동일 의미).
+
+- **(B) ★관측이 해석을 교정★**: sample_4(싸우는 목소리) 타임라인에서 **헤드 오탐 18프레임이 전부 YAMNet top=Silence 1.000**(+ Sigh/Groan 1)이었고, **실제 발화 구간(Speech 0.98~1.0)에서는 헤드가 옳게 낮다(<0.04)**. 즉 021/RUNTIME_FINDINGS가 "격앙 말소리 혼동"으로 본 것은 **클립-max 아티팩트**(max값이 하필 침묵 프레임에서 남)였고, **실제 오탐원은 침묵·저에너지·한숨/신음**이다.
+  - 부수 확정: YAMNet이 FA 구간 전체에서 scream 0.000 → **weighted-veto 전제 확정**. 헤드 오탐 **최장 3.4s 연속** → FSM latch로는 못 지운다.
+  - **v3 가이드 갱신**: 하드 네거 최우선은 싸움이 아니라 **침묵·한숨·신음**. detect `min_rms_db_for_onset` 레벨 게이트로 침묵 오탐을 거를 수도 있다(기존 메커니즘).
+
+- **(C) 한계**: sample_4 단일 네거 관측(여러 네거로 재확인 필요). flag는 클립 GT 기준.
+- 근거: 실측(멀티라벨 v2 × ORT 1.22.2, `--timeline --show-top`), [history/022_compare_observability.md](history/022_compare_observability.md), [GD-078](decisions.md).

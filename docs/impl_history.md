@@ -43,6 +43,16 @@
 
 ---
 
+## 2026-08-20 — compare 관측성: 프레임 타임라인 + YAMNet top-K (022)
+
+- **상태**: ✅ · **상세**: [history/022_compare_observability.md](history/022_compare_observability.md)
+- **한 줄**: compare에 `--timeline`(프레임 궤적)·`--show-top`(YAMNet top-K) 추가. **산식 불변**(021 판정 재사용, 기본 off).
+- **결정**: [GD-079](decisions.md) — 타임라인/top-K 관측(기본 off·산식 불변·클립 GT flag).
+- **검증**: 기존 compare 단위 green(산식 불변) + 신규 6종.
+- **★관측이 021 해석 교정★**: sample_4 헤드 오탐 18프레임이 **전부 YAMNet Silence**(실제 발화선 헤드 옳게 낮음). "격앙 말소리 혼동"은 클립-max 아티팩트였고 **실제 오탐원은 침묵·한숨/신음**. weighted-veto 전제(YAMNet=0) 확정, 오탐 최장 3.4s 연속(latch로 못 지움). v3 하드 네거 최우선 = 침묵.
+
+---
+
 ## 2026-08-20 — 헤드 효과 측정 하네스 compare + 멀티라벨 계약 (021)
 
 - **상태**: ✅ · **상세**: [history/021_head_effect_harness.md](history/021_head_effect_harness.md)
