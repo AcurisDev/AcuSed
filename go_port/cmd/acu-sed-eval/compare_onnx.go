@@ -42,6 +42,12 @@ func runCompare(args []string) error {
 	swHi := fs.Float64("sweep-hi", 0.95, "스윕 상한")
 	swN := fs.Int("sweep-n", 18, "스윕 점 수")
 	collectNeg := fs.String("collect-negatives", "", "이 디렉터리의 wav를 negative로 추가 수집(YAMNet 오점화 프레임 관측)")
+	timeline := fs.Bool("timeline", false, "프레임 타임라인 출력(022 관측성)")
+	timelineMode := fs.String("timeline-mode", "augment", "타임라인 flag 판정 결합 방식")
+	timelineThr := fs.Float64("timeline-thr", -1, "타임라인 결합점수 임계(음수면 --h-thr 사용)")
+	timelineOnlyFlagged := fs.Bool("timeline-only-flagged", false, "플래그(FA/MISS/RECOVER) 있는 행만")
+	timelineMaxRows := fs.Int("timeline-max-rows", 40, "클립당 최대 행(0=전부)")
+	showTop := fs.Int("show-top", 0, "YAMNet 상위 K 클래스 동반 출력(0=off)")
 	outPath := fs.String("out", "", "FrameObs 원본 + 요약을 JSON으로 덤프")
 	blockSize := fs.Int("block-size", 1024, "입력 블록 크기")
 	timeout := fs.Duration("clip-timeout", 120*time.Second, "클립당 타임아웃")
@@ -102,7 +108,8 @@ func runCompare(args []string) error {
 	defer model.Close()
 
 	var allObs []eval.FrameObs
-	rec := &eval.FrameRecorder{Inner: model, YamnetLabels: yamLabels, HopSeconds: settings.SedHopSeconds, Obs: &allObs}
+	rec := &eval.FrameRecorder{Inner: model, YamnetLabels: yamLabels, HopSeconds: settings.SedHopSeconds,
+		TopK: *showTop, Obs: &allObs}
 
 	// 1) 매니페스트 클립.
 	skipped := 0
@@ -145,6 +152,16 @@ func runCompare(args []string) error {
 	thrs := eval.LinThresholds(*swLo, *swHi, *swN)
 	for _, mode := range eval.AllCombineModes {
 		fmt.Print(eval.FormatSweep(allObs, mode, *alpha, thrs))
+	}
+
+	// 프레임 타임라인(022, 기본 off). 산식 불변 — 이미 있는 데이터를 더 보여줄 뿐.
+	if *timeline {
+		tThr := *timelineThr
+		if tThr < 0 {
+			tThr = *hThr
+		}
+		fmt.Print(eval.FormatTimeline(allObs, eval.CombineMode(*timelineMode), *alpha, *yThr, *hThr, tThr,
+			eval.TimelineOpts{MaxRows: *timelineMaxRows, OnlyFlagged: *timelineOnlyFlagged, ShowTop: *showTop > 0}))
 	}
 
 	if *outPath != "" {
