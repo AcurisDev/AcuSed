@@ -87,6 +87,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-077 | Scream 헤드 **detect 연결**(019): `human_scream_shout`에 `__scream_head__`를 **추가 클래스**로(카테고리 내부 MAX — YAMNet Screaming 유지, INTEGRATION.md §3의 '신호 교체'가 아니라 사용자 결정 '2차 합성 클래스'). 임계값은 헤드 스케일(active 0.915 등). 실측: head off→on 12클립 중 **2건만** 변화 — **scream_2 ATTENTION→WARNING**(YAMNet이 놓친 비명을 헤드가 0.989로 잡아 014 민감도 손실 회복)·scream_4 final EMERGENCY→WARNING(max EMERGENCY 유지). 기준선 2개(head-off seed_clips.yaml 불변 + head-on seed_clips_scream_head.yaml). FA 감소는 시드셋에 오탐-비명이 없어 미측정(020 관문) | Accepted |
 | GD-078 | 헤드 효과 측정 하네스 `compare`(프레임 레벨 미탐/오탐) + 멀티라벨 계약: detect FSM 없이 YAMNet-scream vs 헤드-scream을 프레임 단위 비교(2×2 혼동표·결합 4종 augment/replace/gate/weighted·recall/fa_proxy·네거 자동수집). **오프라인 소비자**(코어 불변). 멀티라벨 헤드는 eval 전용 배선(`HeadClasses`→`__head_<class>__` 주입, binary·런타임 불변). 실측: 헤드는 **미탐 감소는 확실**(YAMNet 놓친 32프레임 회복·손실 0), **오탐은 augment(019)면 늘지만 weighted/gate로 YAMNet veto해 완화**(싸움 fa 27%→1%) | Accepted |
 | GD-079 | `compare` 관측성(022): 프레임 **타임라인**(`--timeline`) + **YAMNet top-K**(`--show-top`). 산식·판정 불변(FrameFlag가 021 지표 재사용), 기본 off. **관측이 021 해석을 교정**: 헤드 오탐은 '싸우는 말소리'가 아니라 **침묵(YAMNet Silence 1.000)·한숨/신음** 프레임에서 난다(실제 발화 구간은 헤드 옳게 낮음). 클립-max가 그 해석을 가렸다. weighted-veto 전제(YAMNet=0) 확정 · 오탐 최장 3.4s 연속(FSM latch로 못 지움) | Accepted |
+| GD-080 | `compare` 레벨 게이트 관측(023): 022가 밝힌 침묵-오탐을 detect `min_rms_db_for_onset`(-55dB)가 막는지 측정(프레임 근사·기본 off·산식 불변). 실측: **augment fa 26.9%→4.5%**(제거분 전부 -72~-84dB 깊은 침묵), recall 93.2%→88.6%(소폭). **우선순위 재조정**: 침묵 오탐은 결합 방식(weighted)·v3 재학습이 아니라 **이미 있는 레벨 게이트로 해결** → augment 유지가 더 단순·고recall. 잔존 4.5%는 큰 소리 한숨/신음(게이트 무관, v3 대상) | Accepted |
 
 ---
 
@@ -834,3 +835,17 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 - **(C) 한계**: sample_4 단일 네거 관측(여러 네거로 재확인 필요). flag는 클립 GT 기준.
 - 근거: 실측(멀티라벨 v2 × ORT 1.22.2, `--timeline --show-top`), [history/022_compare_observability.md](history/022_compare_observability.md), [GD-078](decisions.md).
+
+## GD-080 — `compare` 레벨 게이트 관측
+- **Accepted.** [GD-079](decisions.md)(022 타임라인)의 후속. 022가 "헤드 오탐의 원인=침묵 프레임"을 밝혔고, detect에 **이미 있는 레벨 게이트**(`min_rms_db_for_onset` -55dB)가 이를 막는지 `compare`에서 실측했다. **detect 값·산식 불변**, 프레임 근사·측정 전용.
+
+- **(A) 설계**: `FrameObs.RmsDbfs`(frame_recorder가 **audio.ComputeLevels**로 채움 — SED 루프와 동일 계산). `LevelGate.Passes(rms)=rms≥min`. `EvaluateGated`로 게이트 적용 지표. `Evaluate`는 게이트 미적용 래퍼로 유지(기존 테스트 green). ⚠️ **프레임 근사임을 주석에 명시**: detect는 ONSET 진입만 막고 ACTIVE는 유지하는데 compare는 프레임 단위라 "게이트 아래=발화 안 함"으로 근사. 정확한 확인은 evaluate(013).
+
+- **(B) ★실측★**: augment **fa 26.9%→4.5%**(-55dB). 게이트 dB 스윕에서 fa가 -70dB에 이미 4.5%로 떨어져 -40dB까지 평탄 → 제거된 22.4pt는 **전부 -70dB 이하 깊은 침묵**. recall 93.2%→88.6%(비명 클립의 조용한 부분만 걸림, 피크는 통과). 타임라인 확인: sample_4 침묵 FA(rms -72~-84dB) 전부 ⊘GATED, **유일 잔존 FA는 ts10.56 큰 소리(-13.6dB) 한숨/신음**(YAMNet Sigh 0.508).
+
+- **(C) ★우선순위 재조정★**:
+  - 021 "오탐엔 weighted 결합" → **augment+게이트(recall 88.6/fa 4.5)가 weighted(72.7/0)보다 recall 훨씬 높다**. 침묵 오탐은 결합 방식이 아니라 **이미 있는 레벨 게이트로 해결** — augment 유지가 단순·고recall.
+  - 022 "v3 하드 네거 최우선=침묵" → **침묵은 런타임 게이트가 해결하므로 v3 우선순위 내려감**. v3는 **큰 소리 한숨/신음**(게이트로 못 막는 잔존)에 집중(RUNTIME_FINDINGS 갱신).
+
+- **(D) 한계**: 프레임 근사(정확 확인은 evaluate/013 — detect FSM 전체). sample_4 단일 네거. 잔존 한숨/신음은 별도.
+- 근거: 실측(멀티라벨 v2 × ORT 1.22.2, `--level-gate --gate-sweep`), [history/023_level_gate_effect.md](history/023_level_gate_effect.md), [GD-079](decisions.md), detect `LevelGateConfig`.

@@ -43,6 +43,16 @@
 
 ---
 
+## 2026-08-20 — 레벨 게이트로 헤드 침묵-오탐 차단 측정 (023)
+
+- **상태**: ✅ · **상세**: [history/023_level_gate_effect.md](history/023_level_gate_effect.md)
+- **한 줄**: 022가 밝힌 침묵-오탐을 detect 레벨 게이트(-55dB, 이미 구현)가 막는지 compare에서 실측. `--level-gate`/`--gate-sweep`(기본 off·산식 불변).
+- **결정**: [GD-080](decisions.md) — 레벨 게이트 관측(프레임 근사·측정 전용) + **우선순위 재조정**.
+- **검증**: 기존 compare/timeline 단위 green(산식 불변) + 신규 5종.
+- **★실측★**: augment **fa 26.9%→4.5%**(제거분 전부 -72~-84dB 깊은 침묵), recall 93.2%→88.6%(소폭). 잔존 4.5%=큰 소리 한숨/신음(게이트 무관). **결론: 침묵 오탐은 weighted/재학습이 아니라 이미 있는 레벨 게이트로 해결 → augment 유지가 단순·고recall. v3는 한숨/신음에 집중**.
+
+---
+
 ## 2026-08-20 — compare 관측성: 프레임 타임라인 + YAMNet top-K (022)
 
 - **상태**: ✅ · **상세**: [history/022_compare_observability.md](history/022_compare_observability.md)
