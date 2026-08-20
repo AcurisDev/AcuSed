@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/acuris/pytogo/internal/audio"
 	"github.com/acuris/pytogo/internal/sed"
 )
 
@@ -59,6 +60,9 @@ func (r *FrameRecorder) Predict(pcm []float32, sampleRate int) (map[string]float
 		fo := FrameObs{
 			Clip: r.Clip, Frame: r.frame, StreamTs: float64(r.frame) * r.HopSeconds,
 			YamnetScream: y, HeadScores: head, Truth: r.Truth,
+			// RmsDbfs: SED 루프와 **동일한** audio.ComputeLevels로 계산(레벨 게이트 측정, 023).
+			// pcm은 mono(엔진 고정 16k mono).
+			RmsDbfs: audio.ComputeLevels(pcm, 1).RmsDbfs,
 		}
 		if r.TopK > 0 {
 			fo.YamnetTop = topKLabels(scores, r.TopK)

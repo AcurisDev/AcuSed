@@ -56,6 +56,30 @@ type FrameObs struct {
 	Truth        string             `json:"truth"`         // "positive" | "negative" (클립 GT)
 	// YamnetTop은 그 프레임 YAMNet 상위 K 클래스(합성 라벨 제외)다. --show-top>0일 때만 채워진다(022).
 	YamnetTop []ScoredLabel `json:"yamnet_top,omitempty"`
+	// RmsDbfs는 그 윈도우의 RMS dBFS다(audio.ComputeLevels, SED 루프와 동일). 레벨 게이트 측정용(023).
+	// ⚠️ 리터럴로 만든 FrameObs는 zero(0.0)="매우 큰 소리"라 게이트를 항상 통과 — 게이트는 opt-in.
+	RmsDbfs float64 `json:"rms_dbfs,omitempty"`
+}
+
+// LevelGate는 detect `min_rms_db_for_onset`의 **프레임 근사**다(023).
+// ⚠️ **정확한 FSM 재현이 아니다**: detect는 ONSET 진입만 막고 이미 ACTIVE인 상태는 유지하는데,
+// compare는 프레임 단위라 "게이트 아래면 발화 안 한 것으로 간주"하는 근사다. 정확한 확인은 evaluate(013).
+type LevelGate struct {
+	MinRmsDbForOnset float64 // detect 기본 -55.0
+	Enabled          bool
+}
+
+// Passes는 이 프레임이 게이트를 통과하는지(= ONSET 진입 허용)다. 미사용(Enabled=false)이면 항상 통과.
+func (g LevelGate) Passes(rmsDbfs float64) bool {
+	if !g.Enabled {
+		return true
+	}
+	return rmsDbfs >= g.MinRmsDbForOnset
+}
+
+// fired는 (게이트 통과 && 결합점수 ≥ thr)이다.
+func (o FrameObs) fired(mode CombineMode, alpha, thr float64, gate LevelGate) bool {
+	return gate.Passes(o.RmsDbfs) && o.Combined(mode, alpha) >= thr
 }
 
 // headScream은 헤드의 scream prob(없으면 0).
@@ -140,11 +164,16 @@ func (m Metrics) FAProxy() float64 {
 	return float64(m.NegFired) / float64(m.NegFrames)
 }
 
-// Evaluate는 한 (방식, alpha, 임계)에서 발화 프레임을 세어 지표를 낸다.
+// Evaluate는 한 (방식, alpha, 임계)에서 발화 프레임을 센다(게이트 미적용, 기존 동작).
 func Evaluate(obs []FrameObs, mode CombineMode, alpha, thr float64) Metrics {
+	return EvaluateGated(obs, mode, alpha, thr, LevelGate{})
+}
+
+// EvaluateGated는 레벨 게이트를 적용해 발화 프레임을 센다(023). gate.Enabled=false면 Evaluate와 동일.
+func EvaluateGated(obs []FrameObs, mode CombineMode, alpha, thr float64, gate LevelGate) Metrics {
 	m := Metrics{Mode: mode, Alpha: alpha, Threshold: thr}
 	for _, o := range obs {
-		fired := o.Combined(mode, alpha) >= thr
+		fired := o.fired(mode, alpha, thr, gate)
 		switch o.Truth {
 		case TruthPositive:
 			m.PosFrames++

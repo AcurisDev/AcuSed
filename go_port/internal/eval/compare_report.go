@@ -46,11 +46,46 @@ func FormatSweep(obs []FrameObs, mode CombineMode, alpha float64, thrs []float64
 	return b.String()
 }
 
+// FormatGateComparison은 결합 4종을 게이트 off/on 나란히 비교한다(023 핵심 산출물).
+func FormatGateComparison(obs []FrameObs, thr, alpha, gateDb float64) string {
+	var b strings.Builder
+	gate := LevelGate{MinRmsDbForOnset: gateDb, Enabled: true}
+	fmt.Fprintf(&b, "\n레벨 게이트 off vs on(%.0fdB) — thr=%.2f α=%.2f (recall↑ · fa↓, _proxy)\n", gateDb, thr, alpha)
+	fmt.Fprintf(&b, "%-10s %20s %20s\n", "mode", "게이트 off", "게이트 on")
+	fmt.Fprintf(&b, "%-10s %10s %8s %10s %8s\n", "", "recall", "fa", "recall", "fa")
+	fmt.Fprintf(&b, "%s\n", strings.Repeat("-", 52))
+	for _, mode := range AllCombineModes {
+		off := Evaluate(obs, mode, alpha, thr)
+		on := EvaluateGated(obs, mode, alpha, thr, gate)
+		fmt.Fprintf(&b, "%-10s %9.1f%% %7.1f%% %9.1f%% %7.1f%%\n",
+			mode, off.RecallProxy()*100, off.FAProxy()*100, on.RecallProxy()*100, on.FAProxy()*100)
+	}
+	return b.String()
+}
+
+// FormatGateSweep은 게이트 dB를 훑어 (gate_db, recall, fa)를 낸다 — 침묵 오탐이 언제 사라지고
+// 언제부터 진짜 비명을 깎기 시작하는지 본다(023).
+func FormatGateSweep(obs []FrameObs, mode CombineMode, thr, alpha float64, dbs []float64) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n게이트 dB 스윕: %s (thr=%.2f α=%.2f)\n", mode, thr, alpha)
+	fmt.Fprintf(&b, "%8s %12s %10s\n", "gate_db", "recall_proxy", "fa_proxy")
+	fmt.Fprintf(&b, "%s\n", strings.Repeat("-", 32))
+	// off 기준선.
+	off := Evaluate(obs, mode, alpha, thr)
+	fmt.Fprintf(&b, "%8s %11.1f%% %9.1f%%\n", "off", off.RecallProxy()*100, off.FAProxy()*100)
+	for _, db := range dbs {
+		m := EvaluateGated(obs, mode, alpha, thr, LevelGate{MinRmsDbForOnset: db, Enabled: true})
+		fmt.Fprintf(&b, "%8.0f %11.1f%% %9.1f%%\n", db, m.RecallProxy()*100, m.FAProxy()*100)
+	}
+	return b.String()
+}
+
 // TimelineOpts는 타임라인 출력 옵션이다(022).
 type TimelineOpts struct {
-	MaxRows     int  // 클립당 최대 행(0=전부)
-	OnlyFlagged bool // 플래그 있는 행만
-	ShowTop     bool // YamnetTop 동반 표시
+	MaxRows     int       // 클립당 최대 행(0=전부)
+	OnlyFlagged bool      // 플래그 있는 행만
+	ShowTop     bool      // YamnetTop 동반 표시
+	Gate        LevelGate // Enabled면 rms<임계 프레임을 ⊘GATED로 표시(발화 억제)
 }
 
 // flagSymbol은 플래그를 기호+방식으로 렌더한다.
@@ -73,19 +108,27 @@ func FormatTimeline(obs []FrameObs, mode CombineMode, alpha, yThr, hThr, thr flo
 	for _, cf := range GroupByClip(obs) {
 		fmt.Fprintf(&b, "\n=== %s (%s) — %d frames | flag=%s thr=%.2f α=%.2f ===\n",
 			filepath.Base(cf.Clip), truthOrSkip(cf.Truth), len(cf.Frames), mode, thr, alpha)
-		fmt.Fprintf(&b, "  %6s %8s %8s %8s   %s\n", "ts", "yamnet", "head", string(mode), "flag")
+		fmt.Fprintf(&b, "  %6s %8s %8s %8s %8s   %s\n", "ts", "rms_db", "yamnet", "head", string(mode), "flag")
 		rows := 0
 		for _, o := range cf.Frames {
 			flag := FrameFlag(o, mode, alpha, yThr, hThr, thr)
-			if opts.OnlyFlagged && flag == FlagNone {
+			gated := opts.Gate.Enabled && !opts.Gate.Passes(o.RmsDbfs)
+			// 게이트가 발화(FA/RECOVER)를 억제하면 ⊘GATED로 보인다(억제 후 flag는 무의미).
+			marker := flagSymbol(flag, mode)
+			if gated && flag != FlagNone {
+				marker = "⊘GATED(was " + flag + ")"
+			} else if gated {
+				marker = "⊘GATED"
+			}
+			if opts.OnlyFlagged && flag == FlagNone && !gated {
 				continue
 			}
 			if opts.MaxRows > 0 && rows >= opts.MaxRows {
 				fmt.Fprintf(&b, "  … (%d행 생략, --timeline-max-rows)\n", remainingRows(cf.Frames, o.Frame))
 				break
 			}
-			fmt.Fprintf(&b, "  %6.2f %8.3f %8.3f %8.3f   %s\n",
-				o.StreamTs, o.YamnetScream, o.headScream(), o.Combined(mode, alpha), flagSymbol(flag, mode))
+			fmt.Fprintf(&b, "  %6.2f %8.1f %8.3f %8.3f %8.3f   %s\n",
+				o.StreamTs, o.RmsDbfs, o.YamnetScream, o.headScream(), o.Combined(mode, alpha), marker)
 			if opts.ShowTop && len(o.YamnetTop) > 0 {
 				fmt.Fprintf(&b, "       └ yamnet top: %s\n", formatTop(o.YamnetTop))
 			}
