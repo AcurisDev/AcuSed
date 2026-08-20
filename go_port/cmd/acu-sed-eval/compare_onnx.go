@@ -48,6 +48,8 @@ func runCompare(args []string) error {
 	timelineOnlyFlagged := fs.Bool("timeline-only-flagged", false, "플래그(FA/MISS/RECOVER) 있는 행만")
 	timelineMaxRows := fs.Int("timeline-max-rows", 40, "클립당 최대 행(0=전부)")
 	showTop := fs.Int("show-top", 0, "YAMNet 상위 K 클래스 동반 출력(0=off)")
+	levelGate := fs.Float64("level-gate", 0, "레벨 게이트 dB 적용 결과 추가 출력(0=off, 예: -55). detect min_rms_db_for_onset의 프레임 근사(023)")
+	gateSweep := fs.Bool("gate-sweep", false, "게이트 dB 스윕 표(-70~-40)")
 	outPath := fs.String("out", "", "FrameObs 원본 + 요약을 JSON으로 덤프")
 	blockSize := fs.Int("block-size", 1024, "입력 블록 크기")
 	timeout := fs.Duration("clip-timeout", 120*time.Second, "클립당 타임아웃")
@@ -154,14 +156,27 @@ func runCompare(args []string) error {
 		fmt.Print(eval.FormatSweep(allObs, mode, *alpha, thrs))
 	}
 
+	// 레벨 게이트 관측(023, 기본 off). detect 값 불변 — compare에서 측정만.
+	if *levelGate < 0 {
+		fmt.Print(eval.FormatGateComparison(allObs, *hThr, *alpha, *levelGate))
+	}
+	if *gateSweep {
+		dbs := []float64{-70, -65, -60, -55, -50, -45, -40}
+		fmt.Print(eval.FormatGateSweep(allObs, eval.CombineAugment, *hThr, *alpha, dbs))
+	}
+
 	// 프레임 타임라인(022, 기본 off). 산식 불변 — 이미 있는 데이터를 더 보여줄 뿐.
 	if *timeline {
 		tThr := *timelineThr
 		if tThr < 0 {
 			tThr = *hThr
 		}
+		var gate eval.LevelGate
+		if *levelGate < 0 {
+			gate = eval.LevelGate{MinRmsDbForOnset: *levelGate, Enabled: true}
+		}
 		fmt.Print(eval.FormatTimeline(allObs, eval.CombineMode(*timelineMode), *alpha, *yThr, *hThr, tThr,
-			eval.TimelineOpts{MaxRows: *timelineMaxRows, OnlyFlagged: *timelineOnlyFlagged, ShowTop: *showTop > 0}))
+			eval.TimelineOpts{MaxRows: *timelineMaxRows, OnlyFlagged: *timelineOnlyFlagged, ShowTop: *showTop > 0, Gate: gate}))
 	}
 
 	if *outPath != "" {
