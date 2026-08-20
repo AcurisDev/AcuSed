@@ -50,6 +50,8 @@ Python 실시간 오디오 SED(Sound Event Detection) 엔진 `acu_sed`(`Python/s
 
 **관측성(2026-07-09, GD-066)**: 두 러너에 **`--log-events`**(기본 off) 추가 — class_event·severity_change·asr_result를 발생 즉시 콘솔 출력(`--out` JSONL과 병용). `asr_result`가 이제 OnEvent sink로도 흘러 `--out`에 포함된다(009의 미노출 한계 해소). OnEvent는 **직렬화 호출**이 계약(sink 자체 락 불필요). 상세: [history/010_log_events.md](history/010_log_events.md).
 
+**🔨 Scream 헤드(YAMNet 임베딩 전이학습) 효과·검증(2026-08-20, GD-076~081)** — 남자 비명/고함 인지 강조용으로 YAMNet output_1(1024-d 임베딩) 위에 **별도 ONNX 헤드**(MLP)를 얹어 `__scream_head__` 합성 스코어를 detect `human_scream_shout`에 주입한다(`--scream-head`, binary v1 / 멀티라벨 v2). **YAMNet 골든 불변**(헤드는 별도 그래프). `compare` 하네스(`internal/eval` 순수 로직 + `cmd/acu-sed-eval compare`, `-tags onnx`)로 미탐/오탐을 프레임·이벤트 층위로 측정. **측정 결론**: ① 헤드는 **미탐 확실히 감소**(YAMNet 놓친 비명 프레임 회복, 손실 0) ② 오탐의 대부분인 **침묵-오탐은 detect 레벨 게이트(-55dB, 이미 켜짐)가 이벤트 층위에서 해결**(024/GD-081 evaluate 확정) ③ **게이트가 못 막는 잔존 오탐 = 큰 소리 격앙/고성 말소리**(YAMNet=Speech인데 헤드가 scream으로 오인, head 0.952 > onset 0.824) → **v3 재학습의 하드 네거 최우선**. 회귀 자산: `testdata/eval/negative_clips.yaml`(오탐 감시) + `seed_clips_scream_head.yaml`(검출, binary v1). 헤드 onnx는 gitignore, 텍스트 계약은 `tl_model/deploy/`(코워커 대면 RUNTIME_FINDINGS 포함). 상세: [history/018~024](history/024_gate_event_verification.md).
+
 ## 검증 게이트 (변경 전/후 필수)
 
 ```

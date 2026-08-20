@@ -35,6 +35,7 @@
 | 캡처 적응 경로 정합(P0) | `FileSource` resample 배선(라이브와 동일 `Adapter`) + `ResampleTaps` 32→128 + 리샘플러 parity 골든 13종(torchaudio 교차검증) — **P1 튜닝 하네스 선행 해소** | ✅ | 2026-07-20 |
 | 튜닝·회귀 하네스(P1) | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution) + 12클립 실측 기준선 — **P6 흡수, P5 착수 권고 근거 확보** | ✅ | 2026-07-20 |
 | 상관 카테고리 그룹(P5) | `detect` `aggregate_groups`(mode max+secondary_weight / residual_max) — 비명 클립 aggregate **6.1~9.4→3.5~5.6** 마진 정상화, EMERGENCY 유지. 골든 12종 불변 | ✅ | 2026-07-20 |
+| Scream 헤드 효과·검증(018~024) | YAMNet 임베딩 전이학습 헤드(binary v1/멀티라벨 v2) 배선(GD-076/077) + `compare` 하네스·관측성·레벨 게이트(GD-078~080) + **이벤트 층위 검증(GD-081)**: 헤드는 미탐 확실히 감소, 침묵-오탐은 게이트가 해결, **잔존 오탐=큰소리 격앙 말소리**(v3 하드네거 최우선). [history/024](history/024_gate_event_verification.md) | 🔨 (측정 완료, v3 재학습 대기) | 2026-08-20 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).

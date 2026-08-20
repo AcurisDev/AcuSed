@@ -847,5 +847,21 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
   - 021 "오탐엔 weighted 결합" → **augment+게이트(recall 88.6/fa 4.5)가 weighted(72.7/0)보다 recall 훨씬 높다**. 침묵 오탐은 결합 방식이 아니라 **이미 있는 레벨 게이트로 해결** — augment 유지가 단순·고recall.
   - 022 "v3 하드 네거 최우선=침묵" → **침묵은 런타임 게이트가 해결하므로 v3 우선순위 내려감**. v3는 **큰 소리 한숨/신음**(게이트로 못 막는 잔존)에 집중(RUNTIME_FINDINGS 갱신).
 
-- **(D) 한계**: 프레임 근사(정확 확인은 evaluate/013 — detect FSM 전체). sample_4 단일 네거. 잔존 한숨/신음은 별도.
+- **(D) 한계**: 프레임 근사(정확 확인은 evaluate/013 — detect FSM 전체). sample_4 단일 네거. 잔존 한숨/신음은 별도. → **024/GD-081이 이벤트 층위로 확인하며 (B)의 "유일 잔존 FA=ts10.56"를 정정한다.**
 - 근거: 실측(멀티라벨 v2 × ORT 1.22.2, `--level-gate --gate-sweep`), [history/023_level_gate_effect.md](history/023_level_gate_effect.md), [GD-079](decisions.md), detect `LevelGateConfig`.
+
+## GD-081 — 네거티브 매니페스트 + 레벨 게이트 이벤트 층위 검증
+- **Accepted.** [GD-080](decisions.md)(023 프레임 근사)의 후속·부분 정정. 023이 `compare` 프레임 근사로 낸 게이트 결론을 **evaluate(detect FSM 전체)**로 검증했다. **detect 코어·event_detection.yaml·기존 기준선 전부 불변** — 네거 매니페스트 1건 추가 + 관측.
+
+- **(A) 자산**: `testdata/eval/negative_clips.yaml` 신규 — 오탐 회귀 감시(`must_not_trigger: [human_scream_shout]`), seed_clips(검출 회귀)의 짝. 클립 gitignore → 로컬 없으면 SKIP(CI 무영향, 어떤 `_test.go`도 미참조). 헤드 off/on 둘 다 돌려 비교하는 사용법을 헤더에 명시.
+
+- **(B) ★실측(sample_4=싸우는 목소리)★**: head **OFF PASS**(scream 미점화) / head **ON(멀티라벨 v2) FAIL** — `human_scream_shout` ONSET 이벤트 발생(ts≈20.6). 원인 규명(compare max-rows 0 전 49프레임): 침묵 FA 15프레임은 전부 게이트 차단(023 침묵 결론 ✅ 이벤트 층위 확정). 하지만 **게이트 통과 LOUD FA 3프레임**(ts10.56 head 0.704 / **ts19.68 head 0.952** / ts21.12 head 0.725) 중 **ts19.68이 onset 0.824를 단일 프레임으로 초과**(rms -18dB, `scoreWeight`≈1.0, YAMNet=Speech 0.777) → 격앙 말소리를 scream으로 오인해 실제 이벤트를 낸다.
+
+- **(C) ★023 (B) 정정★**: 023의 "유일 잔존 FA=ts10.56 한숨/신음"은 **틀렸다** — `--timeline-max-rows 40`(기본)이 프레임 40(ts19.2)에서 잘려 **바로 다음 ts19.68(head 0.952) 스파이크를 못 본 관측 절단**이었다. 진짜 오탐 트리거는 한숨이 아니라 **큰 소리 격앙/고성 말소리**다.
+
+- **(D) ★v3 우선순위 재-재조정★**: 022→023의 "침묵 하향 / 큰소리 한숨·신음 집중"에 더해, 024는 **"loud/격앙 말소리(YAMNet Speech 고득점·비명 아님)를 하드 네거 최우선"**으로 올린다 — 이게 게이트를 통과해 실제 오탐 이벤트를 내는 유일한 부류다. 침묵은 하드네거 불필요(게이트가 해결). RUNTIME_FINDINGS 갱신.
+
+- **(E) 근사 보정치**: compare 프레임 근사는 **전 프레임을 볼 때(`--timeline-max-rows 0`)** 이벤트 예측기로 유효하다 — "게이트 통과 프레임 중 head ≥ 해당 클래스 `onset_threshold`가 하나라도 있으면 → 이벤트"(peak-hold가 단일 스파이크를 잡음). **fa_proxy%(head≥0.5 기준)는 그대로 믿지 말 것** — 이벤트 예측은 onset_threshold(0.824)로 재판정. 023의 낙관은 근사 결함이 아니라 타임라인 절단.
+
+- **(F) 한계**: 네거 1클립. 멀티라벨 v2 특정(loud-speech 네거 미학습). onset 0.824는 binary v1 기준(019)이라 멀티라벨엔 재튜닝 필요할 수 있음(이 슬라이스는 튜닝 안 함).
+- 근거: 실측(evaluate head off/on × 멀티라벨 v2 × ORT 1.22.2 + compare max-rows 0), seed_clips 12/12·seed_clips_scream_head 12/12 회귀 green, [history/024_gate_event_verification.md](history/024_gate_event_verification.md), [GD-080](decisions.md).
