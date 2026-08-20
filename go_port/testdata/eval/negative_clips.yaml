@@ -1,0 +1,38 @@
+# 네거티브 클립 매니페스트 — 헤드 오탐(false-alarm) 회귀 감시 (024/GD-081)
+#
+# 목적: **비명이 아닌데 human_scream_shout가 점화되면 안 되는** 클립들을 고정한다.
+#   022/023이 밝힌 헤드의 오탐(특히 침묵-오탐)을 detect FSM 전체(레벨 게이트 포함)가
+#   이벤트 층위에서 실제로 막는지 회귀로 잠근다. seed_clips*.yaml(검출 회귀)의 짝.
+#
+# 기대치는 must_not_trigger 하나만 건다(오탐 없음):
+#   - human_scream_shout가 **점화되지 않아야** 한다.
+#   ※ human_speech 등 다른 카테고리는 정상적으로 점화될 수 있으므로 must_include로 고정하지 않는다.
+#     이 매니페스트의 목적은 "비명 오탐 없음" 단 하나다.
+#
+# 클립은 gitignore 자산(sample_data/*.wav)이라 **로컬에 없으면 SKIP**된다(CI red 아님, 기존 관례).
+#
+# 사용법 — 헤드 off/on 둘 다 돌려 비교(config 변경 없이 게이트는 이미 -55dB로 켜져 있음):
+#   ORT=/Users/steve/miniconda3/envs/py310/lib/python3.10/site-packages/onnxruntime/capi/libonnxruntime.1.22.2.dylib
+#   # (a) 헤드 OFF — 기준
+#   ORT_DYLIB_PATH=$ORT CGO_ENABLED=1 go run -tags onnx ./cmd/acu-sed-eval evaluate \
+#     --manifest testdata/eval/negative_clips.yaml \
+#     --model ../Python/src/models/model_fixed_b1_15360.onnx \
+#     --class-map ../Python/src/models/yamnet_class_map.csv
+#   # (b) 헤드 ON — 검증 대상(멀티라벨 v2)
+#   ORT_DYLIB_PATH=$ORT CGO_ENABLED=1 go run -tags onnx ./cmd/acu-sed-eval evaluate \
+#     --manifest testdata/eval/negative_clips.yaml \
+#     --model ../Python/src/models/model_fixed_b1_15360.onnx \
+#     --class-map ../Python/src/models/yamnet_class_map.csv \
+#     --scream-head ../tl_model/deploy/models/multilabel_head_v1.onnx
+#
+# 클립 출처:
+#   sample_4  — 사용자가 녹음한 "싸우는 듯한 목소리"(격앙된 말소리 + 침묵 구간). 022/023이
+#               분석한 그 클립. 침묵 프레임(rms -72~-84dB)에서 헤드가 0.6~0.7을 내지만
+#               레벨 게이트(-55dB)가 ONSET을 막을 것으로 예측됨 — 이걸 이벤트 층위로 확인.
+config: configs/event_detection.yaml
+clips:
+    - wav: ../sample_data/sample_4.wav
+      note: "싸우는 듯한 목소리(격앙 말소리+침묵). 비명 오탐 없어야 함. 022/023 분석 대상."
+      expect:
+        must_not_trigger:
+            - human_scream_shout
