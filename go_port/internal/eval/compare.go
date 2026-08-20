@@ -36,6 +36,12 @@ const (
 	TruthNegative = "negative"
 )
 
+// ScoredLabel은 라벨+점수 쌍이다(YAMNet top-K 관측용, 022).
+type ScoredLabel struct {
+	Label string  `json:"label"`
+	Score float64 `json:"score"`
+}
+
 // FrameObs는 한 윈도우의 관측이다.
 //
 // **Truth는 프레임 GT가 아니라 클립 GT**다(이름·주석으로 못박음): positive 클립의 모든 프레임이
@@ -48,6 +54,8 @@ type FrameObs struct {
 	YamnetScream float64            `json:"yamnet_scream"` // human_scream_shout YAMNet 라벨들의 MAX(합성 라벨 제외)
 	HeadScores   map[string]float64 `json:"head_scores"`   // 헤드 클래스별 prob(scream 필수, 멀티라벨이면 pain/crying/…도)
 	Truth        string             `json:"truth"`         // "positive" | "negative" (클립 GT)
+	// YamnetTop은 그 프레임 YAMNet 상위 K 클래스(합성 라벨 제외)다. --show-top>0일 때만 채워진다(022).
+	YamnetTop []ScoredLabel `json:"yamnet_top,omitempty"`
 }
 
 // headScream은 헤드의 scream prob(없으면 0).
@@ -190,6 +198,84 @@ func ClipTruth(e Expect, posCat string) string {
 		}
 	}
 	return ""
+}
+
+// Frame flag(022, 클립 GT 기준 — 021 지표와 동일 판정을 재사용).
+const (
+	FlagNone    = ""
+	FlagFA      = "FA"      // negative 클립에서 결합점수 ≥ thr (오탐)
+	FlagMiss    = "MISS"    // positive 클립에서 결합점수 < thr (미탐)
+	FlagRecover = "RECOVER" // positive & 헤드만 발화(YAMNet<yThr≤head) = 021 headOnly
+)
+
+// FrameFlag는 한 프레임의 플래그를 021과 **동일한 판정**으로 매긴다(중복 구현 금지).
+func FrameFlag(o FrameObs, mode CombineMode, alpha, yThr, hThr, thr float64) string {
+	comb := o.Combined(mode, alpha)
+	switch o.Truth {
+	case TruthNegative:
+		if comb >= thr {
+			return FlagFA
+		}
+	case TruthPositive:
+		if comb < thr {
+			return FlagMiss
+		}
+		if o.YamnetScream < yThr && o.headScream() >= hThr {
+			return FlagRecover
+		}
+	}
+	return FlagNone
+}
+
+// ClipFrames는 한 클립의 프레임을 stream_ts 순으로 묶은 것이다(타임라인용).
+type ClipFrames struct {
+	Clip   string
+	Truth  string
+	Frames []FrameObs
+}
+
+// GroupByClip은 관측을 클립별로 묶어 stream_ts 순 정렬한다(클립명 순).
+func GroupByClip(obs []FrameObs) []ClipFrames {
+	byClip := map[string]*ClipFrames{}
+	var order []string
+	for _, o := range obs {
+		cf := byClip[o.Clip]
+		if cf == nil {
+			cf = &ClipFrames{Clip: o.Clip, Truth: o.Truth}
+			byClip[o.Clip] = cf
+			order = append(order, o.Clip)
+		}
+		cf.Frames = append(cf.Frames, o)
+	}
+	sort.Strings(order)
+	out := make([]ClipFrames, 0, len(order))
+	for _, c := range order {
+		cf := byClip[c]
+		sort.SliceStable(cf.Frames, func(i, j int) bool { return cf.Frames[i].StreamTs < cf.Frames[j].StreamTs })
+		out = append(out, *cf)
+	}
+	return out
+}
+
+// LongestFlaggedRun은 flag가 target인 최장 연속 구간의 (길이, 시작ts, 끝ts)를 반환한다.
+// FSM latch/hold로 완화 가능한지 판단하는 데 쓴다(연속 오탐이 길면 latch로 못 지운다).
+func LongestFlaggedRun(frames []FrameObs, target string, mode CombineMode, alpha, yThr, hThr, thr float64) (int, float64, float64) {
+	best, bestLo, bestHi := 0, 0.0, 0.0
+	cur, curLo := 0, 0.0
+	for _, o := range frames {
+		if FrameFlag(o, mode, alpha, yThr, hThr, thr) == target {
+			if cur == 0 {
+				curLo = o.StreamTs
+			}
+			cur++
+			if cur > best {
+				best, bestLo, bestHi = cur, curLo, o.StreamTs
+			}
+		} else {
+			cur = 0
+		}
+	}
+	return best, bestLo, bestHi
 }
 
 // ClipMax는 클립별 스코어 최댓값 요약이다(리포트/네거티브 수집용).

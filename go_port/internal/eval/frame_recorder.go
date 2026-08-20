@@ -6,6 +6,7 @@ package eval
 // 주입해 둔 것을 읽는다. YamnetScream은 합성 라벨(`__`)을 제외한 YAMNet 라벨들의 MAX.
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/acuris/pytogo/internal/sed"
@@ -19,6 +20,8 @@ type FrameRecorder struct {
 	// (합성 __scream_head__는 제외하고 넘길 것 — YAMNet 단독 기준선을 공정하게 계산).
 	YamnetLabels []string
 	HopSeconds   float64
+	// TopK>0이면 프레임마다 YAMNet 상위 K 클래스(합성 라벨 제외)를 YamnetTop에 담는다(022, --show-top).
+	TopK int
 
 	// 리플레이 전 세팅.
 	Clip  string
@@ -53,13 +56,38 @@ func (r *FrameRecorder) Predict(pcm []float32, sampleRate int) (map[string]float
 		head[HeadScreamKey] = v
 	}
 	if r.Obs != nil {
-		*r.Obs = append(*r.Obs, FrameObs{
+		fo := FrameObs{
 			Clip: r.Clip, Frame: r.frame, StreamTs: float64(r.frame) * r.HopSeconds,
 			YamnetScream: y, HeadScores: head, Truth: r.Truth,
-		})
+		}
+		if r.TopK > 0 {
+			fo.YamnetTop = topKLabels(scores, r.TopK)
+		}
+		*r.Obs = append(*r.Obs, fo)
 	}
 	r.frame++
 	return scores, nil
+}
+
+// topKLabels는 class_scores에서 **합성 라벨(__)을 제외**한 상위 K를 점수 내림차순으로 반환한다.
+func topKLabels(scores map[string]float64, k int) []ScoredLabel {
+	all := make([]ScoredLabel, 0, len(scores))
+	for lbl, v := range scores {
+		if strings.HasPrefix(lbl, "__") && strings.HasSuffix(lbl, "__") {
+			continue // 헤드 합성 라벨 제외 — YAMNet 원본 판단만
+		}
+		all = append(all, ScoredLabel{Label: lbl, Score: v})
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].Score != all[j].Score {
+			return all[i].Score > all[j].Score
+		}
+		return all[i].Label < all[j].Label
+	})
+	if len(all) > k {
+		all = all[:k]
+	}
+	return all
 }
 
 // ResetFrame은 새 클립 리플레이 전에 프레임 카운터를 0으로 되돌린다.
