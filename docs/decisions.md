@@ -865,3 +865,21 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 - **(F) 한계**: 네거 1클립. 멀티라벨 v2 특정(loud-speech 네거 미학습). onset 0.824는 binary v1 기준(019)이라 멀티라벨엔 재튜닝 필요할 수 있음(이 슬라이스는 튜닝 안 함).
 - 근거: 실측(evaluate head off/on × 멀티라벨 v2 × ORT 1.22.2 + compare max-rows 0), seed_clips 12/12·seed_clips_scream_head 12/12 회귀 green, [history/024_gate_event_verification.md](history/024_gate_event_verification.md), [GD-080](decisions.md).
+
+## GD-082 — AND 게이트 결합 방식(측정 전용) + 네거 확충 + 021 weighted 권고 정정
+- **Accepted.** [GD-081](decisions.md)(024 loud-speech 오탐)의 해결안 측정. 024가 밝힌 "게이트 통과 loud-speech 오탐"을 어떤 결합이 막는지 `compare`에서 positive/negative 양쪽으로 재측정했다. **detect 코어·event_detection.yaml·기준선 전부 불변** — 측정·권고까지(detect 미연결).
+
+- **(A) 설계**: `Fires(o, mode, p CombineParams) bool`로 발화 판정 일원화. `and_gate` = **단일점수 아님**: `head≥HeadThr AND yamnet_scream≥YamnetThr`. 기존 4종은 `Combined≥HeadThr`로 위임 → **비트 동일**(단위·기존 compare 테스트 green이 증명). `ClipFires`(연속 hold)·`ClipCounts`(클립 단위)·`SafetyMargins`. 플래그 `--yamnet-thr`(0.15)·`--and-head-thr`(0.824)·`--yamnet-sweep`. 네거 `neg_fight_1/2/3`(유튜브 말싸움 30초, 게이트 차단 0) 추가.
+
+- **(B) ★실측(멀티라벨 v2, POS 5 scream + NEG 3 neg_fight)★** — 클립 단위 검출/오탐(hold=1):
+  - augment/replace 5/5 · **3/3**(loud-speech 전부 오탐) · weighted α0.5 **3/5** · 0/3 · gate(min) **1/5** · 0/3 · **and_gate 5/5 · 0/3**.
+  - **and_gate만 검출 완전+오탐 0.** YAMNet 임계 스윕 평탄 구간 **[0.06, 0.30]**(폭 0.24, 강건). 안전 마진: 최저 POS 0.315(scream_2) / 최고 NEG 0.048 = **6.6배**. sample_4는 삭제로 SKIP됐으나 024 덤프상 유일 head≥onset 프레임(ts19.68)의 yamnet_scream 0.004 << 0.15라 필터됨(0/4 성립 추론).
+
+- **(C) ★021 weighted 권고 정정★**: 021의 "오탐엔 weighted"는 **틀렸다** — positive 포함 재측정 시 weighted 3/5·gate 1/5로 **진짜 비명을 죽인다**. 두 모델 **스케일 불일치**(YAMNet 0.38~0.84 vs 헤드 0.98+)라 평균/최솟값이 YAMNet 저값에 끌린다. **오탐·검출 동시 보존은 AND 게이트(조건 결합, 스케일 무관)가 유일.**
+
+- **(D) ★AND의 약점(반드시 인지)★**: recall이 **YAMNet 비명 민감도에 종속**. YAMNet이 비명을 놓치거나 "Dog"로 오인하는 프레임(019 scream_2·022 sample_3 실측 존재)에선 and_gate가 진짜 비명을 놓친다 — augment가 잡던 "YAMNet 완전 침묵 비명"은 못 잡는 트레이드오프.
+
+- **(E) v3 우선순위**: 024의 "loud/격앙 말소리 하드네거 최우선"은 유지하되, **and_gate로 런타임에서도 완화 가능**하므로 v3와 병행 옵션(TL 팀이 우선순위 오판 않게 RUNTIME_FINDINGS 명시).
+
+- **(F) 한계·다음**: 표본 비대칭(POS 5 짧은 크롭·효과음 vs NEG 3 30초·유튜브 → recall 낙관·FSM hold 미검증). detect 미연결(026 이후). **positive 확충 선결**(YAMNet 침묵 비명 빈도 정량화 → and_gate 미탐 리스크).
+- 근거: 실측(compare `--yamnet-sweep` × 멀티라벨 v2 × ORT 1.22.2), 배경 표(5/5·0/3) 재현, [history/025_and_gate_combine.md](history/025_and_gate_combine.md), [GD-081](decisions.md).
