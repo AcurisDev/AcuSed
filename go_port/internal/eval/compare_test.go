@@ -110,6 +110,100 @@ func TestSweepMonotonic(t *testing.T) {
 	}
 }
 
+// 기존 4종이 Fires 경유로도 Combined≥HeadThr과 동일 판정인지(리팩터 무해 증명).
+func TestFiresLegacyEqualsCombined(t *testing.T) {
+	cases := []FrameObs{
+		obs("c", TruthPositive, 0.4, 0.9),
+		obs("c", TruthNegative, 0.05, 0.98),
+		obs("c", TruthPositive, 0.84, 0.38),
+	}
+	for _, o := range cases {
+		for _, mode := range AllCombineModes {
+			p := CombineParams{Alpha: 0.5, HeadThr: 0.6}
+			want := o.Combined(mode, p.Alpha) >= p.HeadThr
+			if got := Fires(o, mode, p); got != want {
+				t.Errorf("%s Fires=%v, Combined≥thr=%v (y=%.2f h=%.2f)", mode, got, want, o.YamnetScream, o.headScream())
+			}
+		}
+	}
+}
+
+// and_gate 경계값: head·yamnet 각각 임계 경계에서 AND 판정.
+func TestFiresAndGate(t *testing.T) {
+	p := CombineParams{HeadThr: 0.824, YamnetThr: 0.15}
+	// 진짜 비명: head 0.98, yamnet 0.38 → 둘 다 통과.
+	if !Fires(obs("p", TruthPositive, 0.38, 0.98), CombineAndGate, p) {
+		t.Error("진짜 비명(head 0.98/yam 0.38)은 발화해야")
+	}
+	// loud-speech 오탐: head 0.95인데 yamnet 0.05 → AND 미충족(YAMNet 미달).
+	if Fires(obs("n", TruthNegative, 0.05, 0.95), CombineAndGate, p) {
+		t.Error("loud-speech(head 0.95/yam 0.05)는 AND에서 걸러져야")
+	}
+	// 경계: head=0.824(≥), yamnet=0.15(≥) → 발화.
+	if !Fires(obs("b", TruthPositive, 0.15, 0.824), CombineAndGate, p) {
+		t.Error("경계값(head=0.824, yam=0.15)은 발화(≥)")
+	}
+	// 경계 아래: yamnet 0.149 → 미발화.
+	if Fires(obs("b", TruthPositive, 0.149, 0.824), CombineAndGate, p) {
+		t.Error("yamnet 0.149(<0.15)는 미발화")
+	}
+}
+
+// ClipFires hold: 연속 holdSteps 프레임 충족 시에만 true.
+func TestClipFiresHold(t *testing.T) {
+	p := CombineParams{HeadThr: 0.824, YamnetThr: 0.15}
+	fire := obs("c", TruthPositive, 0.4, 0.9)  // and_gate 발화
+	quiet := obs("c", TruthPositive, 0.4, 0.1) // 미발화
+	// 발화 1, 미발화 1, 발화 2연속.
+	rows := []FrameObs{fire, quiet, fire, fire}
+	if !ClipFires(rows, CombineAndGate, p, 1) {
+		t.Error("hold=1: 발화 프레임 있으면 true")
+	}
+	if !ClipFires(rows, CombineAndGate, p, 2) {
+		t.Error("hold=2: 끝의 2연속으로 true")
+	}
+	if ClipFires(rows, CombineAndGate, p, 3) {
+		t.Error("hold=3: 3연속 없으므로 false")
+	}
+	if ClipFires([]FrameObs{quiet, quiet}, CombineAndGate, p, 1) {
+		t.Error("발화 프레임 없으면 false")
+	}
+}
+
+// ClipCounts / SafetyMargins: 클립 단위 검출·오탐과 분리 마진.
+func TestClipCountsAndSafetyMargin(t *testing.T) {
+	p := CombineParams{HeadThr: 0.824, YamnetThr: 0.15}
+	data := []FrameObs{
+		// positive 클립: head 0.98 · yamnet 0.38(진짜 비명) → and_gate 발화.
+		obs("pos", TruthPositive, 0.38, 0.98),
+		// negative 클립: head 0.95 · yamnet 0.05(loud-speech) → and_gate 미발화(오탐 아님).
+		obs("neg", TruthNegative, 0.05, 0.95),
+	}
+	pf, pt, nf, nt := ClipCounts(data, CombineAndGate, p, 1)
+	if pf != 1 || pt != 1 || nf != 0 || nt != 1 {
+		t.Fatalf("ClipCounts=%d/%d %d/%d, want 1/1 0/1 (and_gate가 loud-speech 걸러야)", pf, pt, nf, nt)
+	}
+	// augment(단일점수, MAX)는 loud-speech도 발화 → 오탐.
+	pfA, _, nfA, _ := ClipCounts(data, CombineAugment, p, 1)
+	if pfA != 1 || nfA != 1 {
+		t.Fatalf("augment ClipCounts pos=%d neg=%d, want 1 1 (MAX는 loud-speech 오탐)", pfA, nfA)
+	}
+	// 안전 마진: head≥0.824 프레임의 yamnet_scream 최대. POS 0.38 vs NEG 0.05.
+	sms := SafetyMargins(data, 0.824)
+	var posMax, negMax float64 = -1, -1
+	for _, sm := range sms {
+		if sm.Truth == TruthPositive {
+			posMax = sm.MaxYamnetScream
+		}
+		if sm.Truth == TruthNegative {
+			negMax = sm.MaxYamnetScream
+		}
+	}
+	if math.Abs(posMax-0.38) > 1e-9 || math.Abs(negMax-0.05) > 1e-9 {
+		t.Fatalf("안전마진 posMax=%.3f negMax=%.3f, want 0.38 0.05", posMax, negMax)
+	}
+}
+
 func TestClipTruth(t *testing.T) {
 	pos := Expect{MustIncludeCategories: []string{"human_scream_shout", "loud_unknown"}}
 	neg := Expect{MustNotTrigger: []string{"human_scream_shout"}}

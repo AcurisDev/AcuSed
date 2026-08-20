@@ -22,10 +22,35 @@ const (
 	CombineReplace  CombineMode = "replace"  // h — YAMNet 무시, 헤드만.
 	CombineGate     CombineMode = "gate"     // min(y,h) — 논리곱 근사. 둘 다 높아야 발화(오탐↓ 기대).
 	CombineWeighted CombineMode = "weighted" // α·y + (1-α)·h.
+	// CombineAndGate는 **단일 점수가 아닌 조건 결합**이다(025): head≥HeadThr AND yamnet_scream≥YamnetThr.
+	// weighted/gate(min)는 두 모델의 **스케일 불일치**(YAMNet은 진짜 비명에도 0.38~0.84, 헤드는 0.98+)를
+	// 평균/최솟값으로 뭉개 진짜 비명까지 죽인다. AND는 "YAMNet도 **어느 정도** 반응했는가"만 물어
+	// 스케일 차이에 둔감하다 — loud-speech 오탐(YAMNet_scream≤0.05)은 걸러내고 진짜 비명은 통과시킨다.
+	CombineAndGate CombineMode = "and_gate"
 )
 
-// AllCombineModes는 리포트가 훑는 4종이다.
+// AllCombineModes는 기존 리포트가 훑는 **단일점수 4종**이다(and_gate는 별도 판정이라 제외).
 var AllCombineModes = []CombineMode{CombineAugment, CombineReplace, CombineGate, CombineWeighted}
+
+// AllCombineModesWithAnd는 and_gate를 포함한 결합×hold 비교표용 목록이다(025).
+var AllCombineModesWithAnd = []CombineMode{CombineAugment, CombineReplace, CombineGate, CombineWeighted, CombineAndGate}
+
+// CombineParams는 발화 판정에 필요한 파라미터다(단일점수 모드는 HeadThr만, and_gate는 둘 다 사용).
+type CombineParams struct {
+	Alpha     float64 // weighted 결합용
+	HeadThr   float64 // 헤드-scream(및 단일점수) 발화 임계
+	YamnetThr float64 // and_gate에서 YAMNet-scream 최소 임계
+}
+
+// Fires는 한 프레임이 발화하는지 판정한다(레벨 게이트 미포함 — 순수 결합 판정, 025).
+//   - 단일점수 4종: Combined(mode, alpha) ≥ HeadThr (기존 동작과 동일).
+//   - and_gate: headScream ≥ HeadThr AND YamnetScream ≥ YamnetThr.
+func Fires(o FrameObs, mode CombineMode, p CombineParams) bool {
+	if mode == CombineAndGate {
+		return o.headScream() >= p.HeadThr && o.YamnetScream >= p.YamnetThr
+	}
+	return o.Combined(mode, p.Alpha) >= p.HeadThr
+}
 
 // HeadScreamKey는 HeadScores에서 scream 클래스의 키다(binary·multilabel 공통).
 const HeadScreamKey = "scream"
@@ -77,9 +102,14 @@ func (g LevelGate) Passes(rmsDbfs float64) bool {
 	return rmsDbfs >= g.MinRmsDbForOnset
 }
 
-// fired는 (게이트 통과 && 결합점수 ≥ thr)이다.
+// firesGated는 (게이트 통과 && Fires)이다(025 — 판정을 Fires로 일원화).
+func (o FrameObs) firesGated(mode CombineMode, p CombineParams, gate LevelGate) bool {
+	return gate.Passes(o.RmsDbfs) && Fires(o, mode, p)
+}
+
+// fired는 (게이트 통과 && 결합점수 ≥ thr)이다(기존 시그니처 유지 — Fires 경유로 동작 불변).
 func (o FrameObs) fired(mode CombineMode, alpha, thr float64, gate LevelGate) bool {
-	return gate.Passes(o.RmsDbfs) && o.Combined(mode, alpha) >= thr
+	return o.firesGated(mode, CombineParams{Alpha: alpha, HeadThr: thr}, gate)
 }
 
 // headScream은 헤드의 scream prob(없으면 0).
@@ -171,9 +201,15 @@ func Evaluate(obs []FrameObs, mode CombineMode, alpha, thr float64) Metrics {
 
 // EvaluateGated는 레벨 게이트를 적용해 발화 프레임을 센다(023). gate.Enabled=false면 Evaluate와 동일.
 func EvaluateGated(obs []FrameObs, mode CombineMode, alpha, thr float64, gate LevelGate) Metrics {
-	m := Metrics{Mode: mode, Alpha: alpha, Threshold: thr}
+	return EvaluateP(obs, mode, CombineParams{Alpha: alpha, HeadThr: thr}, gate)
+}
+
+// EvaluateP는 CombineParams로 프레임 발화 지표를 센다(025 — and_gate 포함 일반화).
+// 단일점수 모드는 YamnetThr을 무시하므로 기존 Evaluate/EvaluateGated 결과와 비트 동일하다.
+func EvaluateP(obs []FrameObs, mode CombineMode, p CombineParams, gate LevelGate) Metrics {
+	m := Metrics{Mode: mode, Alpha: p.Alpha, Threshold: p.HeadThr}
 	for _, o := range obs {
-		fired := o.fired(mode, alpha, thr, gate)
+		fired := o.firesGated(mode, p, gate)
 		switch o.Truth {
 		case TruthPositive:
 			m.PosFrames++
@@ -305,6 +341,90 @@ func LongestFlaggedRun(frames []FrameObs, target string, mode CombineMode, alpha
 		}
 	}
 	return best, bestLo, bestHi
+}
+
+// ClipFires는 한 클립이 **연속 holdSteps 프레임** 발화하면 true다(025, 클립 단위 검출/오탐 판정).
+// 레벨 게이트는 적용하지 않는다 — 025 배경 표(5/5·0/3)가 게이트 없이 측정됐고, neg_fight은 전 구간
+// 큰 소리라 게이트가 무의미하기 때문. 게이트 효과는 023/024(EvaluateGated·evaluate)에서 본다.
+func ClipFires(rows []FrameObs, mode CombineMode, p CombineParams, holdSteps int) bool {
+	if holdSteps < 1 {
+		holdSteps = 1
+	}
+	run := 0
+	for _, o := range rows {
+		if Fires(o, mode, p) {
+			run++
+			if run >= holdSteps {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
+}
+
+// ClipCounts는 클립 단위 검출/오탐을 센다(025): (posFire, posTotal, negFire, negTotal).
+// posFire=발화한 positive 클립 수(검출), negFire=발화한 negative 클립 수(오탐).
+func ClipCounts(obs []FrameObs, mode CombineMode, p CombineParams, holdSteps int) (posFire, posTot, negFire, negTot int) {
+	for _, cf := range GroupByClip(obs) {
+		fires := ClipFires(cf.Frames, mode, p, holdSteps)
+		switch cf.Truth {
+		case TruthPositive:
+			posTot++
+			if fires {
+				posFire++
+			}
+		case TruthNegative:
+			negTot++
+			if fires {
+				negFire++
+			}
+		}
+	}
+	return
+}
+
+// SafetyMargin은 한 클립에서 "head≥headThr인 프레임의 yamnet_scream 최대"다(025).
+// and_gate의 분리 근거: POS 클립의 이 값(진짜 비명 프레임의 YAMNet 반응)이 NEG 클립의 이 값
+// (loud-speech 오탐 프레임의 YAMNet 반응)보다 충분히 크면, 그 사이 어디에 YamnetThr을 둬도 분리된다.
+type SafetyMargin struct {
+	Clip            string
+	Truth           string
+	HeadFiredFrames int
+	MaxYamnetScream float64 // head≥headThr 프레임 중 최대 YAMNet-scream(그런 프레임 없으면 -1)
+}
+
+// SafetyMargins는 클립별 안전 마진을 낸다(정렬: truth 그다음 클립명).
+func SafetyMargins(obs []FrameObs, headThr float64) []SafetyMargin {
+	byClip := map[string]*SafetyMargin{}
+	for _, o := range obs {
+		if o.Truth == "" {
+			continue
+		}
+		sm := byClip[o.Clip]
+		if sm == nil {
+			sm = &SafetyMargin{Clip: o.Clip, Truth: o.Truth, MaxYamnetScream: -1}
+			byClip[o.Clip] = sm
+		}
+		if o.headScream() >= headThr {
+			sm.HeadFiredFrames++
+			if o.YamnetScream > sm.MaxYamnetScream {
+				sm.MaxYamnetScream = o.YamnetScream
+			}
+		}
+	}
+	out := make([]SafetyMargin, 0, len(byClip))
+	for _, sm := range byClip {
+		out = append(out, *sm)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Truth != out[j].Truth {
+			return out[i].Truth < out[j].Truth // negative < positive (알파벳)
+		}
+		return out[i].Clip < out[j].Clip
+	})
+	return out
 }
 
 // ClipMax는 클립별 스코어 최댓값 요약이다(리포트/네거티브 수집용).
