@@ -27,6 +27,10 @@ type OnnxYamnetConfig struct {
 	// EmbeddingDim은 헤드에 넣을 임베딩 텐서를 출력들 중에서 고를 크기다(기본 1024).
 	// YAMNet 출력: output_0[521]·output_1[1024]·output_2[6144] — 크기가 유일해 이름 없이 식별 가능.
 	EmbeddingDim int `json:"embedding_dim"`
+	// HeadClasses는 멀티라벨 헤드의 클래스명(logits 순서)이다. 비우면 **binary**(logit 1개 →
+	// __scream_head__). 지정하면 각 클래스를 `__head_<class>__`로, scream은 `__scream_head__`로도
+	// class_scores에 주입한다(019 detect 배선 호환). **eval 전용** — app/cmd 런타임은 설정하지 않는다.
+	HeadClasses []string `json:"head_classes"`
 }
 
 // DefaultOnnxYamnetConfig는 Python 기본값을 반환한다.

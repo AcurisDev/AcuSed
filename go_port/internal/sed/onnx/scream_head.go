@@ -69,6 +69,37 @@ func (h *ScreamHead) Logit(emb []float32) (float64, error) {
 	return float64(data[0]), nil
 }
 
+// Logits는 임베딩으로 헤드를 추론해 **모든 출력 logit**을 반환한다(멀티라벨용).
+// binary 헤드면 길이 1, 멀티라벨이면 클래스 수(예: 6). sigmoid는 호출측에서.
+func (h *ScreamHead) Logits(emb []float32) ([]float32, error) {
+	if len(emb) != h.inputDim {
+		return nil, fmt.Errorf("onnx: scream head input dim %d != expected %d", len(emb), h.inputDim)
+	}
+	inT, err := ort.NewTensor(ort.NewShape(1, int64(h.inputDim)), emb)
+	if err != nil {
+		return nil, err
+	}
+	defer inT.Destroy()
+
+	outs := make([]ort.Value, 1)
+	if err := h.session.Run([]ort.Value{inT}, outs); err != nil {
+		if outs[0] != nil {
+			outs[0].Destroy()
+		}
+		return nil, err
+	}
+	defer outs[0].Destroy()
+
+	ft, ok := outs[0].(*ort.Tensor[float32])
+	if !ok {
+		return nil, fmt.Errorf("onnx: scream head output not float32")
+	}
+	src := ft.GetData()
+	out := make([]float32, len(src))
+	copy(out, src)
+	return out, nil
+}
+
 // Close는 헤드 세션을 해제한다.
 func (h *ScreamHead) Close() error {
 	if h.session != nil {

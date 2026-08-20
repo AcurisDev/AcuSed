@@ -49,6 +49,8 @@ func main() {
 		err = runSweep(os.Args[2:])
 	case "distribution":
 		err = runDistribution(os.Args[2:])
+	case "compare":
+		err = runCompare(os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
 		return

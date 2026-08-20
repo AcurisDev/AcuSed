@@ -160,11 +160,30 @@ func (m *Model) Predict(pcm []float32, sampleRate int) (map[string]float64, erro
 			return nil, fmt.Errorf("onnx: scream head enabled but no embedding output of size %d found "+
 				"(YAMNet이 output_1[1,%d] 임베딩을 노출해야 한다)", m.embDim, m.embDim)
 		}
-		logit, err := m.head.Logit(emb)
-		if err != nil {
-			return nil, fmt.Errorf("onnx: scream head inference: %w", err)
+		if len(m.cfg.HeadClasses) > 0 {
+			// 멀티라벨: 클래스별 prob를 __head_<class>__로, scream은 __scream_head__로도 주입.
+			logits, err := m.head.Logits(emb)
+			if err != nil {
+				return nil, fmt.Errorf("onnx: scream head inference: %w", err)
+			}
+			if len(logits) < len(m.cfg.HeadClasses) {
+				return nil, fmt.Errorf("onnx: multilabel head produced %d logits < %d classes",
+					len(logits), len(m.cfg.HeadClasses))
+			}
+			for i, cls := range m.cfg.HeadClasses {
+				p := sigmoid(float64(logits[i]))
+				scores["__head_"+cls+"__"] = p
+				if cls == "scream" {
+					scores[ScreamHeadLabel] = p // 019 detect 배선 호환
+				}
+			}
+		} else {
+			logit, err := m.head.Logit(emb)
+			if err != nil {
+				return nil, fmt.Errorf("onnx: scream head inference: %w", err)
+			}
+			scores[ScreamHeadLabel] = sigmoid(logit)
 		}
-		scores[ScreamHeadLabel] = sigmoid(logit)
 	}
 	return scores, nil
 }
