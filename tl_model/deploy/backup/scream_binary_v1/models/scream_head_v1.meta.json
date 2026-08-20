@@ -1,0 +1,15 @@
+{
+  "name": "scream_head_v1",
+  "arch": "MLP[256, 128]",
+  "input": "raw YAMNet emb [1,1024] float32",
+  "output": "logit (sigmoid 전); P(scream)=sigmoid(logit)",
+  "norm": "folded into first Linear (train-only mean/std)",
+  "threshold_val5pctFA": 0.915,
+  "trained_on": "split_v3 train + neg_batch1 commercial",
+  "gates": {
+    "fold_diff": 7.62939453125e-06,
+    "parity_diff": 9.5367431640625e-06,
+    "unsupported_ops": []
+  },
+  "note": "임계값은 배포 프록시(클립 5%FA). 실배포 전 FA/hour(G2) 필요."
+}

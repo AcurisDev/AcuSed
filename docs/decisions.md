@@ -85,6 +85,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-075 | ASR 재진입 **전진 가드**: 016이 살린 재진입 경로가 링 전진량을 보지 않아 **같은 오디오를 반복 인식**했다(실측 33초 녹음에서 17건 중 16건이 동일 구간). `Machine.lastProcessedEndTs` + `ShouldReenterFromRing`으로 "직전 처리 구간을 `min_segment_seconds` 이상 지났을 때만" 재진입 → 같은 녹음 **17건→2건**. Python 원본엔 없는 가드다(재진입을 살리자 드러난 rough edge라 Go에서 개선). 016의 end-to-end 테스트는 `pacedSource`로 교체(FileSource는 링이 정지해 가드가 올바르게 막는다) | Accepted |
 | GD-076 | Scream 헤드(전이학습) 통합 — YAMNet **분류기 불변**, `output_1`(1024 임베딩)→얕은 MLP 헤드→`sigmoid`를 **`__scream_head__` 2차 합성 클래스**로 class_scores에 가산 주입(`__loud_unknown__`과 동일 패턴). opt-in(`--scream-head`), 미지정 시 바이트 동일 → sed_onnx 골든 불변. parity 골든(logit_abs<1e-4) + **sha256 feature-parity 가드**(YAMNet 교체 시 조용한 정확도 누수 차단). 헤드 onnx는 `*.onnx` 정책상 미추적, 텍스트 계약만 커밋. 018=스코어 생성까지(detect 연결은 019) | Accepted |
 | GD-077 | Scream 헤드 **detect 연결**(019): `human_scream_shout`에 `__scream_head__`를 **추가 클래스**로(카테고리 내부 MAX — YAMNet Screaming 유지, INTEGRATION.md §3의 '신호 교체'가 아니라 사용자 결정 '2차 합성 클래스'). 임계값은 헤드 스케일(active 0.915 등). 실측: head off→on 12클립 중 **2건만** 변화 — **scream_2 ATTENTION→WARNING**(YAMNet이 놓친 비명을 헤드가 0.989로 잡아 014 민감도 손실 회복)·scream_4 final EMERGENCY→WARNING(max EMERGENCY 유지). 기준선 2개(head-off seed_clips.yaml 불변 + head-on seed_clips_scream_head.yaml). FA 감소는 시드셋에 오탐-비명이 없어 미측정(020 관문) | Accepted |
+| GD-078 | 헤드 효과 측정 하네스 `compare`(프레임 레벨 미탐/오탐) + 멀티라벨 계약: detect FSM 없이 YAMNet-scream vs 헤드-scream을 프레임 단위 비교(2×2 혼동표·결합 4종 augment/replace/gate/weighted·recall/fa_proxy·네거 자동수집). **오프라인 소비자**(코어 불변). 멀티라벨 헤드는 eval 전용 배선(`HeadClasses`→`__head_<class>__` 주입, binary·런타임 불변). 실측: 헤드는 **미탐 감소는 확실**(YAMNet 놓친 32프레임 회복·손실 0), **오탐은 augment(019)면 늘지만 weighted/gate로 YAMNet veto해 완화**(싸움 fa 27%→1%) | Accepted |
 
 ---
 
@@ -801,3 +802,22 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 - **(E) ★미측정: FA 감소★**: 헤드의 헤드라인 가치(정밀도, 클립 5%FA 학습 타깃)는 **시드셋에서 측정 불가** — 시드셋엔 YAMNet이 비명으로 오탐하는 클립이 없다(non-scream 6클립 모두 human_scream_shout 미점화). augment-MAX라 애초에 YAMNet 오탐 억제도 불가. FA 감소 검증은 **020 연속오디오/네거 데이터** 관문. Explosion_1이 순간 head 0.807까지 오른 프레임(§018 관찰)도 거기서 주시.
 - 근거: 실측(12클립 × ORT 1.22.2), [history/019_scream_head_detect.md](history/019_scream_head_detect.md), [tl_model/deploy/INTEGRATION.md](../tl_model/deploy/INTEGRATION.md) §3, [GD-070](decisions.md)(residual_max·category MAX)·[GD-076](decisions.md).
+
+## GD-078 — 헤드 효과 측정 하네스 `compare` + 멀티라벨 계약
+- **Accepted.** [GD-076](decisions.md)(018 배선)·[GD-077](decisions.md)(019 detect 연결)의 후속. 019는 severity 델타(대리지표)로 헤드 효과를 봤는데, 021은 **프레임 레벨 미탐/오탐을 직접** 재는 `acu-sed-eval compare`를 만들었다. 목적은 **특정 모델 배포가 아니라 "전이학습 헤드 추가"라는 접근법 검증**.
+
+- **(A) 설계**: detect FSM을 거치지 않고 프레임 레벨 비교(해석 깔끔). `FrameObs`(YamnetScream=카테고리 YAMNet 라벨 MAX[합성 제외] + HeadScores + **클립 GT** Truth). `internal/eval/compare.go`는 순수 로직(tag 밖, 단위 테스트). `FrameRecorder`는 `sed.Model` 데코레이터(distribution `RecordingModel` 패턴)로 파이프라인·detect 무수정. `compare`는 **오프라인 소비자**.
+
+- **(B) 결합 방식 4종**: `augment`=max(019 현행) · `replace`=h · `gate`=min · `weighted`=α·y+(1-α)·h. 각 방식에 임계 스윕 → (recall_proxy, fa_proxy) 곡선.
+
+- **(C) 클립 GT proxy(정직한 한계)**: Truth는 프레임 GT가 아니라 **클립 라벨**(must_include→positive / must_not_trigger→negative → 기존 매니페스트 재사용, 신규 라벨링 0). 지표에 `_proxy`를 붙여 **FA/hour 아님**(020 관문)을 코드 레벨에서 못박음. 네거티브 부재가 병목이라 `--collect-negatives <dir>`로 자동 수집.
+
+- **(D) 멀티라벨 계약 도입**: `multilabel_head_v1`(6클래스 scream/pain/crying/gasp/cough_sneeze/laughter, logits[1,6])을 `tl_model/deploy/`로 도입. onnx `HeadClasses` 지정 시 `__head_<class>__` 주입(scream은 `__scream_head__`로도 → 019 호환). **binary 경로 불변**(019 12/12 확인), **eval 전용**(app/cmd 런타임 미배선). 이전 binary 계약은 `tl_model/deploy/backup/scream_binary_v1/`로 복원(018/019 히스토리가 참조).
+
+- **(E) ★실측 결과(방향성)★**: 멀티라벨 헤드 + seed 4 positive + 네거 3(Explosion/glass/**sample_4 싸움**):
+  - **미탐**: positive headOnly 32 / yamOnly 0 → 헤드가 YAMNet 놓친 32프레임 회복, 손실 0. recall 44%→93%. **확실히 감소**.
+  - **오탐**: 헤드가 sample_4(싸움)에 0.952로 오탐(YAMNet 0.011). augment/replace는 이걸 그대로 통과(fa 27%). **그러나** YAMNet이 그 케이스에 near-zero라 **weighted(α0.5, thr0.4)로 결합하면 recall 84% @ fa 1%** — YAMNet이 헤드 오탐을 veto. **019 augment(max)가 구조적으로 못 하던 오탐 완화가 결합 방식으로 가능**.
+  - 최선 방식: 미탐 최소=augment, 균형=weighted, gate=과교정.
+
+- **(F) 한계**: 데이터 얇음(pos 44/neg 67 프레임, 네거 대부분 sample_4 단일). `scream_2`는 매니페스트가 human_scream_shout positive로 라벨 안 해 집계 제외. FA/hour 아님.
+- 근거: 실측(멀티라벨 v2 × ORT 1.22.2), [history/021_head_effect_harness.md](history/021_head_effect_harness.md), [GD-076](decisions.md)·[GD-077](decisions.md).

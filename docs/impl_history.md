@@ -43,6 +43,16 @@
 
 ---
 
+## 2026-08-20 — 헤드 효과 측정 하네스 compare + 멀티라벨 계약 (021)
+
+- **상태**: ✅ · **상세**: [history/021_head_effect_harness.md](history/021_head_effect_harness.md)
+- **한 줄**: 019 severity 델타(대리지표) 대신 **프레임 레벨 미탐/오탐**을 직접 재는 `acu-sed-eval compare`(결합 4종 augment/replace/gate/weighted·2×2 혼동표·네거 자동수집). 멀티라벨 헤드(6클래스) 계약 도입(eval 전용, binary·런타임 불변).
+- **결정**: [GD-078](decisions.md) — compare 설계·클립 GT proxy·결합 4종·멀티라벨 계약·binary backup 복원.
+- **검증**: 기본 게이트 green + 019 binary 12/12(멀티라벨이 binary 안 깸) + compare 단위 8종.
+- **★실측(방향성)★**: 헤드는 **미탐 확실히 감소**(YAMNet 놓친 32프레임 회복·손실 0). **오탐은 augment(019)면 늘지만**(싸움 fa 27%), **weighted 결합이 YAMNet-veto로 완화**(recall 84% @ fa 1%). 019 augment(max)가 구조적으로 못 하던 것.
+
+---
+
 ## 2026-08-12 — Scream 헤드 detect 연결 + 하네스 실측 (019)
 
 - **상태**: ✅ · **상세**: [history/019_scream_head_detect.md](history/019_scream_head_detect.md)

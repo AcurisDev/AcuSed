@@ -1,0 +1,74 @@
+{
+  "name": "multilabel_head_v1",
+  "arch": "MLP[256, 128]",
+  "classes": [
+    "scream",
+    "pain",
+    "crying",
+    "gasp",
+    "cough_sneeze",
+    "laughter"
+  ],
+  "distress_classes": [
+    "scream",
+    "pain",
+    "crying",
+    "gasp"
+  ],
+  "input": "raw YAMNet emb [1,1024] float32",
+  "output": "logits [1,6] (sigmoid 전); P[c]=sigmoid(logits[c]); 클래스 순서=classes",
+  "norm": "folded into first Linear (train-only mean/std)",
+  "thresholds_val5pctFA": {
+    "scream": 0.8959,
+    "pain": 0.934,
+    "crying": 0.887,
+    "gasp": 0.9304,
+    "cough_sneeze": 0.9055,
+    "laughter": 0.9253
+  },
+  "test_recall": {
+    "scream": [
+      0.933,
+      0.868,
+      0.967,
+      104
+    ],
+    "pain": [
+      0.531,
+      0.364,
+      0.691,
+      32
+    ],
+    "crying": [
+      0.667,
+      0.488,
+      0.808,
+      30
+    ],
+    "gasp": [
+      0.259,
+      0.132,
+      0.447,
+      27
+    ],
+    "cough_sneeze": [
+      0.725,
+      0.693,
+      0.755,
+      785
+    ],
+    "laughter": [
+      0.861,
+      0.829,
+      0.887,
+      545
+    ]
+  },
+  "trained_on": "sed_multilabel_v1 split_ml train (peak±2 frames, no aug)",
+  "gates": {
+    "fold_diff": 3.814697265625e-06,
+    "parity_diff": 5.7220458984375e-06,
+    "unsupported_ops": []
+  },
+  "caveat": "pain/crying/gasp는 클립수 부족으로 recall 낮음(참고용). scream/laughter/cough_sneeze만 신뢰가능. 임계값은 프록시(클립 5%FA), 실배포 전 FA/hour(G2) 필요."
+}
