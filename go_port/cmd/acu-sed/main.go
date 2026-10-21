@@ -24,8 +24,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -37,6 +39,7 @@ import (
 	"github.com/acuris/pytogo/internal/msg"
 	"github.com/acuris/pytogo/internal/segment"
 	"github.com/acuris/pytogo/internal/speech"
+	"github.com/acuris/pytogo/internal/web"
 )
 
 // options는 파싱된 플래그다(run 입력). main과 테스트가 공유.
@@ -69,6 +72,9 @@ type options struct {
 	segmentDir      string
 	zmqEndpoint     string
 	zmqBind         bool
+	webAddr         string
+	webName         string
+	webAudio        bool
 	timeout         time.Duration
 }
 
@@ -105,6 +111,9 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.segmentDir, "segment-dir", "", "output dir for extracted speech segment WAVs (empty = temp dir)")
 	fs.StringVar(&o.zmqEndpoint, "zmq-endpoint", "", "ZeroMQ PUSH endpoint for segment notify (needs -tags zmq; empty = collector)")
 	fs.BoolVar(&o.zmqBind, "zmq-bind", true, "bind the ZeroMQ socket (KWS connects); false = connect (source=zmq)")
+	fs.StringVar(&o.webAddr, "web", "", "serve the live browser monitor on this address, e.g. :8080 (GD-083; empty = off)")
+	fs.StringVar(&o.webName, "web-name", "", "device name shown in the monitor header (empty = hostname)")
+	fs.BoolVar(&o.webAudio, "web-audio", false, "with --web and --enable-speech-fsm: let the monitor play saved speech segment WAVs (off by default: privacy)")
 	fs.DurationVar(&o.timeout, "timeout", 0, "safety timeout (0 = unbounded; run until signal/fatal)")
 	if err := fs.Parse(args); err != nil {
 		return o, err
@@ -263,6 +272,36 @@ func run(ctx context.Context, o options) (app.Result, error) {
 			}
 		})
 	}
+	// --web: 브라우저 실시간 모니터(GD-083). 같은 이벤트를 화면으로도 흘리고, 음량(sed_score)·ASR 상태·
+	// 발화 세그먼트를 보조 메시지로 더한다. 모든 전달은 non-blocking(브라우저별 DROP_OLD)이라 엔진을 늦추지 않는다.
+	var hub *web.Hub
+	if o.webAddr != "" {
+		if o.webAudio && o.segmentDir == "" {
+			// app.Run의 기본 세그먼트 경로와 같게 맞춰 서버가 같은 디렉터리를 읽게 한다.
+			o.segmentDir = filepath.Join(os.TempDir(), fmt.Sprintf("acu_segments_%d", os.Getpid()))
+		}
+		hub = web.NewHub(webDeviceName(o.webName), webMeta(o))
+		srv := web.NewServer(hub, web.Config{Addr: o.webAddr, ServeAudio: o.webAudio, SegmentDir: o.segmentDir})
+		if err := srv.Start(); err != nil {
+			return app.Result{}, fmt.Errorf("web: %w", err)
+		}
+		defer func() {
+			sctx, scancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer scancel()
+			if serr := srv.Shutdown(sctx); serr != nil {
+				log.Printf("acu-sed: web shutdown: %v", serr)
+			}
+		}()
+		for _, u := range webURLs(srv.Addr()) {
+			log.Printf("acu-sed: web monitor %s", u)
+		}
+		if o.webAudio && !o.enableSpeechFsm {
+			log.Printf("acu-sed: --web-audio has no effect without --enable-speech-fsm (no segments are saved)")
+		}
+		sinks = append(sinks, func(m msg.Message) { hub.Publish(m) })
+		notifier = web.NewSegmentNotifier(notifier, hub, o.webAudio)
+	}
+
 	var onEvent func(msg.Message)
 	if len(sinks) > 0 {
 		onEvent = func(m msg.Message) {
@@ -275,10 +314,19 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	// ASR 진행 상황(GD-067): collect_timeout+tail_margin 동안 detect 전이가 없으면 콘솔이 조용해져
 	// 멈춘 것처럼 보인다 → 상태 전이를 찍어 진행 중임을 드러낸다. log.Print는 goroutine-safe.
 	var onAsrStatus func(string, float64, float64)
-	if console && o.enableAsr {
+	if o.enableAsr && (console || hub != nil) {
 		onAsrStatus = func(state string, segStart, segLatest float64) {
-			log.Printf("asr[%s] seg=[%.2f,%.2f]", state, segStart, segLatest)
+			if console {
+				log.Printf("asr[%s] seg=[%.2f,%.2f]", state, segStart, segLatest)
+			}
+			if hub != nil {
+				hub.Publish(web.NewAsrStatus(state, segStart, segLatest))
+			}
 		}
+	}
+	var onSedScore func(msg.SedScore)
+	if hub != nil {
+		onSedScore = func(sc msg.SedScore) { hub.Publish(web.NewAudioLevel(sc)) }
 	}
 
 	log.Printf("acu-sed: start backend=%s source=%s speech_fsm=%v (unbounded=%v) — SIGINT/SIGTERM으로 graceful 종료",
@@ -295,8 +343,62 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		AsrConfig:           asrCfg,
 		AsrPreprocessConfig: asrPrepCfg,
 		OnAsrStatus:         onAsrStatus,
+		OnSedScore:          onSedScore,
 	})
 	return res, nil
+}
+
+// webDeviceName은 모니터 머리글의 장치 이름이다(미지정이면 호스트 이름).
+func webDeviceName(name string) string {
+	if name != "" {
+		return name
+	}
+	if h, err := os.Hostname(); err == nil && h != "" {
+		return h
+	}
+	return "SIREN"
+}
+
+// webMeta는 머리글 둘째 줄(무엇으로 듣고 있는지)이다.
+func webMeta(o options) string {
+	model := "dummy 모델"
+	switch o.backend {
+	case "onnx", "logmel-onnx":
+		model = "YAMNet"
+		if o.screamHead != "" {
+			model += " + 비명 AI"
+		}
+	}
+	input := "마이크"
+	if o.source == "file" {
+		input = "파일 재생"
+	}
+	meta := "On-device 분석 · " + model + " · " + input
+	if o.enableAsr {
+		meta += " · 음성 키워드"
+	}
+	return meta
+}
+
+// webURLs는 콘솔에 띄울 접속 주소다. ":8080"처럼 모든 인터페이스면 이 기기의 IPv4 주소마다 하나씩.
+func webURLs(addr string) []string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return []string{"http://" + addr + "/"}
+	}
+	ip := net.ParseIP(host)
+	if host != "" && (ip == nil || !ip.IsUnspecified()) {
+		return []string{"http://" + net.JoinHostPort(host, port) + "/"}
+	}
+	var out []string
+	if ifaces, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range ifaces {
+			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() {
+				out = append(out, "http://"+net.JoinHostPort(n.IP.String(), port)+"/")
+			}
+		}
+	}
+	return append(out, "http://"+net.JoinHostPort("127.0.0.1", port)+"/")
 }
 
 // exitCode는 Result를 프로세스 exit code로 매핑한다(GD-044): 치명 shutdown=1, 그 외=0.
