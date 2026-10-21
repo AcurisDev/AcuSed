@@ -1,0 +1,1032 @@
+<!doctype html>
+<!-- SIREN 실시간 모니터 (GD-083). acu-sed --web 이 내장해 / 로 제공한다.
+     파일로 직접 열면 시뮬레이션, 기기에서 받으면 같은 주소의 /ws 실시간 스트림에 붙는다. -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SIREN 상황 모니터</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+/* Layout: 관제실 계기판 — 상단 상태 띠, 좌(위험 등급·음량) / 우(지금 들리는 소리·키워드), 하단 카테고리 램프·이벤트 기록 */
+:root {
+  /* dark-first: 관제 화면 기본 */
+  --bg: #0b1015;
+  --surface: #111821;
+  --raised: #16202b;
+  --line: #22303f;
+  --line-soft: #1a2531;
+  --fg: #e7edf3;
+  --fg-2: #a9b6c4;
+  --muted: #6f7f90;
+  --accent: #7db3e0;
+  --accent-fill: rgba(125, 179, 224, 0.16);
+  --accent-line: rgba(125, 179, 224, 0.55);
+  --ok: #3dbe8b;
+  --att: #e2b34a;
+  --warn: #ec835a;
+  --crit: #e5484d;
+  --ok-tint: rgba(61, 190, 139, 0.12);
+  --att-tint: rgba(226, 179, 74, 0.13);
+  --warn-tint: rgba(236, 131, 90, 0.14);
+  --crit-tint: rgba(229, 72, 77, 0.16);
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 12px 32px rgba(0, 0, 0, 0.28);
+  --font-sans: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #f3f5f8; --surface: #ffffff; --raised: #f7f9fb; --line: #dbe2ea; --line-soft: #e8edf2;
+    --fg: #121a22; --fg-2: #3e4c5a; --muted: #6a7787;
+    --accent: #2f6fa8; --accent-fill: rgba(47, 111, 168, 0.12); --accent-line: rgba(47, 111, 168, 0.6);
+    --ok: #138a5e; --att: #a87a08; --warn: #c8562a; --crit: #c62f35;
+    --ok-tint: rgba(19, 138, 94, 0.09); --att-tint: rgba(168, 122, 8, 0.1); --warn-tint: rgba(200, 86, 42, 0.1); --crit-tint: rgba(198, 47, 53, 0.1);
+    --shadow: 0 1px 2px rgba(18, 26, 34, 0.05), 0 8px 24px rgba(18, 26, 34, 0.06);
+    color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg: #f3f5f8; --surface: #ffffff; --raised: #f7f9fb; --line: #dbe2ea; --line-soft: #e8edf2;
+  --fg: #121a22; --fg-2: #3e4c5a; --muted: #6a7787;
+  --accent: #2f6fa8; --accent-fill: rgba(47, 111, 168, 0.12); --accent-line: rgba(47, 111, 168, 0.6);
+  --ok: #138a5e; --att: #a87a08; --warn: #c8562a; --crit: #c62f35;
+  --ok-tint: rgba(19, 138, 94, 0.09); --att-tint: rgba(168, 122, 8, 0.1); --warn-tint: rgba(200, 86, 42, 0.1); --crit-tint: rgba(198, 47, 53, 0.1);
+  --shadow: 0 1px 2px rgba(18, 26, 34, 0.05), 0 8px 24px rgba(18, 26, 34, 0.06);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+html, body { min-height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10;
+  background: var(--bg);
+}
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.eyebrow {
+  font-size: 11.5px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
+}
+
+/* ── 상단 바 ─────────────────────────────── */
+.topbar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line-soft);
+}
+.topbar-inner, .page {
+  max-width: 1440px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.topbar-inner {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding-block: 14px;
+}
+.brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.brand-mark { width: 30px; height: 30px; flex: none; color: var(--accent); }
+.brand-name { font-weight: 600; font-size: 17px; letter-spacing: 0.14em; }
+.brand-sub { color: var(--muted); font-size: 13px; }
+.brand-divider { width: 1px; height: 28px; background: var(--line); }
+.device { display: flex; flex-direction: column; min-width: 0; }
+.device-name { font-weight: 500; font-size: 14.5px; }
+.device-meta { color: var(--muted); font-size: 12px; }
+.top-right { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.conn {
+  display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-2);
+  padding: 5px 11px 5px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface);
+}
+.conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); position: relative; }
+.conn[data-mode="live"] .conn-dot { background: var(--ok); }
+.conn[data-mode="sim"] .conn-dot { background: var(--accent); }
+.conn[data-mode="down"] .conn-dot { background: var(--crit); }
+.conn[data-mode="live"] .conn-dot::after, .conn[data-mode="sim"] .conn-dot::after {
+  content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1px solid currentColor;
+  color: inherit; animation: ping 2s ease-out infinite;
+}
+.conn[data-mode="live"] .conn-dot::after { color: var(--ok); }
+.conn[data-mode="sim"] .conn-dot::after { color: var(--accent); }
+@keyframes ping { 0% { transform: scale(0.6); opacity: 0.9; } 100% { transform: scale(1.8); opacity: 0; } }
+.clock { font-size: 22px; font-weight: 500; letter-spacing: 0.02em; }
+.theme-btn {
+  width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--fg-2); display: grid; place-items: center; cursor: pointer;
+}
+.theme-btn:hover { color: var(--fg); border-color: var(--accent-line); }
+.theme-btn:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ── 경보 배너 ───────────────────────────── */
+.alert-band {
+  display: flex; align-items: center; gap: 14px; justify-content: center; flex-wrap: wrap;
+  padding: 10px 16px; font-weight: 500; font-size: 15px; text-align: center;
+  background: var(--crit); color: #fff;
+}
+.alert-band[data-level="WARNING"] { background: var(--warn); }
+.alert-band .alert-time { font-family: var(--font-mono); opacity: 0.85; font-size: 13px; }
+
+/* ── 본문 그리드 ─────────────────────────── */
+.page { padding-block: 22px 40px; display: grid; gap: 18px; }
+.grid-main { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 18px; align-items: start; }
+.col { display: grid; gap: 18px; min-width: 0; }
+.panel {
+  background: var(--surface); border: 1px solid var(--line-soft); border-radius: 14px; box-shadow: var(--shadow);
+  padding: 20px 22px; min-width: 0;
+}
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.panel-title { font-size: 15px; font-weight: 600; margin: 0; }
+.panel-note { font-size: 12.5px; color: var(--muted); }
+
+/* ── 위험 등급(히어로) ────────────────────── */
+.severity { position: relative; overflow: hidden; padding: 26px 26px 22px; }
+.severity::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 1;
+  background: radial-gradient(120% 140% at 0% 0%, var(--lvl-tint, var(--ok-tint)) 0%, transparent 55%);
+  transition: background 0.6s ease;
+}
+.severity > * { position: relative; }
+.sev-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+.sev-level { display: flex; align-items: center; gap: 18px; }
+.sev-icon { width: 58px; height: 58px; flex: none; color: var(--lvl, var(--ok)); transition: color 0.4s ease; }
+.sev-word { font-size: clamp(40px, 5.4vw, 64px); font-weight: 600; line-height: 1; letter-spacing: -0.01em; color: var(--lvl, var(--ok)); transition: color 0.4s ease; }
+.sev-en { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.16em; color: var(--muted); margin-top: 8px; }
+.sev-reason { margin-top: 14px; font-size: 15px; color: var(--fg-2); min-height: 1.5em; }
+.sev-agg { text-align: right; }
+.sev-agg-val { font-size: 34px; font-weight: 500; line-height: 1.1; }
+.sev-agg-label { font-size: 12px; color: var(--muted); }
+.gauge { margin-top: 22px; }
+.gauge-track {
+  position: relative; height: 12px; border-radius: 6px; background: var(--raised); border: 1px solid var(--line-soft); overflow: hidden;
+}
+.gauge-zone { position: absolute; top: 0; bottom: 0; }
+.gauge-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 0 6px 6px 0;
+  background: var(--lvl, var(--ok)); transition: width 0.45s cubic-bezier(.2,.7,.2,1), background 0.4s ease;
+}
+.gauge-ticks { position: relative; height: 30px; margin-top: 6px; }
+.gauge-tick { position: absolute; top: 0; transform: translateX(-50%); font-size: 11.5px; color: var(--muted); white-space: nowrap; text-align: center; }
+.gauge-tick::before { content: ""; display: block; width: 1px; height: 6px; background: var(--line); margin: 0 auto 3px; }
+.gauge-tick b { font-weight: 500; color: var(--fg-2); }
+.severity[data-level="EMERGENCY"] { border-color: color-mix(in srgb, var(--crit) 55%, transparent); }
+.severity[data-level="EMERGENCY"] .sev-icon { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+
+/* ── 음량 ───────────────────────────────── */
+.level-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: stretch; }
+.level-now { display: flex; flex-direction: column; justify-content: center; min-width: 116px; }
+.level-now-val { font-size: 36px; font-weight: 500; line-height: 1; }
+.level-now-unit { font-size: 13px; color: var(--muted); margin-left: 3px; }
+.level-now-sub { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+.vu { display: flex; gap: 3px; margin-top: 12px; height: 10px; }
+.vu i { flex: 1; border-radius: 2px; background: var(--raised); border: 1px solid var(--line-soft); }
+.vu i.on { background: var(--accent); border-color: transparent; }
+.vu i.on.hot { background: var(--warn); }
+.chart-box { position: relative; height: 150px; min-width: 0; }
+.chart-box canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* ── 지금 들리는 소리 ─────────────────────── */
+.bars { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr) 3.4em; gap: 12px; align-items: center; cursor: default; }
+.bar-label { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+.bar-label .tag {
+  font-size: 10.5px; font-weight: 500; letter-spacing: 0.04em; padding: 1px 6px; border-radius: 4px;
+  color: var(--accent); background: var(--accent-fill); flex: none;
+}
+.bar-track { height: 10px; border-radius: 0 4px 4px 0; background: var(--line-soft); position: relative; overflow: hidden; }
+.bar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 0 4px 4px 0; background: var(--accent); transition: width 0.42s cubic-bezier(.2,.7,.2,1); }
+.bar-row.hazard .bar-fill { background: var(--fg); }
+.bar-row.hazard .bar-label { font-weight: 500; }
+.bar-val { text-align: right; font-size: 13px; color: var(--fg-2); }
+.bars-foot { margin-top: 14px; font-size: 12px; color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; }
+.bars-foot .key { display: inline-flex; align-items: center; gap: 6px; }
+.bars-foot .sw { width: 14px; height: 8px; border-radius: 2px; }
+
+/* ── 음성 키워드 ─────────────────────────── */
+.asr-main { display: grid; gap: 10px; }
+.asr-state { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.asr-state i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.asr-state[data-state="COLLECTING"] i, .asr-state[data-state="PREPROCESSING"] i, .asr-state[data-state="PROCESSING"] i { background: var(--accent); animation: blink 0.9s ease-in-out infinite; }
+.asr-state[data-state="COLLECTING"], .asr-state[data-state="PREPROCESSING"], .asr-state[data-state="PROCESSING"] { color: var(--accent); }
+@keyframes blink { 50% { opacity: 0.25; } }
+.asr-text { font-size: clamp(28px, 3.2vw, 38px); font-weight: 600; line-height: 1.2; letter-spacing: -0.005em; text-wrap: balance; }
+.asr-text.empty { color: var(--muted); font-weight: 400; font-size: 17px; }
+.asr-text.urgent { color: var(--crit); }
+.asr-meta { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--fg-2); }
+.conf { display: inline-flex; align-items: center; gap: 8px; }
+.conf-track { width: 90px; height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; }
+.conf-fill { height: 100%; background: var(--accent); border-radius: 0 3px 3px 0; }
+.asr-alts { font-size: 12.5px; color: var(--muted); }
+.play-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--raised); color: var(--fg); font: inherit; font-size: 13px;
+}
+.play-btn:hover { border-color: var(--accent-line); }
+
+/* ── 카테고리 램프 ────────────────────────── */
+.lamps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.lamp {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; align-items: center;
+  padding: 12px 13px; border-radius: 11px; border: 1px solid var(--line-soft); background: var(--raised);
+  transition: background 0.3s ease, border-color 0.3s ease;
+}
+.lamp-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); grid-row: span 2; }
+.lamp-name { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lamp-state { font-size: 11.5px; color: var(--muted); font-family: var(--font-mono); letter-spacing: 0.04em; }
+.lamp[data-state="ONSET"] { border-color: color-mix(in srgb, var(--att) 45%, transparent); background: var(--att-tint); }
+.lamp[data-state="ONSET"] .lamp-dot { background: var(--att); }
+.lamp[data-state="ACTIVE"] { border-color: color-mix(in srgb, var(--crit) 55%, transparent); background: var(--crit-tint); }
+.lamp[data-state="ACTIVE"] .lamp-dot { background: var(--crit); box-shadow: 0 0 0 4px var(--crit-tint); }
+.lamp[data-state="DECAY"] { border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.lamp[data-state="DECAY"] .lamp-dot { background: var(--warn); opacity: 0.7; }
+.lamp[data-state="ACTIVE"] .lamp-state { color: var(--crit); }
+.lamp[data-state="ONSET"] .lamp-state { color: var(--att); }
+.lamp.info[data-state="ONSET"], .lamp.info[data-state="ACTIVE"], .lamp.info[data-state="DECAY"] { border-color: var(--accent-line); background: var(--accent-fill); }
+.lamp.info[data-state="ONSET"] .lamp-dot, .lamp.info[data-state="ACTIVE"] .lamp-dot, .lamp.info[data-state="DECAY"] .lamp-dot { background: var(--accent); box-shadow: none; opacity: 1; }
+.lamp.info .lamp-state { color: var(--muted); }
+.lamp.info[data-state="ACTIVE"] .lamp-state, .lamp.info[data-state="ONSET"] .lamp-state { color: var(--accent); }
+.lamp-group-label { grid-column: 1 / -1; margin-top: 4px; }
+.lamp-group-label:first-child { margin-top: 0; }
+
+/* ── 이벤트 기록 ─────────────────────────── */
+.feed { list-style: none; margin: 0; padding: 0; display: grid; max-height: 420px; overflow-y: auto; }
+.feed li {
+  display: grid; grid-template-columns: 5.6em 22px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  padding: 10px 4px; border-bottom: 1px solid var(--line-soft); animation: enter 0.35s ease;
+}
+.feed li:last-child { border-bottom: 0; }
+@keyframes enter { from { background: var(--accent-fill); } to { background: transparent; } }
+.feed-time { font-size: 12.5px; color: var(--muted); }
+.feed-icon { width: 18px; height: 18px; color: var(--muted); }
+.feed-text { font-size: 14px; min-width: 0; }
+.feed-text small { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
+.feed-tag { font-size: 11.5px; font-family: var(--font-mono); color: var(--muted); white-space: nowrap; }
+.feed li.sev .feed-text { font-weight: 500; }
+.feed li[data-level="ATTENTION"] .feed-icon { color: var(--att); }
+.feed li[data-level="WARNING"] .feed-icon { color: var(--warn); }
+.feed li[data-level="EMERGENCY"] .feed-icon { color: var(--crit); }
+.feed li[data-level="NORMAL"] .feed-icon { color: var(--ok); }
+.feed li.asr .feed-icon { color: var(--accent); }
+.feed li.asr .feed-text b { font-weight: 600; }
+.feed-empty { color: var(--muted); font-size: 14px; padding: 18px 4px; }
+.feed li.feed-empty { display: block; border-bottom: 0; animation: none; }
+
+.grid-bottom { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 18px; align-items: start; }
+
+.footer {
+  display: flex; flex-wrap: wrap; gap: 8px 22px; justify-content: space-between; align-items: center;
+  font-size: 12px; color: var(--muted); padding-top: 6px;
+}
+.spec { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.spec span b { font-weight: 500; color: var(--fg-2); font-family: var(--font-mono); }
+
+.tooltip {
+  position: fixed; z-index: 20; pointer-events: none; padding: 7px 10px; border-radius: 8px;
+  background: var(--raised); border: 1px solid var(--line); color: var(--fg); font-size: 12.5px; box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .lamps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .grid-main, .grid-bottom { grid-template-columns: minmax(0, 1fr); }
+  .clock { font-size: 18px; }
+}
+@media (max-width: 560px) {
+  .lamps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .level-wrap { grid-template-columns: minmax(0, 1fr); }
+  .brand-divider, .brand-sub { display: none; }
+  .feed li { grid-template-columns: 4.8em 18px minmax(0, 1fr); }
+  .feed-tag { display: none; }
+  .panel { padding: 16px; }
+  .severity { padding: 20px 18px; }
+  .sev-agg { text-align: left; }
+  .bar-row { grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr) 3em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-normal" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 12.5l2.6 2.6L16.2 9.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-attention" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5v5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="16.3" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3.5L21.5 20h-19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 9.5v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="i-emergency" viewBox="0 0 24 24"><path d="M8.3 2.8h7.4l5.5 5.5v7.4l-5.5 5.5H8.3l-5.5-5.5V8.3z" fill="currentColor"/><path d="M12 7.3v6" stroke="var(--surface)" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="16.6" r="1.35" fill="var(--surface)"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h2.5l2-5 3 10 3-14 3 13 2-4H21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
+  </defs>
+</svg>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="16" cy="16" r="3.2" fill="currentColor"/>
+        <path d="M10.3 10.3a8 8 0 000 11.4M21.7 10.3a8 8 0 010 11.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        <path d="M6.1 6.1a14 14 0 000 19.8M25.9 6.1a14 14 0 010 19.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+      </svg>
+      <div>
+        <div class="brand-name">SIREN</div>
+        <div class="brand-sub">음향 상황 인지 모니터</div>
+      </div>
+      <div class="brand-divider" aria-hidden="true"></div>
+      <div class="device">
+        <span class="device-name" id="device-name">CCTV-01 · 거실</span>
+        <span class="device-meta" id="device-meta">On-device 분석 · 마이크 1ch</span>
+      </div>
+    </div>
+    <div class="top-right">
+      <span class="conn" id="conn" data-mode="sim"><span class="conn-dot"></span><span id="conn-text">시뮬레이션</span></span>
+      <span class="clock num" id="clock">--:--:--</span>
+      <button class="theme-btn" id="theme-btn" type="button" aria-label="화면 테마 전환">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 010 16z" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="alert-band" id="alert-band" hidden role="alert">
+  <svg width="20" height="20" aria-hidden="true"><use href="#i-emergency"/></svg>
+  <span id="alert-text">긴급 상황 감지</span>
+  <span class="alert-time" id="alert-time"></span>
+</div>
+
+<main class="page">
+  <div class="grid-main">
+    <div class="col">
+      <section class="panel severity" id="severity" data-level="NORMAL" aria-live="polite">
+        <div class="sev-row">
+          <div class="sev-level">
+            <svg class="sev-icon" aria-hidden="true"><use id="sev-icon-use" href="#i-normal"/></svg>
+            <div>
+              <div class="sev-word" id="sev-word">정상</div>
+              <div class="sev-en" id="sev-en">NORMAL</div>
+            </div>
+          </div>
+          <div class="sev-agg">
+            <div class="sev-agg-val num" id="agg-val">0.00</div>
+            <div class="sev-agg-label">종합 위험 점수</div>
+          </div>
+        </div>
+        <div class="sev-reason" id="sev-reason">특이 소리 없음 — 평소 상태를 유지하고 있습니다.</div>
+        <div class="gauge">
+          <div class="gauge-track" id="gauge-track">
+            <div class="gauge-zone" style="left:20%;width:20%;background:var(--att-tint)"></div>
+            <div class="gauge-zone" style="left:40%;width:20%;background:var(--warn-tint)"></div>
+            <div class="gauge-zone" style="left:60%;width:40%;background:var(--crit-tint)"></div>
+            <div class="gauge-fill" id="gauge-fill"></div>
+          </div>
+          <div class="gauge-ticks" aria-hidden="true">
+            <span class="gauge-tick" style="left:0%;transform:none">0</span>
+            <span class="gauge-tick" style="left:20%"><b>주의</b> 1.0</span>
+            <span class="gauge-tick" style="left:40%"><b>경고</b> 2.0</span>
+            <span class="gauge-tick" style="left:60%"><b>긴급</b> 3.0</span>
+            <span class="gauge-tick" style="left:100%;transform:translateX(-100%)">5.0</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">마이크 입력 음량</h2>
+          <span class="panel-note">최근 60초 · dBFS</span>
+        </div>
+        <div class="level-wrap">
+          <div class="level-now">
+            <div><span class="level-now-val num" id="lvl-val">−∞</span><span class="level-now-unit">dB</span></div>
+            <div class="level-now-sub">피크 <span class="num" id="lvl-peak">−∞</span> dB</div>
+            <div class="vu" id="vu" aria-hidden="true"></div>
+          </div>
+          <div class="chart-box" id="chart-box">
+            <canvas id="lvl-canvas" role="img" aria-label="최근 60초 음량 그래프"></canvas>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">지금 들리는 소리</h2>
+          <span class="panel-note">YAMNet 521종 중 상위 8 · 0.48초마다 갱신</span>
+        </div>
+        <ul class="bars" id="bars"></ul>
+        <div class="bars-foot">
+          <span class="key"><span class="sw" style="background:var(--fg)"></span>위험 관련 소리</span>
+          <span class="key"><span class="sw" style="background:var(--accent)"></span>일반 소리</span>
+          <span class="key"><span class="tag" style="font-size:10.5px;padding:1px 6px;border-radius:4px;color:var(--accent);background:var(--accent-fill)">AI</span>비명 전용 모델</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">음성 키워드</h2>
+          <span class="asr-state" id="asr-state" data-state="IDLE"><i></i><span id="asr-state-text">대기</span></span>
+        </div>
+        <div class="asr-main">
+          <div class="asr-text empty" id="asr-text">아직 인식된 키워드가 없습니다</div>
+          <div class="asr-meta" id="asr-meta" hidden>
+            <span class="conf">신뢰도 <span class="conf-track"><span class="conf-fill" id="conf-fill"></span></span><span class="num" id="conf-val"></span></span>
+            <span class="num" id="asr-when"></span>
+            <button class="play-btn" id="asr-play" type="button" hidden><svg width="12" height="12" aria-hidden="true"><use href="#i-play"/></svg>발화 듣기</button>
+          </div>
+          <div class="asr-alts" id="asr-alts"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2 class="panel-title">감시 중인 위험 소리</h2>
+      <span class="panel-note">주의(감지 시작) · 위험(지속 확인) · 잔류(감쇠 중)</span>
+    </div>
+    <div class="lamps" id="lamps"></div>
+  </section>
+
+  <div class="grid-bottom">
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">이벤트 기록</h2>
+        <span class="panel-note" id="feed-count">0건</span>
+      </div>
+      <ul class="feed" id="feed"><li class="feed-empty">이벤트가 생기면 여기에 시간순으로 쌓입니다.</li></ul>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">판단 방식</h2>
+      </div>
+      <div style="display:grid;gap:12px;font-size:14px;color:var(--fg-2)">
+        <p style="margin:0">마이크 소리를 <b style="color:var(--fg);font-weight:500">0.48초마다</b> 분석해 521종 소리 중 무엇이 들리는지 점수를 냅니다.</p>
+        <p style="margin:0">위험 소리가 <b style="color:var(--fg);font-weight:500">이어서 확인될 때만</b> 단계를 올리고, 서로 다른 위험 소리가 겹치면 종합 점수가 더해집니다. 한 번의 잡음으로는 긴급이 되지 않습니다.</p>
+        <p style="margin:0">긴급 문구(예: “살려주세요”, “119 불러주세요”)는 음성 키워드 모델이 따로 확인합니다.</p>
+      </div>
+    </section>
+  </div>
+
+  <footer class="footer">
+    <div class="spec">
+      <span>입력 <b>16 kHz mono</b></span>
+      <span>분석 창 <b>0.96 s / 0.48 s</b></span>
+      <span>모델 <b>YAMNet + 비명 AI</b></span>
+      <span>스트림 시각 <b id="stream-ts">0.00 s</b></span>
+    </div>
+    <span id="footer-note">분석은 모두 기기 안에서 수행됩니다</span>
+  </footer>
+</main>
+
+<div class="tooltip" id="tooltip" hidden></div>
+
+<script>window.SIREN_SERVED = false;</script>
+<script>
+(() => {
+  "use strict";
+
+  // ── 사전 ──────────────────────────────────────────────
+  const CAT_KR = {
+    gunshot: "총성", explosion: "폭발", pyrotechnics: "폭죽", thunder: "천둥",
+    glass_break_hard: "유리 파손", wood_impact: "목재 충격", physical_impact: "충격음",
+    human_scream_shout: "비명·고함", human_crying_wailing: "울음·통곡", human_pain_groan: "신음",
+    human_respiratory: "호흡 이상", children_emergency: "아이 위급", human_crowd: "군중 소음",
+    human_speech: "대화", human_laughter: "웃음", human_singing: "노래", children_normal: "아이 소리",
+    human_physiological: "생리음", human_body_movement: "움직임", animal_domestic: "반려동물",
+    animal_livestock: "가축", animal_wild: "야생동물", music_instrument: "악기", music_genre: "음악",
+    nature_weather: "날씨", vehicle_transport: "차량", door_indoor: "문·실내", telephone: "전화",
+    mechanism_tools: "기계·공구", liquid: "물소리", general_physical: "일반 소리",
+    acoustic_environment: "음향 환경", siren: "사이렌", alarm: "경보음", loud_unknown: "미확인 큰 소리"
+  };
+  const LAMP_GROUPS = [
+    ["사람", ["human_scream_shout", "human_crying_wailing", "human_pain_groan", "children_emergency", "human_respiratory", "human_speech"]],
+    ["사물·환경", ["glass_break_hard", "physical_impact", "explosion", "gunshot", "siren", "alarm"]]
+  ];
+  const HAZARD_CATS = new Set(["gunshot", "explosion", "glass_break_hard", "physical_impact", "human_scream_shout",
+    "human_crying_wailing", "human_pain_groan", "human_respiratory", "children_emergency", "siren", "alarm", "loud_unknown"]);
+  const LABEL_INFO = {
+    "Silence": ["정적", null], "Speech": ["말소리", "human_speech"], "Conversation": ["대화", "human_speech"],
+    "Narration, monologue": ["혼잣말", "human_speech"], "Whispering": ["속삭임", "human_speech"],
+    "Screaming": ["비명", "human_scream_shout"], "Shout": ["고함", "human_scream_shout"], "Yell": ["외침", "human_scream_shout"],
+    "__scream_head__": ["비명", "human_scream_shout"], "Groan": ["신음", "human_pain_groan"], "Grunt": ["끙 소리", "human_pain_groan"],
+    "Sigh": ["한숨", "human_pain_groan"], "Crying, sobbing": ["울음", "human_crying_wailing"], "Wail, moan": ["통곡", "human_crying_wailing"],
+    "Glass": ["유리", "glass_break_hard"], "Shatter": ["깨지는 소리", "glass_break_hard"], "Breaking": ["부서짐", "glass_break_hard"],
+    "Smash, crash": ["와장창", "glass_break_hard"], "Bang": ["쾅", "physical_impact"], "Thump, thud": ["쿵", "physical_impact"],
+    "Explosion": ["폭발", "explosion"], "Gunshot, gunfire": ["총성", "gunshot"], "Siren": ["사이렌", "siren"], "Alarm": ["경보", "alarm"],
+    "Breathing": ["숨소리", "human_respiratory"], "Gasp": ["헐떡임", "human_respiratory"], "Cough": ["기침", "human_respiratory"],
+    "Inside, small room": ["실내 잔향", null], "Television": ["TV", null], "Music": ["음악", null], "Walk, footsteps": ["발소리", null],
+    "Door": ["문", null], "Tick": ["째깍", null], "Hubbub, speech noise, speech babble": ["웅성임", "human_crowd"],
+    "Baby cry, infant cry": ["아기 울음", "children_emergency"], "Children shouting": ["아이 외침", "children_emergency"],
+    "__loud_unknown__": ["미확인 큰 소리", "loud_unknown"], "Dog": ["개", null], "Bark": ["개 짖음", null], "Clicking": ["딸깍", null]
+  };
+  const LEVELS = {
+    NORMAL:    { ko: "정상", en: "NORMAL",    icon: "#i-normal",    color: "var(--ok)",   tint: "var(--ok-tint)" },
+    ATTENTION: { ko: "주의", en: "ATTENTION", icon: "#i-attention", color: "var(--att)",  tint: "var(--att-tint)" },
+    WARNING:   { ko: "경고", en: "WARNING",   icon: "#i-warning",   color: "var(--warn)", tint: "var(--warn-tint)" },
+    EMERGENCY: { ko: "긴급", en: "EMERGENCY", icon: "#i-emergency", color: "var(--crit)", tint: "var(--crit-tint)" }
+  };
+  const STATE_RANK = { IDLE: 0, ONSET: 1, DECAY: 2, ACTIVE: 3 };
+  const STATE_KR = { IDLE: "대기", ONSET: "주의", ACTIVE: "위험", DECAY: "잔류" };
+  const STATE_INFO_KR = { IDLE: "대기", ONSET: "감지", ACTIVE: "진행 중", DECAY: "잔류" };
+  const ASR_KR = { IDLE: "대기", COLLECTING: "듣는 중…", PREPROCESSING: "정리 중…", PROCESSING: "인식 중…" };
+  const URGENT_WORDS = ["살려", "도와", "119", "112", "경찰", "구급", "불이야", "소방", "아파"];
+
+  const $ = (id) => document.getElementById(id);
+  const labelKr = (l) => (LABEL_INFO[l] ? LABEL_INFO[l][0] : l);
+  const labelCat = (l) => (LABEL_INFO[l] ? LABEL_INFO[l][1] : null);
+  const fmtDb = (v) => (v == null || !isFinite(v) || v < -120 ? "−∞" : (v < 0 ? "−" : "") + Math.abs(v).toFixed(1));
+  const pad = (n) => String(n).padStart(2, "0");
+  const wallStr = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+
+  // ── 상태 ──────────────────────────────────────────────
+  const S = {
+    level: "NORMAL", agg: 0, lastStatusTs: -1, streamTs: 0,
+    labelStates: new Map(), // label → {cat, state}
+    levels: [], // {ts, rms, peak}
+    feedCount: 0,
+    tsToWall: null // stream_ts → wall clock 보정
+  };
+  const tsWall = (ts) => new Date(S.tsToWall != null ? S.tsToWall + ts * 1000 : Date.now());
+
+  // ── 시계·테마 ─────────────────────────────────────────
+  setInterval(() => { $("clock").textContent = wallStr(new Date()); }, 250);
+  $("clock").textContent = wallStr(new Date());
+  $("theme-btn").addEventListener("click", () => {
+    const root = document.documentElement;
+    const cur = root.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    const next = cur === "dark" ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("siren-theme", next); } catch (e) {}
+    drawLevels();
+  });
+  try { const t = localStorage.getItem("siren-theme"); if (t) document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+
+  // ── 툴팁 ──────────────────────────────────────────────
+  const tip = $("tooltip");
+  function showTip(text, x, y) {
+    tip.textContent = text; tip.hidden = false;
+    const r = tip.getBoundingClientRect();
+    let left = x + 14, top = y - r.height - 10;
+    if (left + r.width > innerWidth - 8) left = x - r.width - 14;
+    if (top < 8) top = y + 16;
+    tip.style.left = left + "px"; tip.style.top = top + "px";
+  }
+  const hideTip = () => { tip.hidden = true; };
+
+  // ── 램프 ──────────────────────────────────────────────
+  const lampEls = {};
+  (function buildLamps() {
+    const box = $("lamps");
+    for (const [group, cats] of LAMP_GROUPS) {
+      const g = document.createElement("div");
+      g.className = "eyebrow lamp-group-label"; g.textContent = group;
+      box.appendChild(g);
+      for (const c of cats) {
+        const el = document.createElement("div");
+        el.className = HAZARD_CATS.has(c) ? "lamp" : "lamp info"; el.dataset.state = "IDLE";
+        el.innerHTML = `<span class="lamp-dot"></span><span class="lamp-name">${CAT_KR[c]}</span><span class="lamp-state">대기</span>`;
+        box.appendChild(el); lampEls[c] = el;
+      }
+    }
+  })();
+  function catState(cat) {
+    let best = "IDLE";
+    for (const v of S.labelStates.values()) if (v.cat === cat && STATE_RANK[v.state] > STATE_RANK[best]) best = v.state;
+    return best;
+  }
+  function renderLamps() {
+    for (const c in lampEls) {
+      const st = catState(c);
+      const el = lampEls[c];
+      if (el.dataset.state !== st) { el.dataset.state = st; el.querySelector(".lamp-state").textContent = (HAZARD_CATS.has(c) ? STATE_KR : STATE_INFO_KR)[st]; }
+    }
+  }
+
+  // ── 위험 등급 ─────────────────────────────────────────
+  function activeHazards() {
+    const out = [];
+    const seen = new Set();
+    for (const v of S.labelStates.values()) {
+      if (!v.cat || seen.has(v.cat)) continue;
+      const st = catState(v.cat);
+      if (st === "ACTIVE" || st === "ONSET") { seen.add(v.cat); out.push([v.cat, st]); }
+    }
+    out.sort((a, b) => STATE_RANK[b[1]] - STATE_RANK[a[1]] || (HAZARD_CATS.has(b[0]) - HAZARD_CATS.has(a[0])));
+    return out;
+  }
+  function renderSeverity() {
+    const L = LEVELS[S.level] || LEVELS.NORMAL;
+    const sev = $("severity");
+    sev.dataset.level = S.level;
+    sev.style.setProperty("--lvl", L.color);
+    sev.style.setProperty("--lvl-tint", L.tint);
+    $("sev-word").textContent = L.ko;
+    $("sev-en").textContent = L.en;
+    $("sev-icon-use").setAttribute("href", L.icon);
+    $("agg-val").textContent = S.agg.toFixed(2);
+    $("gauge-fill").style.width = Math.min(100, (S.agg / 5) * 100) + "%";
+    const hz = activeHazards();
+    if (hz.length === 0) {
+      $("sev-reason").textContent = S.level === "NORMAL" ? "특이 소리 없음 — 평소 상태를 유지하고 있습니다." : "위험 소리가 잦아드는 중 — 안정될 때까지 단계를 유지합니다.";
+    } else {
+      $("sev-reason").textContent = hz.slice(0, 3).map(([c, st]) => `${CAT_KR[c] || c} ${st === "ACTIVE" ? "지속" : "감지"}`).join(" · ");
+    }
+    const band = $("alert-band");
+    if (S.level === "EMERGENCY" || S.level === "WARNING") {
+      band.hidden = false; band.dataset.level = S.level;
+      $("alert-text").textContent = S.level === "EMERGENCY" ? `긴급 상황 — ${hz.length ? hz.map(h => CAT_KR[h[0]]).slice(0, 2).join(", ") : "위험 소리"} 확인` : `경고 — ${hz.length ? CAT_KR[hz[0][0]] : "위험 소리"} 감지`;
+    } else band.hidden = true;
+  }
+
+  // ── 지금 들리는 소리(막대) ─────────────────────────────
+  const barsEl = $("bars");
+  const barRows = [];
+  for (let i = 0; i < 8; i++) {
+    const li = document.createElement("li");
+    li.className = "bar-row";
+    li.innerHTML = `<span class="bar-label"><span class="txt"></span></span><span class="bar-track"><span class="bar-fill"></span></span><span class="bar-val num"></span>`;
+    li.addEventListener("mousemove", (e) => li.dataset.tip && showTip(li.dataset.tip, e.clientX, e.clientY));
+    li.addEventListener("mouseleave", hideTip);
+    barsEl.appendChild(li); barRows.push(li);
+  }
+  function renderBars(all) {
+    // 조용할 때 YAMNet은 0.00 근처 값을 알파벳 순으로 채운다 → 의미 있는 것(0.01 이상)만 보인다.
+    const top = (all || []).filter((x) => x[1] >= 0.01);
+    if (top.length === 0 && all && all.length) top.push(all[0]);
+    for (let i = 0; i < 8; i++) {
+      const row = barRows[i];
+      const item = top[i];
+      if (!item) { row.style.visibility = "hidden"; continue; }
+      row.style.visibility = "";
+      const [label, raw] = item;
+      const v = Math.max(0, Math.min(1, raw));
+      const cat = labelCat(label);
+      const isHead = label === "__scream_head__";
+      row.classList.toggle("hazard", !!(cat && HAZARD_CATS.has(cat)));
+      const lab = row.querySelector(".bar-label");
+      lab.innerHTML = `<span class="txt"></span>${isHead ? '<span class="tag">AI</span>' : ""}`;
+      lab.querySelector(".txt").textContent = labelKr(label);
+      row.querySelector(".bar-fill").style.width = (v * 100).toFixed(1) + "%";
+      row.querySelector(".bar-val").textContent = v.toFixed(2);
+      row.dataset.tip = `${isHead ? "비명 전용 AI 모델" : label}${cat ? " · " + (CAT_KR[cat] || cat) : ""} · ${v.toFixed(3)}`;
+    }
+  }
+
+  // ── 음량 ──────────────────────────────────────────────
+  const vu = $("vu");
+  for (let i = 0; i < 16; i++) vu.appendChild(document.createElement("i"));
+  function renderLevelNow(rms, peak) {
+    $("lvl-val").textContent = fmtDb(rms);
+    $("lvl-peak").textContent = fmtDb(peak);
+    const n = Math.round(Math.max(0, Math.min(1, (rms + 80) / 80)) * 16);
+    [...vu.children].forEach((el, i) => { el.classList.toggle("on", i < n); el.classList.toggle("hot", i < n && i >= 13); });
+  }
+  const canvas = $("lvl-canvas");
+  const WINDOW_S = 60, DB_MIN = -80, DB_MAX = 0, GATE_DB = -55;
+  let hoverX = null;
+  function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function drawLevels() {
+    const box = $("chart-box");
+    const w = box.clientWidth, h = box.clientHeight, dpr = devicePixelRatio || 1;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const padL = 34, padR = 8, padT = 8, padB = 18;
+    const pw = w - padL - padR, ph = h - padT - padB;
+    const yOf = (db) => padT + (1 - (Math.max(DB_MIN, Math.min(DB_MAX, db)) - DB_MIN) / (DB_MAX - DB_MIN)) * ph;
+    const now = S.streamTs;
+    const xOf = (ts) => padL + (1 - (now - ts) / WINDOW_S) * pw;
+    const grid = cssVar("--line-soft"), muted = cssVar("--muted"), accent = cssVar("--accent"), warn = cssVar("--warn");
+    ctx.font = `11px ${cssVar("--font-mono")}`;
+    ctx.textBaseline = "middle";
+    // grid
+    for (const db of [0, -20, -40, -60, -80]) {
+      const y = yOf(db);
+      ctx.strokeStyle = grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(padL, y + 0.5); ctx.lineTo(w - padR, y + 0.5); ctx.stroke();
+      ctx.fillStyle = muted; ctx.textAlign = "right"; ctx.fillText(db === 0 ? "0" : "−" + Math.abs(db), padL - 6, y);
+    }
+    ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+    for (const s of [60, 45, 30, 15, 0]) ctx.fillText(s === 0 ? "지금" : `−${s}s`, Math.max(padL + 12, Math.min(w - padR - 12, xOf(now - s))), h - 3);
+    // gate line
+    const gy = yOf(GATE_DB);
+    ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = warn; ctx.globalAlpha = 0.55; ctx.beginPath(); ctx.moveTo(padL, gy + 0.5); ctx.lineTo(w - padR, gy + 0.5); ctx.stroke(); ctx.restore();
+    ctx.fillStyle = warn; ctx.globalAlpha = 0.85; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.fillText("감지 하한 −55 dB", padL + 6, gy - 3); ctx.globalAlpha = 1;
+    const pts = S.levels.filter((p) => p.ts >= now - WINDOW_S - 1);
+    if (pts.length > 1) {
+      ctx.save(); ctx.beginPath(); ctx.rect(padL, padT, pw, ph + 1); ctx.clip();
+      const grad = ctx.createLinearGradient(0, padT, 0, padT + ph);
+      grad.addColorStop(0, accent + "55"); grad.addColorStop(1, accent + "05");
+      ctx.beginPath(); ctx.moveTo(xOf(pts[0].ts), yOf(DB_MIN));
+      for (const p of pts) ctx.lineTo(xOf(p.ts), yOf(p.rms));
+      ctx.lineTo(xOf(pts[pts.length - 1].ts), yOf(DB_MIN)); ctx.closePath();
+      ctx.fillStyle = grad; ctx.fill();
+      ctx.beginPath();
+      pts.forEach((p, i) => (i ? ctx.lineTo(xOf(p.ts), yOf(p.rms)) : ctx.moveTo(xOf(p.ts), yOf(p.rms))));
+      ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+      ctx.restore();
+      const last = pts[pts.length - 1];
+      ctx.beginPath(); ctx.arc(xOf(last.ts), yOf(last.rms), 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = accent; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = cssVar("--surface"); ctx.stroke();
+      if (hoverX != null && hoverX >= padL && hoverX <= w - padR) {
+        const tsAt = now - (1 - (hoverX - padL) / pw) * WINDOW_S;
+        let best = pts[0];
+        for (const p of pts) if (Math.abs(p.ts - tsAt) < Math.abs(best.ts - tsAt)) best = p;
+        const bx = xOf(best.ts);
+        ctx.strokeStyle = muted; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(bx + 0.5, padT); ctx.lineTo(bx + 0.5, padT + ph); ctx.stroke();
+        ctx.beginPath(); ctx.arc(bx, yOf(best.rms), 4, 0, Math.PI * 2); ctx.fillStyle = accent; ctx.fill();
+        const r = canvas.getBoundingClientRect();
+        showTip(`${(now - best.ts).toFixed(1)}초 전 · 음량 ${fmtDb(best.rms)} dB · 피크 ${fmtDb(best.peak)} dB`, r.left + bx, r.top + yOf(best.rms));
+      }
+    }
+  }
+  canvas.addEventListener("mousemove", (e) => { hoverX = e.clientX - canvas.getBoundingClientRect().left; drawLevels(); });
+  canvas.addEventListener("mouseleave", () => { hoverX = null; hideTip(); drawLevels(); });
+  addEventListener("resize", drawLevels);
+
+  // ── 음성 키워드 ───────────────────────────────────────
+  let audioEl = null;
+  function renderAsrState(st) {
+    const el = $("asr-state");
+    el.dataset.state = st; $("asr-state-text").textContent = ASR_KR[st] || st;
+  }
+  function parseAsrText(text) {
+    // 엔진 텍스트 형식: "<top1> | top3: a(0.57), b(0.26), c(0.05)"
+    const [head, rest] = String(text).split(" | top3:");
+    const alts = [];
+    if (rest) for (const m of rest.matchAll(/([^,(]+)\(([\d.]+)\)/g)) alts.push([m[1].trim(), parseFloat(m[2])]);
+    return { top: head.trim(), alts };
+  }
+  const prettyKw = (k) => k.replace(/(119|112)(?=[가-힣])/g, "$1 ").replace(/([가-힣])(\d)/g, "$1 $2");
+  function renderAsr(m) {
+    const { top, alts } = parseAsrText(m.text);
+    const unknown = top === "unknown" || top === "";
+    const t = $("asr-text");
+    t.classList.remove("empty", "urgent");
+    if (unknown) { t.textContent = "등록되지 않은 말"; t.classList.add("empty"); }
+    else {
+      t.textContent = `“${prettyKw(top)}”`;
+      if (URGENT_WORDS.some((w) => top.includes(w))) t.classList.add("urgent");
+    }
+    $("asr-meta").hidden = false;
+    $("conf-fill").style.width = Math.round(m.confidence * 100) + "%";
+    $("conf-val").textContent = Math.round(m.confidence * 100) + "%";
+    $("asr-when").textContent = wallStr(tsWall(m.stream_ts));
+    $("asr-alts").textContent = alts.length > 1 ? "다른 후보: " + alts.slice(1).map(([k, p]) => `${prettyKw(k)} ${Math.round(p * 100)}%`).join(" · ") : "";
+    const btn = $("asr-play");
+    if (m.audio_url) { btn.hidden = false; btn.onclick = () => { if (audioEl) audioEl.pause(); audioEl = new Audio(m.audio_url); audioEl.play().catch(() => {}); }; }
+    else btn.hidden = true;
+    return { top, unknown };
+  }
+
+  // ── 이벤트 기록 ───────────────────────────────────────
+  const feed = $("feed");
+  function addFeed({ ts, cls, level, icon, html, tag }) {
+    if (S.feedCount === 0) feed.innerHTML = "";
+    S.feedCount++;
+    $("feed-count").textContent = S.feedCount + "건";
+    const li = document.createElement("li");
+    if (cls) li.className = cls;
+    if (level) li.dataset.level = level;
+    li.dataset.ts = ts;
+    li.innerHTML = `<span class="feed-time num">${wallStr(tsWall(ts))}</span><svg class="feed-icon" aria-hidden="true"><use href="${icon}"/></svg><span class="feed-text">${html}</span><span class="feed-tag">${tag || ""}</span>`;
+    // 음성 인식 결과는 수집·인식 시간만큼 늦게 도착한다 → 도착 순이 아니라 stream_ts 순(최신이 위)으로 끼운다.
+    let before = null;
+    for (const el of feed.children) if (parseFloat(el.dataset.ts) <= ts) { before = el; break; }
+    feed.insertBefore(li, before);
+    while (feed.children.length > 60) feed.lastChild.remove();
+  }
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ── 메시지 처리 (엔진 JSON 그대로) ─────────────────────
+  function handle(m) {
+    if (!m || !m.type) return;
+    if (typeof m.stream_ts === "number") {
+      if (S.tsToWall == null) S.tsToWall = Date.now() - m.stream_ts * 1000;
+      if (m.stream_ts > S.streamTs) { S.streamTs = m.stream_ts; $("stream-ts").textContent = S.streamTs.toFixed(2) + " s"; }
+    }
+    switch (m.type) {
+      case "hello":
+        if (m.device) $("device-name").textContent = m.device;
+        if (m.meta) $("device-meta").textContent = m.meta;
+        S.tsToWall = m.wall_ms != null && m.stream_ts != null ? m.wall_ms - m.stream_ts * 1000 : S.tsToWall;
+        break;
+      case "audio_level":
+        S.levels.push({ ts: m.stream_ts, rms: m.rms_dbfs, peak: m.peak_dbfs });
+        while (S.levels.length && S.levels[0].ts < S.streamTs - WINDOW_S - 2) S.levels.shift();
+        renderLevelNow(m.rms_dbfs, m.peak_dbfs);
+        drawLevels();
+        break;
+      case "sed_score": // 엔진이 sed_score를 그대로 흘려보내는 경우에도 음량을 그린다
+        handle({ type: "audio_level", stream_ts: m.stream_ts, rms_dbfs: m.rms_dbfs, peak_dbfs: m.peak_dbfs });
+        break;
+      case "yamnet_scores":
+        renderBars(m.top_scores || []);
+        // severity_status는 NORMAL일 때 오지 않는다 → 끊기면 점수를 0으로
+        if (S.level === "NORMAL" && S.streamTs - S.lastStatusTs > 0.9) { S.agg = 0; renderSeverity(); }
+        break;
+      case "severity_status":
+        S.lastStatusTs = m.stream_ts; S.agg = m.aggregate_score; S.level = m.level; renderSeverity();
+        break;
+      case "severity_change": {
+        S.level = m.new_level; S.agg = m.aggregate_score; S.lastStatusTs = m.stream_ts; renderSeverity();
+        const L = LEVELS[m.new_level] || LEVELS.NORMAL, P = LEVELS[m.prev_level] || LEVELS.NORMAL;
+        const up = (Object.keys(LEVELS).indexOf(m.new_level) > Object.keys(LEVELS).indexOf(m.prev_level));
+        const cats = Object.keys(m.active_categories || {}).map((c) => CAT_KR[c] || c).slice(0, 3).join(", ");
+        addFeed({ ts: m.stream_ts, cls: "sev", level: m.new_level, icon: L.icon,
+          html: `${up ? "위험 단계 상승" : "위험 단계 하강"} · ${P.ko} → <b>${L.ko}</b>${cats ? `<small>${esc(cats)}</small>` : ""}`,
+          tag: `점수 ${m.aggregate_score.toFixed(2)}` });
+        break;
+      }
+      case "class_event": {
+        S.labelStates.set(m.label, { cat: m.category, state: m.new_state });
+        if (m.new_state === "IDLE") S.labelStates.delete(m.label);
+        renderLamps(); renderSeverity();
+        // 기록에는 위험 카테고리와 대화 시작만 남긴다(비명을 "개 짖음"으로도 함께 듣는 식의 YAMNet 곁가지는 제외).
+        const hazard = HAZARD_CATS.has(m.category);
+        const speechStart = m.category === "human_speech" && m.new_state === "ONSET";
+        if ((hazard && (m.new_state === "ONSET" || m.new_state === "ACTIVE")) || speechStart) {
+          const name = m.label === "__scream_head__" ? "비명 (AI 모델)" : labelKr(m.label);
+          addFeed({ ts: m.stream_ts, icon: "#i-wave",
+            html: `${esc(CAT_KR[m.category] || m.category)} ${m.new_state === "ACTIVE" ? "지속 확인" : "감지"}<small>${esc(name)}</small>`,
+            tag: `${m.prev_state}→${m.new_state}` });
+        }
+        break;
+      }
+      case "asr_status":
+        renderAsrState(m.state);
+        break;
+      case "asr_result": {
+        renderAsrState("IDLE");
+        const r = renderAsr(m);
+        addFeed({ ts: m.stream_ts, cls: "asr", icon: "#i-mic",
+          html: r.unknown ? `음성 인식 · 등록되지 않은 말` : `음성 키워드 <b>“${esc(prettyKw(r.top))}”</b>`,
+          tag: `${Math.round(m.confidence * 100)}%` });
+        break;
+      }
+      case "segment":
+        // 발화 오디오 파일 — 최근 키워드에 연결
+        if (m.audio_url) { const b = $("asr-play"); b.hidden = false; b.onclick = () => { if (audioEl) audioEl.pause(); audioEl = new Audio(m.audio_url); audioEl.play().catch(() => {}); }; }
+        break;
+      case "system_event":
+        addFeed({ ts: m.stream_ts, level: "WARNING", icon: "#i-warning", html: `시스템 · ${esc(m.kind)}`, tag: "" });
+        break;
+    }
+  }
+
+  // ── 연결: 실시간(WebSocket) → 안 되면 시뮬레이션 ─────────
+  const conn = $("conn");
+  function setConn(mode, text) { conn.dataset.mode = mode; $("conn-text").textContent = text; }
+  let simTimer = null, ws = null, everLive = false;
+
+  // 기기(엔진 내장 웹서버)가 준 페이지면 SIREN_SERVED=true: 같은 주소의 /ws에만 붙고, 끊기면 재연결만 한다
+  // (가짜 데이터로 넘어가지 않는다). 파일로 열었거나 미리보기면 시뮬레이션. ?demo=1 은 강제 시뮬레이션,
+  // ?ws=ws://<보드IP>:8080/ws 는 다른 곳에서 연 페이지를 기기에 붙인다.
+  function startLive() {
+    let url = null, q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    if (q && q.get("demo") != null) return startSim();
+    if (q && q.get("ws")) url = q.get("ws");
+    else if (window.SIREN_SERVED) url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+    if (!url) return startSim();
+    setConn("down", "기기 연결 중…");
+    connect(url);
+  }
+  function connect(url) {
+    let opened = false;
+    try { ws = new WebSocket(url); } catch (e) { setConn("down", "주소 오류 · " + url); return; }
+    ws.onopen = () => { opened = true; everLive = true; stopSim(); resetForLive(); setConn("live", "실시간 연결"); };
+    ws.onmessage = (ev) => { try { const d = JSON.parse(ev.data); (Array.isArray(d) ? d : [d]).forEach(handle); } catch (e) {} };
+    ws.onclose = () => {
+      setConn("down", opened || everLive ? "연결 끊김 · 재연결 중" : "기기 연결 중…");
+      setTimeout(() => connect(url), 2000);
+    };
+    ws.onerror = () => {};
+  }
+  function resetForLive() {
+    S.levels = []; S.labelStates.clear(); S.level = "NORMAL"; S.agg = 0; S.streamTs = 0; S.tsToWall = null;
+    feed.innerHTML = '<li class="feed-empty">이벤트가 생기면 여기에 시간순으로 쌓입니다.</li>'; S.feedCount = 0; $("feed-count").textContent = "0건";
+    renderLamps(); renderSeverity();
+  }
+
+  // ── 시뮬레이션: 엔진 메시지와 같은 형식의 데모 시나리오 ──────
+  const HOP = 0.48, LOOP = 72;
+  const SCENES = [
+    // [시작, 끝, rms, {label: score}]
+    [0, 9.6, -61, { "Silence": 0.84, "Inside, small room": 0.11, "Tick": 0.05, "Speech": 0.03, "Clicking": 0.02 }],
+    [9.6, 21.6, -35, { "Speech": 0.91, "Conversation": 0.34, "Narration, monologue": 0.14, "Inside, small room": 0.08, "Whispering": 0.03 }],
+    [21.6, 29.2, -58, { "Silence": 0.72, "Walk, footsteps": 0.16, "Inside, small room": 0.12, "Door": 0.05 }],
+    [29.2, 31.2, -14, { "Glass": 0.78, "Shatter": 0.66, "Breaking": 0.41, "Smash, crash": 0.35, "Bang": 0.12 }],
+    [31.2, 38.4, -47, { "Breathing": 0.31, "Silence": 0.44, "Glass": 0.12, "Walk, footsteps": 0.21, "Gasp": 0.08 }],
+    [38.4, 45.4, -11, { "Screaming": 0.84, "__scream_head__": 0.97, "Shout": 0.42, "Yell": 0.29, "Groan": 0.22, "Crying, sobbing": 0.09 }],
+    [45.4, 52.8, -26, { "Speech": 0.86, "Screaming": 0.21, "__scream_head__": 0.33, "Crying, sobbing": 0.14, "Shout": 0.12 }],
+    [52.8, 72, -55, { "Silence": 0.58, "Breathing": 0.22, "Crying, sobbing": 0.12, "Inside, small room": 0.1, "Speech": 0.06 }]
+  ];
+  const FILLER = ["Inside, small room", "Tick", "Clicking", "Music", "Television", "Dog", "Door", "Silence"];
+  const AGG_KEYS = [[0, 0], [10.0, 0], [10.56, 1.2], [21.6, 1.2], [24.96, 0.42], [29.2, 0.18], [29.28, 1.25], [29.76, 2.5], [33.0, 2.62],
+    [38.4, 1.58], [38.88, 2.45], [40.32, 3.62], [45.0, 4.08], [52.0, 3.46], [56.4, 2.42], [60.2, 1.38], [64.0, 0.4], [72, 0]];
+  const ev = (t, m) => [t, m];
+  const CE = (label, category, prev, next, s) => ({ type: "class_event", label, category, prev_state: prev, new_state: next, smoothed_score: s, raw_score: s });
+  const SC = (prev, next, agg, cats) => ({ type: "severity_change", prev_level: prev, new_level: next, aggregate_score: agg, active_categories: cats, repeat_categories: {} });
+  const SCRIPT = [
+    ev(10.08, CE("Speech", "human_speech", "IDLE", "ONSET", 0.71)),
+    ev(10.56, CE("Speech", "human_speech", "ONSET", "ACTIVE", 0.88)),
+    ev(10.56, SC("NORMAL", "ATTENTION", 1.2, { human_speech: "ACTIVE" })),
+    ev(17.4, { type: "asr_status", state: "COLLECTING" }),
+    ev(18.9, { type: "asr_status", state: "PROCESSING" }),
+    ev(19.0, { type: "asr_result", text: "unknown | top3: unknown(0.612), 1번호출(0.183), SD카드용량(0.071)", language: "ko", confidence: 0.612, segment_start_ts: 16.8, segment_end_ts: 18.4, duration_s: 1.6 }),
+    ev(22.08, CE("Speech", "human_speech", "ACTIVE", "DECAY", 0.41)),
+    ev(24.0, CE("Speech", "human_speech", "DECAY", "IDLE", 0.12)),
+    ev(24.96, SC("ATTENTION", "NORMAL", 0.42, {})),
+    ev(29.28, CE("Glass", "glass_break_hard", "IDLE", "ONSET", 0.78)),
+    ev(29.28, SC("NORMAL", "ATTENTION", 1.25, { glass_break_hard: "ONSET" })),
+    ev(29.76, CE("Glass", "glass_break_hard", "ONSET", "ACTIVE", 0.81)),
+    ev(29.76, SC("ATTENTION", "WARNING", 2.5, { glass_break_hard: "ACTIVE" })),
+    ev(33.6, CE("Glass", "glass_break_hard", "ACTIVE", "DECAY", 0.33)),
+    ev(38.88, CE("Screaming", "human_scream_shout", "IDLE", "ONSET", 0.82)),
+    ev(39.36, CE("__scream_head__", "human_scream_shout", "IDLE", "ACTIVE", 0.97)),
+    ev(40.32, SC("WARNING", "EMERGENCY", 3.62, { human_scream_shout: "ACTIVE", glass_break_hard: "DECAY" })),
+    ev(41.28, CE("Groan", "human_pain_groan", "IDLE", "ONSET", 0.52)),
+    ev(42.0, CE("Glass", "glass_break_hard", "DECAY", "IDLE", 0.08)),
+    ev(45.84, { type: "asr_status", state: "COLLECTING" }),
+    ev(47.3, { type: "asr_status", state: "PROCESSING" }),
+    ev(47.42, { type: "asr_result", text: "살려주세요 | top3: 살려주세요(0.941), 살려줘요(0.032), 도와주세요(0.011)", language: "ko", confidence: 0.941, segment_start_ts: 45.4, segment_end_ts: 47.2, duration_s: 1.8 }),
+    ev(48.4, CE("Groan", "human_pain_groan", "ONSET", "IDLE", 0.1)),
+    ev(49.8, { type: "asr_status", state: "COLLECTING" }),
+    ev(51.3, { type: "asr_status", state: "PROCESSING" }),
+    ev(51.42, { type: "asr_result", text: "119불러주세요 | top3: 119불러주세요(0.887), 119좀불러주세요(0.071), 구급차불러주세요(0.019)", language: "ko", confidence: 0.887, segment_start_ts: 49.6, segment_end_ts: 51.2, duration_s: 1.6 }),
+    ev(53.28, CE("Screaming", "human_scream_shout", "ONSET", "DECAY", 0.24)),
+    ev(53.28, CE("__scream_head__", "human_scream_shout", "ACTIVE", "DECAY", 0.31)),
+    ev(56.4, SC("EMERGENCY", "WARNING", 2.42, { human_scream_shout: "DECAY" })),
+    ev(58.0, CE("Screaming", "human_scream_shout", "DECAY", "IDLE", 0.06)),
+    ev(58.0, CE("__scream_head__", "human_scream_shout", "DECAY", "IDLE", 0.09)),
+    ev(60.2, SC("WARNING", "ATTENTION", 1.38, {})),
+    ev(64.0, SC("ATTENTION", "NORMAL", 0.4, {}))
+  ];
+  function aggAt(t) {
+    for (let i = 1; i < AGG_KEYS.length; i++) {
+      const [t1, v1] = AGG_KEYS[i], [t0, v0] = AGG_KEYS[i - 1];
+      if (t <= t1) return v0 + (v1 - v0) * ((t - t0) / Math.max(1e-6, t1 - t0));
+    }
+    return 0;
+  }
+  const levelAt = (t) => { let lv = "NORMAL"; for (const [st, m] of SCRIPT) if (m.type === "severity_change" && st <= t) lv = m.new_level; return lv; };
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  let simT = 0, simBase = 0, scriptIdx = 0;
+  function simFrame() {
+    simT += HOP;
+    if (simT >= LOOP) { simT -= LOOP; simBase += LOOP; scriptIdx = 0; }
+    const t = simT, ts = +(simBase + t).toFixed(2);
+    const scene = SCENES.find((s) => t >= s[0] && t < s[1]) || SCENES[SCENES.length - 1];
+    // 스크립트 이벤트(시간 순)
+    while (scriptIdx < SCRIPT.length && SCRIPT[scriptIdx][0] <= t) {
+      const [st, m] = SCRIPT[scriptIdx++];
+      handle(Object.assign({ schema_version: 1, stream_ts: +(simBase + st).toFixed(2) }, m));
+    }
+    const rms = scene[2] + (rnd() - 0.5) * 6;
+    handle({ type: "audio_level", schema_version: 1, stream_ts: ts, rms_dbfs: rms, peak_dbfs: Math.min(-0.5, rms + 9 + rnd() * 6) });
+    const scores = {};
+    for (const [k, v] of Object.entries(scene[3])) scores[k] = Math.max(0, Math.min(1, v + (rnd() - 0.5) * 0.12 * Math.max(0.25, v)));
+    for (const f of FILLER) if (!(f in scores)) scores[f] = rnd() * 0.03;
+    const top = Object.entries(scores).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    handle({ type: "yamnet_scores", schema_version: 1, stream_ts: ts, top_scores: top });
+    const lv = levelAt(t);
+    if (lv !== "NORMAL") {
+      const cats = {};
+      for (const v of S.labelStates.values()) if (STATE_RANK[v.state] > STATE_RANK[cats[v.cat] || "IDLE"]) cats[v.cat] = v.state;
+      handle({ type: "severity_status", schema_version: 1, stream_ts: ts, level: lv, aggregate_score: aggAt(t) * (1 + (rnd() - 0.5) * 0.03), active_categories: cats });
+    }
+  }
+  function startSim() {
+    if (simTimer) return;
+    setConn("sim", everLive ? "연결 끊김 · 시뮬레이션" : "시뮬레이션");
+    $("footer-note").textContent = "시뮬레이션 데이터 — 기기에 연결되면 실시간으로 바뀝니다";
+    // 첫 화면이 비지 않도록 직전 20초를 미리 채운다
+    if (simT === 0 && simBase === 0) for (let i = 0; i < 40; i++) simFrame();
+    simTimer = setInterval(simFrame, HOP * 1000);
+  }
+  function stopSim() {
+    if (simTimer) { clearInterval(simTimer); simTimer = null; }
+    $("footer-note").textContent = "분석은 모두 기기 안에서 수행됩니다";
+  }
+
+  renderLamps(); renderSeverity(); renderBars([]); renderLevelNow(-Infinity, -Infinity); drawLevels();
+  startLive();
+})();
+</script>
+
+</body>
+</html>
