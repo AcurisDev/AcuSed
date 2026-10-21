@@ -44,6 +44,24 @@
 
 ---
 
+## 2026-08-20 — AND 게이트 결합 + 네거 확충 (025)
+
+- **상태**: ✅ · **상세**: [history/025_and_gate_combine.md](history/025_and_gate_combine.md)
+- **한 줄**: 024가 밝힌 loud-speech 오탐을 어떤 결합이 막는지 `compare`에서 positive/negative 양쪽으로 측정. `and_gate`(`head≥0.824 AND yamnet_scream≥0.15`) + `--yamnet-thr`/`--and-head-thr`/`--yamnet-sweep`. 네거 `neg_fight_1/2/3` 추가. detect 코어·config·기준선 불변(측정·권고, detect 미연결).
+- **결정**: [GD-082](decisions.md) — and_gate 도입(측정 전용)·021 weighted 권고 정정.
+- **★실측★**: **and_gate만 5/5·0/3**(augment 3/3 오탐, weighted 3/5·gate 1/5로 진짜 비명 사망). 평탄 구간 [0.06, 0.30], 안전 마진 6.6배. **약점**: recall이 YAMNet 비명 민감도에 종속. 다음: positive 확충 → 026 detect 연결.
+
+---
+
+## 2026-08-20 — 레벨 게이트 이벤트 층위 검증 (024)
+
+- **상태**: ✅ · **상세**: [history/024_gate_event_verification.md](history/024_gate_event_verification.md)
+- **한 줄**: 023의 프레임 근사 결론을 evaluate(detect FSM 전체)로 검증. 네거 매니페스트 `negative_clips.yaml` 신규(오탐 회귀 감시). 코드 변경 없음.
+- **결정**: [GD-081](decisions.md) — 네거 매니페스트 + 이벤트 층위 검증 + 023 정정.
+- **★실측★**: sample_4(싸우는 목소리) head OFF PASS / **head ON FAIL** — 침묵 FA는 게이트가 전부 차단했지만, **큰 소리 격앙 말소리 1프레임(head 0.952)**이 onset을 넘어 실제 `human_scream_shout` 오탐 이벤트. 023의 "잔존=한숨" 지목은 타임라인 40행 절단 탓이라 정정.
+
+---
+
 ## 2026-08-20 — 레벨 게이트로 헤드 침묵-오탐 차단 측정 (023)
 
 - **상태**: ✅ · **상세**: [history/023_level_gate_effect.md](history/023_level_gate_effect.md)

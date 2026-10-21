@@ -66,7 +66,7 @@ CGO_ENABLED=1 go build -tags onnx ./...   # green
 
 ## 결론 — 3문항 답
 
-- **(a) 미탐 감소?** ✅ **그렇다.** 헤드가 YAMNet 놓친 32프레임 회복, 손실 0. recall 44%→93%(augment).
+- **(a) 미탐 감소?** ✅ **그렇다.** 헤드가 YAMNet 놓친 32프레임 회복, 손실 0. recall **20%→93%**(YAMNet 단독 → augment). ※ 44는 positive **프레임 수**이지 recall이 아니다(혼동표 재계산: YAMNet 단독 = (both 9 + yamOnly 0)/44 = 20%).
 - **(b) 오탐 감소?** ⚠️ **방식에 달렸다.** augment/replace는 **오탐을 오히려 늘린다**(sample_4에서 +18프레임, 헤드 0.952). **그러나** YAMNet은 싸움에 0.011로 침묵하므로, **weighted/gate로 결합하면 YAMNet이 헤드 오탐을 veto**해 fa를 0~1%로 눌러준다.
 - **(c) 최선 방식?** 목표에 따라: 미탐 최소면 **augment**(recall 최고, FA 감수), 균형이면 **weighted**(α0.5, thr0.4에서 **recall 84% @ fa 1%** — augment의 fa 27%를 1%로). gate는 과교정.
 
