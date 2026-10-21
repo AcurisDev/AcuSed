@@ -90,6 +90,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-080 | `compare` 레벨 게이트 관측(023): 022가 밝힌 침묵-오탐을 detect `min_rms_db_for_onset`(-55dB)가 막는지 측정(프레임 근사·기본 off·산식 불변). 실측: **augment fa 26.9%→4.5%**(제거분 전부 -72~-84dB 깊은 침묵), recall 93.2%→88.6%(소폭). **우선순위 재조정**: 침묵 오탐은 결합 방식(weighted)·v3 재학습이 아니라 **이미 있는 레벨 게이트로 해결** → augment 유지가 더 단순·고recall. 잔존 4.5%는 큰 소리 한숨/신음(게이트 무관, v3 대상) | Accepted |
 | GD-081 | 네거티브 매니페스트(`negative_clips.yaml`, `must_not_trigger`) + 레벨 게이트 **이벤트 층위** 검증(024): evaluate(detect FSM 전체)로 023 프레임 근사를 확인. 침묵-오탐은 게이트가 이벤트 층위에서도 차단 ✅. 그러나 **게이트 통과 잔존 오탐 = 큰 소리 격앙 말소리**(sample_4 ts19.68 head 0.952 > onset 0.824, YAMNet=Speech) → head-on에서 실제 `human_scream_shout` 오탐 이벤트. 023의 "잔존=한숨" 지목은 타임라인 40행 절단 때문이라 **정정**. v3 하드네거 최우선 = loud/격앙 말소리 | Accepted |
 | GD-082 | **AND 게이트** 결합(측정 전용, detect 미연결)(025): `head≥0.824 AND yamnet_scream≥0.15`. POS 5·NEG 3에서 **and_gate 5/5·0/3**(augment 3/3 오탐, weighted 3/5·gate 1/5로 진짜 비명 사망) → **021 weighted 권고 정정**. 평탄 구간 yamnet_thr [0.06, 0.30], 안전 마진 6.6배. 네거 `neg_fight_1/2/3` 추가. **약점: recall이 YAMNet 비명 민감도에 종속**(YAMNet이 놓친 비명은 미탐). 다음: positive 확충 → 026 detect 연결 | Accepted |
+| GD-083 | **브라우저 실시간 모니터**(026, 신규 설계): `internal/web`(순수 Go, 기본 빌드 포함) + `acu-sed --web`. 엔진 메시지는 JSON 그대로 WebSocket `/ws`로, 보조 메시지 4종(hello·audio_level·asr_status·segment) 추가. 브라우저별 bounded 큐 DROP_OLD(Publish 무블록), 새 접속엔 최근 기록 스냅샷. 화면은 go:embed. 음량은 SED 관측 훅 `OnScore`/`OnSedScore`(nil이면 불변). 발화 WAV 제공은 `--web-audio`로만(프라이버시). 기기가 준 페이지는 끊겨도 시뮬레이션으로 넘어가지 않는다. 인증 없음(LAN 데모 전제) | Accepted |
 
 ---
 
@@ -885,3 +886,19 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 - **(F) 한계·다음**: 표본 비대칭(POS 5 짧은 크롭·효과음 vs NEG 3 30초·유튜브 → recall 낙관·FSM hold 미검증). detect 미연결(026 이후). **positive 확충 선결**(YAMNet 침묵 비명 빈도 정량화 → and_gate 미탐 리스크).
 - 근거: 실측(compare `--yamnet-sweep` × 멀티라벨 v2 × ORT 1.22.2), 배경 표(5/5·0/3) 재현, [history/025_and_gate_combine.md](history/025_and_gate_combine.md), [GD-081](decisions.md).
+
+## GD-083 — 브라우저 실시간 모니터 (`internal/web` + `acu-sed --web`)
+- **Accepted.** 신규 설계(Python 원본 없음). Ambarella CCTV 보드 데모에서 외부 브라우저로 감지 결과를 보여 주기 위한 것. 화면 시안은 사용자 승인(2026-10-21).
+
+- **(A) 위치·빌드**: 새 패키지 `internal/web`(순수 Go). WebSocket은 `github.com/coder/websocket` v1.8.12 — CGO-free라 **기본 빌드에도 들어간다**(ONNX가 준비 안 된 보드에서도 dummy로 화면 시연 가능). 화면 HTML은 `go:embed`로 바이너리에 내장 → 보드엔 바이너리 하나만 올리면 된다.
+- **(B) 메시지 계약**: 엔진이 이미 내보내는 `class_event`·`severity_change`·`severity_status`·`yamnet_scores`·`asr_result`는 **JSON을 바꾸지 않고** 그대로 보낸다(웹 쪽 스키마 분기 금지). 모니터 전용 보조 메시지 4종을 같은 공통 필드(type/schema_version/stream_ts)로 추가: `hello`(device·meta·wall_ms — stream_ts→벽시계 환산), `audio_level`(rms/peak dBFS, SED 창마다), `asr_status`(GD-067 OnStatus), `segment`(파일명 + `--web-audio`일 때만 `audio_url`). 원본 `sed_score`(521개 점수)는 보내지 않는다.
+- **(C) 실시간 보호**: `Hub.Publish`는 절대 블록하지 않는다. JSON 직렬화 1회 후 브라우저마다 bounded 큐(256)에 **DROP_OLD**로 넣는다(빼고-넣기는 허브 락 안). 쓰기 5초 초과 브라우저는 끊는다. 느린/끊긴 브라우저가 엔진을 늦출 수 없다(DEC-002 원칙의 웹 판).
+- **(D) 스냅샷**: 새 브라우저는 접속 즉시 JSON 배열 하나로 hello + 최근 audio_level 130개(≈62초 = 그래프 폭) + 최근 이벤트 200개 + 최신 severity_status·yamnet_scores·asr_status를 받는다. 스냅샷과 구독 등록을 같은 락에서 해 누락·중복이 없다. NORMAL로 내려가면 낡은 severity_status를 지운다(NORMAL에선 status가 발행되지 않음).
+- **(E) 데이터 출처(엔진 불변)**: 이벤트는 기존 `OnEvent`(직렬화 호출), ASR 상태는 기존 `OnAsrStatus`, 세그먼트는 Notifier를 감싼 `web.SegmentNotifier`(기존 collector/ZeroMQ에 먼저 알림), 음량은 **새 관측 훅** `sed.Params.OnScore` → `app.Options.OnSedScore`(nil이면 바이트 동일, 켜도 detect 결과 동일 — 테스트로 고정).
+- **(F) 프라이버시**: 발화 WAV 제공(`/segments/<file>`)은 `--web-audio`로 명시할 때만. 세그먼트 파일명 형식(`<prefix>_<9자리>_<9자리>[_n].wav`)만 허용해 디렉터리 밖 접근 차단. 기본은 이벤트·키워드만 나간다([Plan/05](../../Docs/Plan/05_privacy_policy.md) 경계).
+- **(G) 화면 연결 규칙**: 기기(이 서버)가 준 페이지는 `SIREN_SERVED=true`로 바뀌어 같은 주소의 `/ws`에만 붙고, 끊기면 **재연결만** 한다 — 데모 중 엔진 재시작 시 시뮬레이션(가짜 데이터)이 섞이지 않게. 파일로 연 페이지·미리보기는 시뮬레이션, `?demo=1` 강제 시뮬레이션, `?ws=` 수동 지정.
+- **(H) 표시 정책(화면 쪽)**: 막대는 0.01 이상만(조용할 때 YAMNet이 0.00 값을 알파벳 순으로 채움), 이벤트 기록은 위험 카테고리 ONSET/ACTIVE + 대화 시작만(YAMNet 곁가지 예: 비명 중 "개 짖음" 제외), 기록은 도착 순이 아니라 stream_ts 순(ASR 결과는 1~2초 늦게 도착).
+- **(I) 수명주기**: `--web` 포트 충돌은 setup 오류(exit 2). 종료 시 브라우저에 1001(going away) 후 graceful(닫기 응답은 500ms만 기다림). exit code 계약(GD-044) 불변.
+- **(J) 한계(의도적 범위 밖)**: 인증·TLS 없음(LAN 데모 전제 — 인터넷 노출 시 토큰/`wss` 필요). system_event는 Supervisor가 버스 유일 소비자(GD-041)라 화면에 아직 안 흐른다. 웹 폰트는 Google Fonts(오프라인이면 시스템 한글 폰트로 대체).
+- 근거: [history/026_web_monitor.md](history/026_web_monitor.md).
+

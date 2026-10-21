@@ -35,12 +35,22 @@
 | 캡처 적응 경로 정합(P0) | `FileSource` resample 배선(라이브와 동일 `Adapter`) + `ResampleTaps` 32→128 + 리샘플러 parity 골든 13종(torchaudio 교차검증) — **P1 튜닝 하네스 선행 해소** | ✅ | 2026-07-20 |
 | 튜닝·회귀 하네스(P1) | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution) + 12클립 실측 기준선 — **P6 흡수, P5 착수 권고 근거 확보** | ✅ | 2026-07-20 |
 | 상관 카테고리 그룹(P5) | `detect` `aggregate_groups`(mode max+secondary_weight / residual_max) — 비명 클립 aggregate **6.1~9.4→3.5~5.6** 마진 정상화, EMERGENCY 유지. 골든 12종 불변 | ✅ | 2026-07-20 |
+| 브라우저 실시간 모니터(026) | `internal/web`(허브·HTTP/WebSocket·내장 화면) + `acu-sed --web` + SED 관측 훅 `OnScore` — Ambarella CCTV 데모용. 엔진 JSON 불변 + 보조 메시지 4종, 브라우저별 DROP_OLD, 오디오 제공 opt-in. [history/026](history/026_web_monitor.md) | ✅ | 2026-10-21 |
 | Scream 헤드 효과·검증(018~025) | YAMNet 임베딩 전이학습 헤드(binary v1/멀티라벨 v2) 배선(GD-076/077) + `compare` 하네스·관측성·레벨 게이트(GD-078~080) + **이벤트 층위 검증(GD-081)** + **AND 게이트 결합(GD-082)**: 헤드는 미탐 확실히 감소, 침묵-오탐은 게이트가 해결, **잔존 loud-speech 오탐은 and_gate(head≥onset AND yamnet_scream≥0.15)가 5/5·0/3으로 분리**. weighted 권고(021) 정정. [history/025](history/025_and_gate_combine.md) | 🔨 (측정·권고 완료, detect 연결·v3 대기) | 2026-08-20 |
 
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
 > **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응)·P1(튜닝 하네스, P6 흡수)·P5(상관 그룹)·P2+P3(speech/asr YAML 외부화) 완료 + 016 품질 슬라이스(speech 미탐·ASR 재트리거) 완료.** 남은 것은 P4 class_defaults(**조건부** — 전역 defaults가 이미 있어 실제 중복 실측 후 판단)와 014가 남긴 튜닝(scream_2 민감도·loud_unknown weight).
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+
+---
+
+## 2026-10-21 — 브라우저 실시간 모니터 (026)
+
+- **상태**: ✅ · **상세**: [history/026_web_monitor.md](history/026_web_monitor.md)
+- **한 줄**: `acu-sed --web :8080`이면 내장 웹서버가 화면(/)과 WebSocket(/ws)을 제공해 같은 네트워크의 브라우저로 실시간 감지 결과(위험 등급·음량·지금 들리는 소리·음성 키워드·위험 램프·이벤트 기록)를 본다. Ambarella CCTV 보드 데모용. 순수 Go라 기본 빌드에도 포함.
+- **결정**: [GD-083](decisions.md) — 엔진 JSON 불변 + 보조 메시지 4종, 브라우저별 DROP_OLD·스냅샷, 음량은 SED 관측 훅, 발화 WAV는 `--web-audio`로만, 기기 페이지는 끊겨도 시뮬레이션으로 넘어가지 않음.
+- **검증**: 기본 게이트 green + 태그 4종 + arm64 크로스 빌드 + 실기(맥 라이브 마이크 + Chrome "실시간 연결", 파일 재생 + 스냅샷 복원).
 
 ---
 

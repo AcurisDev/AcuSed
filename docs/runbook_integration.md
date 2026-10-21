@@ -187,6 +187,24 @@ ORT_DYLIB_PATH=<lib> ./bin/acu-sed-full --source live --backend onnx \
 
 ---
 
+## V7 — 브라우저 실시간 모니터 (`--web`, GD-083)
+
+엔진 결과를 같은 네트워크의 브라우저로 본다(데모용). 순수 Go라 태그와 무관하게 들어간다.
+```bash
+ORT_DYLIB_PATH=<lib> ./bin/acu-sed-full --source live --backend onnx \
+  --model … --class-map … --config configs/event_detection.yaml \
+  --expected-num-samples 15360 --force-batch-dim --aggregation max \
+  --scream-head ../tl_model/deploy/models/scream_head_v1.onnx \
+  --enable-speech-fsm --enable-asr --asr-backend onnx --asr-model … --asr-labels … \
+  --web :8080 --web-name "CCTV-01 · 거실"            # (선택) --web-audio: 발화 WAV 재생 허용
+# 콘솔에 "web monitor http://<IP>:8080/" 가 기기 IP마다 찍힌다 → 브라우저로 접속
+```
+✅ 성공 기준: 오른쪽 위가 **"실시간 연결"**, 음량 그래프가 움직이고, 말하면 "대화 감지"·음성 키워드가 뜬다. Ctrl-C 시 브라우저는 "연결 끊김 · 재연결 중"(가짜 데이터로 넘어가지 않음), 엔진은 `done` 로그로 graceful 종료.
+- 화면만 미리 보려면 `go_port/internal/web/static/index.html`을 브라우저로 직접 열면 시뮬레이션이 돈다(`?demo=1`과 같음).
+- 포트가 이미 쓰이면 setup 오류(exit 2). 인증이 없으므로 인터넷에 직접 노출하지 말 것.
+
+---
+
 ## 무엇이 검증됐나 (요약 표)
 
 | 단계 | 확인 대상 | 태그 | 필요 자산 |
