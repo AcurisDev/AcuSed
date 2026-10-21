@@ -118,6 +118,7 @@ parity 기준(GD-009): 상태전이 시퀀스·프레임 **정확 일치** + 수
 - **작업 단위 = 프롬프트 실행 단위.** 각 실행 완료 시: ①`docs/history/NNN_<slug>.md`에 자기완결형 기록 신규 생성, ②`impl_history.md`는 **인덱스/현황표만** 갱신, ③**이 handoff.md "현재 상태"도 갱신**(진입점이 stale해지지 않게), ④논리 슬라이스로 커밋(히스토리 문서 포함).
 - 새 결정은 `decisions.md`에 GD-xxx로 추가(현재 **GD-085**까지 → 다음 GD-086). 요약표와 상세 둘 다 쓴다. 기존 결정 변경 시 조용히 고치지 말고 Superseded 처리.
 - **번호**: history는 027까지 사용. **020은 연속오디오 FA/hour용 예약**(미실행), 011·026·027은 프롬프트 파일 없는 실행. 새 슬라이스는 **028**부터.
+- **보조 검출기로 이벤트 강화하기**(사이렌·차량 사고 방식): 진단 → 사용자가 틀고 녹음 → 분석 → 신호 검출기 또는 `composite_events` 설정 → 측정 → 연결 절차가 [history/027 §플레이북](history/027_siren_crash_detectors.md)에 있다. 도구: `tools/eval/ws_collect.mjs`·`tools/eval/composite_probe.py`·`acu-sed-eval siren`.
 - 착수 전 Python 원본을 읽어 계약을 이해하고, "동등해 보이는 새 구현"으로 대체하지 않는다. 신규설계(Python 원본 없음)는 골든 대신 합성 시나리오로 검증하고 착수 전 계약을 사용자 승인.
 
 ## 결정 로그 요약
