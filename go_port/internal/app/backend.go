@@ -28,6 +28,8 @@ type CaptureSpec struct {
 	Channels      int
 	Dtype         string
 	BlockSize     int
+	Backend       string  // ""|alsa|pulseaudio|coreaudio (audio.CaptureConfig.Backend)
+	Gain          float64 // 소프트웨어 게인 배율(0/1 = 그대로)
 }
 
 // NewModel은 backend를 선택해 sed.Model을 만든다.

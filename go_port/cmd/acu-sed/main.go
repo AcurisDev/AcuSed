@@ -52,6 +52,8 @@ type options struct {
 	captureRate     int
 	captureChannels int
 	captureDtype    string
+	captureBackend  string
+	micGain         float64
 	captureDump     string
 	backend         string
 	modelPath       string
@@ -93,6 +95,8 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.captureDump, "capture-dump", "", "write the exact 16k mono audio the engine receives to this WAV path (diagnostics; GD-074)")
 	fs.IntVar(&o.captureRate, "capture-rate", 48000, "capture sample rate (source=live; resampled to 16k)")
 	fs.IntVar(&o.captureChannels, "capture-channels", 1, "capture channels (source=live; downmixed to mono)")
+	fs.StringVar(&o.captureBackend, "capture-backend", "", "audio backend: auto | alsa | pulseaudio | coreaudio (source=live; Ambarella: alsa → /etc/asound.conf dmic_gain)")
+	fs.Float64Var(&o.micGain, "mic-gain", 1.0, "software gain multiplier after capture adaptation, clipped to [-1,1] (source=live)")
 	fs.StringVar(&o.captureDtype, "capture-dtype", "int16", "capture dtype: int16 | float32 (source=live)")
 	fs.StringVar(&o.backend, "backend", "dummy", "SED backend: dummy | onnx | logmel-onnx (onnx/logmel-onnx need -tags onnx)")
 	fs.StringVar(&o.modelPath, "model", "", "ONNX model path (backend=onnx: waveform / logmel-onnx: CNN-only)")
@@ -241,12 +245,12 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	} else {
 		src, err = app.NewLiveSource(app.CaptureSpec{
 			Device: o.device, CaptureRateHz: o.captureRate, Channels: o.captureChannels,
-			Dtype: o.captureDtype, BlockSize: o.blockSize,
+			Dtype: o.captureDtype, BlockSize: o.blockSize, Backend: o.captureBackend, Gain: o.micGain,
 		})
 		if err != nil {
 			return app.Result{}, err
 		}
-		log.Printf("acu-sed: live capture rate=%d ch=%d dtype=%s → 16k mono", o.captureRate, o.captureChannels, o.captureDtype)
+		log.Printf("acu-sed: live capture rate=%d ch=%d dtype=%s backend=%q device=%q gain=%.2f → 16k mono", o.captureRate, o.captureChannels, o.captureDtype, o.captureBackend, o.device, o.micGain)
 	}
 
 	// --capture-dump: 엔진이 **실제로 받은** 16k mono를 그대로 WAV로 남긴다(GD-074).

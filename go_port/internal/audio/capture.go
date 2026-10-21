@@ -26,6 +26,13 @@ type CaptureConfig struct {
 	Channels      int    // 디바이스 채널 수(예: 2)
 	Dtype         string // "int16" | "float32"
 	BlockSize     int    // 캡처 블록 프레임 수
+	// Backend는 오디오 백엔드 강제: "" = 자동(miniaudio 우선순위), "alsa" | "pulseaudio" | "coreaudio".
+	// Ambarella 보드는 PulseAudio가 돌아 자동이면 Pulse가 하드웨어를 직접 잡아 /etc/asound.conf의
+	// dmic_gain(softvol +33dB)을 건너뛴다 → "alsa"로 열어야 Python 때와 같은 게인이 걸린다(027 보드 실측).
+	Backend string
+	// Gain은 적응 후(16k mono) 곱하는 소프트웨어 게인 배율(Python --mic-gain과 같은 뜻). 0/1 = 그대로.
+	// [-1,1]로 자른다.
+	Gain float64
 
 	// 리샘플 품질(GD-026/068). 0이면 기본.
 	ResampleTaps int     // phase당 탭 수(기본 DefaultResampleTaps)
@@ -118,10 +125,12 @@ func (a *Adapter) ProcessInt16(interleaved []int16) []float32 {
 type captureCore struct {
 	adapter    *Adapter
 	outSamples int64
+	gain       float64
+	gained     []float32 // 게인 적용 버퍼(어댑터 반환 버퍼·디바이스 버퍼를 건드리지 않게 따로 둔다)
 }
 
 func newCaptureCore(cfg CaptureConfig) *captureCore {
-	return &captureCore{adapter: NewCaptureAdapter(cfg)}
+	return &captureCore{adapter: NewCaptureAdapter(cfg), gain: cfg.Gain}
 }
 
 // resetAdapter는 리샘플러/적응기 상태만 새로 만들고 outSamples(누적 stream_ts 카운터)는
@@ -145,6 +154,22 @@ func (c *captureCore) feedFloat32(block []float32, onBlock func(pcm []float32, t
 func (c *captureCore) emit(out []float32, onBlock func(pcm []float32, ts float64)) {
 	if len(out) == 0 {
 		return
+	}
+	if c.gain > 0 && c.gain != 1 {
+		if cap(c.gained) < len(out) {
+			c.gained = make([]float32, len(out))
+		}
+		g := c.gained[:len(out)]
+		for i, v := range out {
+			x := v * float32(c.gain)
+			if x > 1 {
+				x = 1
+			} else if x < -1 {
+				x = -1
+			}
+			g[i] = x
+		}
+		out = g
 	}
 	ts := float64(c.outSamples) / float64(EngineSampleRate) // 블록 첫 샘플 시각
 	onBlock(out, ts)                                        // out은 재사용 버퍼 — onBlock(RingBuffer.Append)이 복사

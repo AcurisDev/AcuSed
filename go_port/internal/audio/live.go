@@ -7,6 +7,7 @@ package audio
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -55,12 +56,27 @@ func (s *LiveSource) Start(onBlock func(pcm []float32, ts float64)) error {
 		return fmt.Errorf("audio: LiveSource already started")
 	}
 
-	ctx, err := malgo.InitContext(nil, malgo.ContextConfig{}, nil)
+	backends, err := parseBackend(s.cfg.Backend)
+	if err != nil {
+		return err
+	}
+	ctx, err := malgo.InitContext(backends, malgo.ContextConfig{}, nil)
 	if err != nil {
 		return fmt.Errorf("audio: capture InitContext: %w", err)
 	}
 
 	dc := malgo.DefaultDeviceConfig(malgo.Capture)
+	// --device: 이름으로 캡처 장치를 고른다(정확히 일치 우선, 없으면 대소문자 무시 부분 일치).
+	// 비우면 백엔드 기본 장치. 못 찾으면 사용 가능한 이름 목록과 함께 실패(조용히 기본 장치로 가지 않는다).
+	if s.cfg.Device != "" {
+		id, derr := findCaptureDevice(ctx, s.cfg.Device)
+		if derr != nil {
+			ctx.Uninit()
+			ctx.Free()
+			return derr
+		}
+		dc.Capture.DeviceID = id
+	}
 	dc.SampleRate = uint32(s.cfg.CaptureRateHz)
 	dc.Capture.Channels = uint32(s.cfg.Channels)
 	if s.cfg.Dtype == "float32" {
@@ -163,4 +179,44 @@ func (s *LiveSource) Stop() error {
 		ctx.Free()
 	}
 	return nil
+}
+
+// parseBackend는 CaptureConfig.Backend를 miniaudio 백엔드 목록으로 바꾼다(""이면 nil = 자동).
+func parseBackend(name string) ([]malgo.Backend, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "auto":
+		return nil, nil
+	case "alsa":
+		return []malgo.Backend{malgo.BackendAlsa}, nil
+	case "pulse", "pulseaudio":
+		return []malgo.Backend{malgo.BackendPulseaudio}, nil
+	case "coreaudio":
+		return []malgo.Backend{malgo.BackendCoreaudio}, nil
+	}
+	return nil, fmt.Errorf("audio: unknown capture backend %q (auto|alsa|pulseaudio|coreaudio)", name)
+}
+
+// findCaptureDevice는 이름으로 캡처 장치 ID를 찾는다.
+func findCaptureDevice(ctx *malgo.AllocatedContext, want string) (unsafe.Pointer, error) {
+	infos, err := ctx.Devices(malgo.Capture)
+	if err != nil {
+		return nil, fmt.Errorf("audio: list capture devices: %w", err)
+	}
+	var names []string
+	pick := -1
+	for i := range infos {
+		n := infos[i].Name()
+		names = append(names, n)
+		if n == want {
+			pick = i
+			break
+		}
+		if pick < 0 && strings.Contains(strings.ToLower(n), strings.ToLower(want)) {
+			pick = i
+		}
+	}
+	if pick < 0 {
+		return nil, fmt.Errorf("audio: capture device %q not found; available: %q", want, names)
+	}
+	return infos[pick].ID.Pointer(), nil
 }

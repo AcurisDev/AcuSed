@@ -12,5 +12,7 @@ func NewLiveSource(spec CaptureSpec) (audio.Source, error) {
 		Channels:      spec.Channels,
 		Dtype:         spec.Dtype,
 		BlockSize:     spec.BlockSize,
+		Backend:       spec.Backend,
+		Gain:          spec.Gain,
 	}), nil // 중간 디바이스 분리는 LiveSource.Err()를 통해 RunInput retry/reopen이 흡수(GD-027)
 }

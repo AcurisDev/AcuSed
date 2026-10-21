@@ -1,0 +1,26 @@
+#!/bin/sh
+# Ambarella CV72 보드에서 SIREN 엔진 + 웹 모니터 실행 (027 보드 실측 기준 설정).
+# 설치 위치: /mnt/data/siren (루트 파티션은 여유 22MB뿐이라 쓰지 않는다)
+#   acu-sed (go_port/bin/acu-sed-linux-arm64-full 복사본) · models/ · configs/event_detection.yaml
+# ORT: 예전 Python 가상환경의 onnxruntime 1.25.1 라이브러리를 그대로 쓴다(엔진은 API 22 요청 → 하위호환).
+# 오디오: PulseAudio가 돌고 있어 자동 백엔드면 /etc/asound.conf의 dmic_gain(+33dB softvol)을 건너뛴다
+#   → --capture-backend alsa (기본 장치 = dmic_gain). DMIC는 2채널 고정, 16kHz 직접 지원.
+# 사용: ./run.sh            (포그라운드, Ctrl-C로 graceful 종료)
+#       NAME="CCTV-01 · 회의실" GAIN=1.5 PORT=8080 ./run.sh
+#       BG=1 ./run.sh       (백그라운드, 로그 /tmp/siren.log)
+cd "$(dirname "$0")" || exit 1
+export ORT_DYLIB_PATH="${ORT_DYLIB_PATH:-/mnt/data/venvs/acu_sed/lib64/python3.12/site-packages/onnxruntime/capi/libonnxruntime.so.1.25.1}"
+set -- ./acu-sed --source live --capture-backend alsa --capture-rate 16000 --capture-channels 2 \
+  --mic-gain "${GAIN:-1.0}" \
+  --backend onnx --model models/model_fixed_b1_15360.onnx --class-map models/yamnet_class_map.csv \
+  --config configs/event_detection.yaml --expected-num-samples 15360 --force-batch-dim --aggregation max \
+  --ring-buffer-seconds 13 --scream-head models/scream_head_v1.onnx --siren-dsp --composite \
+  --enable-speech-fsm --segment-dir /tmp/siren_segs \
+  --enable-asr --asr-backend onnx --asr-model models/iitp_model.onnx --asr-labels models/iitp_model.labels.json \
+  --web ":${PORT:-8080}" --web-name "${NAME:-CV72 데모 보드}" --log-events
+if [ "${BG:-0}" != "0" ]; then
+  nohup "$@" > /tmp/siren.log 2>&1 &
+  echo "started pid $! — log: /tmp/siren.log, monitor: http://<board-ip>:${PORT:-8080}/"
+else
+  exec "$@"
+fi
