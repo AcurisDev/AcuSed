@@ -51,6 +51,8 @@ func main() {
 		err = runDistribution(os.Args[2:])
 	case "compare":
 		err = runCompare(os.Args[2:])
+	case "siren":
+		err = runSiren(os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
 		return
@@ -72,6 +74,7 @@ func usage() {
   evaluate      매니페스트의 클립을 리플레이해 기대치와 대조 (PASS/FAIL 표, exit 1 = FAIL 있음)
   sweep         카테고리 파라미터를 그리드로 바꿔가며 evaluate 반복
   distribution  클래스별 raw 점수 분포(백분위) 수집 — 근거 있는 임계값 산출용
+  siren         사이렌 검출기(음높이 궤적)를 WAV에 돌려 패턴별 발화율 측정 — 모델 불필요
 
 각 모드의 플래그는 "acu-sed-eval <모드> -h"로 확인한다.
 `)

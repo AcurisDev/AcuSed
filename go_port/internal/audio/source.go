@@ -97,6 +97,23 @@ func NewFileSourceFromWAV(path string, targetSampleRate, blockSize int) (*FileSo
 // adaptToEngineRate는 mono 샘플을 캡처 Adapter로 16k mono에 맞춘다.
 // 라이브와 동일하게 **블록 단위 스트리밍**으로 밀어넣어(리샘플러 history 유지) 파일/라이브의
 // 출력이 같은 상태 전이를 거치게 한다.
+// LoadWAVEngine은 WAV를 엔진 포맷(16k mono float32)으로 읽는다 — FileSource와 같은 적응 경로(GD-068).
+// 오프라인 도구(acu-sed-eval siren 등)가 파이프라인 없이 샘플만 필요할 때 쓴다.
+func LoadWAVEngine(path string) ([]float32, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	mono, sr, err := ParseWAVMono(raw)
+	if err != nil {
+		return nil, err
+	}
+	if sr == EngineSampleRate {
+		return mono, nil
+	}
+	return adaptToEngineRate(mono, sr, 1024)
+}
+
 func adaptToEngineRate(mono []float32, srcRate, blockSize int) ([]float32, error) {
 	if srcRate <= 0 {
 		return nil, fmt.Errorf("audio: invalid WAV sample rate %d", srcRate)
