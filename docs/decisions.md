@@ -91,6 +91,8 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-081 | 네거티브 매니페스트(`negative_clips.yaml`, `must_not_trigger`) + 레벨 게이트 **이벤트 층위** 검증(024): evaluate(detect FSM 전체)로 023 프레임 근사를 확인. 침묵-오탐은 게이트가 이벤트 층위에서도 차단 ✅. 그러나 **게이트 통과 잔존 오탐 = 큰 소리 격앙 말소리**(sample_4 ts19.68 head 0.952 > onset 0.824, YAMNet=Speech) → head-on에서 실제 `human_scream_shout` 오탐 이벤트. 023의 "잔존=한숨" 지목은 타임라인 40행 절단 때문이라 **정정**. v3 하드네거 최우선 = loud/격앙 말소리 | Accepted |
 | GD-082 | **AND 게이트** 결합(측정 전용, detect 미연결)(025): `head≥0.824 AND yamnet_scream≥0.15`. POS 5·NEG 3에서 **and_gate 5/5·0/3**(augment 3/3 오탐, weighted 3/5·gate 1/5로 진짜 비명 사망) → **021 weighted 권고 정정**. 평탄 구간 yamnet_thr [0.06, 0.30], 안전 마진 6.6배. 네거 `neg_fight_1/2/3` 추가. **약점: recall이 YAMNet 비명 민감도에 종속**(YAMNet이 놓친 비명은 미탐). 다음: positive 확충 → 026 detect 연결 | Accepted |
 | GD-083 | **브라우저 실시간 모니터**(026, 신규 설계): `internal/web`(순수 Go, 기본 빌드 포함) + `acu-sed --web`. 엔진 메시지는 JSON 그대로 WebSocket `/ws`로, 보조 메시지 4종(hello·audio_level·asr_status·segment) 추가. 브라우저별 bounded 큐 DROP_OLD(Publish 무블록), 새 접속엔 최근 기록 스냅샷. 화면은 go:embed. 음량은 SED 관측 훅 `OnScore`/`OnSedScore`(nil이면 불변). 발화 WAV 제공은 `--web-audio`로만(프라이버시). 기기가 준 페이지는 끊겨도 시뮬레이션으로 넘어가지 않는다. 인증 없음(LAN 데모 전제) | Accepted |
+| GD-084 | **사이렌 음높이 패턴 검출기**(027, 신규 설계, 학습 없음): `internal/siren` — 32ms 프레임 FFT로 주 음높이·배음 순도를 구해 최근 4초 궤적에서 미끄러짐·주기 반복·지속음·단속음 4패턴을 0~1로 매기고 `__siren_dsp__`로 주입(`--siren-dsp`, 모델 래퍼). 근거: YAMNet은 0.96초 조각이라 음이 머물거나 좁게 오가는 경보를 Music으로 본다(실녹음 경보 프레임 52%). 실녹음 경보 인식 YAMNet 36%/30% → 합집합 52%/51%, 음성 21클립 오탐 소수 프레임(onset_hold 2로 차단). 비용 hop당 0.1ms | Accepted |
+| GD-085 | **복합 사건 검출**(027, 신규 설계): `internal/composite` + YAML `composite_events:` — 성분(라벨 묶음)을 최근 3.84초에서 모아 서로 다른 성분 N종↑ + required_any 포함이면 사건. 521개 점수 전체를 보는 모델 래퍼가 `__vehicle_crash__` 주입, 전용 카테고리 `vehicle_crash`(가중치 3.0)가 받는다(`--composite`). subpattern_bonus(기준 클래스 필수·같은 프레임·≤0.10)로는 "가중치 낮은 생활음으로 쪼개지는 사고"를 못 푼다. 구분자=차량 성분. 실측: 사고 긴급 1%→10~11%, 주방·문 0% | Accepted |
 
 ---
 
@@ -901,4 +903,22 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(I) 수명주기**: `--web` 포트 충돌은 setup 오류(exit 2). 종료 시 브라우저에 1001(going away) 후 graceful(닫기 응답은 500ms만 기다림). exit code 계약(GD-044) 불변.
 - **(J) 한계(의도적 범위 밖)**: 인증·TLS 없음(LAN 데모 전제 — 인터넷 노출 시 토큰/`wss` 필요). system_event는 Supervisor가 버스 유일 소비자(GD-041)라 화면에 아직 안 흐른다. 웹 폰트는 Google Fonts(오프라인이면 시스템 한글 폰트로 대체).
 - 근거: [history/026_web_monitor.md](history/026_web_monitor.md).
+
+## GD-084 — 사이렌 음높이 패턴 검출기 (`internal/siren`, `--siren-dsp`)
+- **Accepted.** 신규 설계. 전이학습이 아니라 **신호 처리 규칙** 검출기다(학습 데이터 불필요).
+- **(A) 문제**: 실녹음 2건(경보·사이렌 모음, 2026-10-21)에서 YAMNet이 경보 프레임의 52%를 Music·Choir·Theremin으로, 경보·사이렌으로는 30%만 봤다. 원인: 0.96초 창 하나에 들어온 "느린 wail의 꼭대기(음 유지)·hi-lo 교대·단음 삑삑"은 악기 한 음과 구분할 단서가 없다. 사이렌의 정체는 **1~4초 음높이 패턴**이다.
+- **(B) 설계**: 32ms 프레임(FFT512, 300~3000Hz) 주 음높이 + 배음 순도(기본음 정수배 ±2빈 에너지 비). 옥타브 튐 보정 + 5점 중앙값 평활 후 최근 4초 궤적에서 sweep(같은 방향 미끄러짐 폭 4~7반음, 점프 비율 낮음)·periodic(궤적 자기상관 0.16~2초 지연 봉우리 + 폭 2.5반음↑)·sustained(점프 없이 이어진 음 2~3초)·pulsed(같은 음 켜짐/꺼짐 주기) → max. 지속음·단속음은 악기와 겹칠 수 있어 상한 0.6.
+- **(C) 연결**: `siren.WrapModel`이 SED 모델을 감싸 0.48초 hop만 이어 붙여(연속 스트림과 동일 점수, 테스트 고정) `__siren_dsp__` 주입. Close는 inner 위임(GD-074 유지). 운영 YAML siren 카테고리에 클래스 추가(onset 0.28·active 0.45·**onset_hold 2**로 단발 오탐 차단). 플래그 없으면 점수가 없어 IDLE — seed 12/12 불변.
+- **(D) 측정**(`acu-sed-eval siren`): 합성 사이렌 5종 전부 발화 · 실녹음 경보 인식(프레임) 합집합 52%/51% · 비명·유리·폭발·대화·말싸움 21클립 중 비명 2·말싸움 1에서 소수 프레임. 비용 hop당 0.107ms(M1).
+- **(E) 한계**: 민방위형 지속음·350Hz 저음 경보는 아직 못 잡음. **실제 음악 오탐 미측정**(가장 중요한 빈칸). 도로변 등 다른 환경 미검증.
+- 근거: [history/027](history/027_siren_crash_detectors.md).
+
+## GD-085 — 복합 사건 검출 (`internal/composite`, `composite_events:`, `--composite`)
+- **Accepted.** 신규 설계. 사용자 관찰: "주 사건이 터지면 파생되는 부가 소리 묶음을 무시하면 중요 사건으로 못 넘어간다."
+- **(A) 문제**: 차량 사고음(실녹음)이 0.96초 조각마다 Glass·Coin·Scissors·Cutlery·Bicycle·Rattle 등 **가중치 낮은 생활음 카테고리로 분산**되어, 유리 소리가 이어지지 않으면 경고→정상으로 떨어진다(긴급 1%). 기존 `subpattern_bonus`는 ①기준 클래스가 켜져 있어야 하고 ②같은 프레임 동반만 보며 ③보너스가 기준 점수 +≤0.10이라 해결 못 한다.
+- **(B) 설계**: 사건마다 성분(라벨 묶음)을 선언. 최근 `window_seconds` 안에 서로 다른 성분이 `min_components`종↑이고 `required_any` 중 하나 포함 → 점수 0.6+0.1×(추가 성분), 아니면 부분 증거 <0.4. 모델 래퍼가 **521개 점수 전체**로 판정해 합성 클래스 주입, 같은 이름의 전용 카테고리가 받는다. detect 코어 불변. 로더는 소비자 패키지(GD-071 관례).
+- **(C) vehicle_crash 값**: 성분 = vehicle·glass·impact·debris, **required_any = vehicle**(사고 16% vs 주방·문 0~1% — 유리·파편은 주방에도 많다), min_score 0.15, N=2, 3.84초. 카테고리 가중치 3.0(단독으로 긴급), onset_hold 2. 라벨 철자는 YAMNet 클래스 맵으로 검증.
+- **(D) 실측**(엔진, 사고음 206초 + 2차 45초 + 유리창·문·주방 녹음): 사고 구간 긴급 1%→**10%**/0%→**11%**(7회·2회 발화), 문·주방 **0%**, 유리창 1%. 기존 클립 22개 중 폭발 1개가 "차량 사고"로 오분류(위험 등급은 원래 높음). 플래그 없으면 seed 12/12·speech 6/6 불변.
+- **(E) 한계**: 표본 2건·스피커 재생(음량 작아 충격 성분 거의 없음). **도로변처럼 차 소리가 늘 있는 곳에선 구분자가 약해진다** → 음량 급변(충격 에너지) 조건이 다음 후보. 학습형(분포 기반 로지스틱/K프레임 헤드)은 데이터가 쌓이면 비교 대상.
+- 근거: [history/027](history/027_siren_crash_detectors.md).
 
