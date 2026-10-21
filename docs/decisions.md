@@ -93,6 +93,8 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-083 | **브라우저 실시간 모니터**(026, 신규 설계): `internal/web`(순수 Go, 기본 빌드 포함) + `acu-sed --web`. 엔진 메시지는 JSON 그대로 WebSocket `/ws`로, 보조 메시지 4종(hello·audio_level·asr_status·segment) 추가. 브라우저별 bounded 큐 DROP_OLD(Publish 무블록), 새 접속엔 최근 기록 스냅샷. 화면은 go:embed. 음량은 SED 관측 훅 `OnScore`/`OnSedScore`(nil이면 불변). 발화 WAV 제공은 `--web-audio`로만(프라이버시). 기기가 준 페이지는 끊겨도 시뮬레이션으로 넘어가지 않는다. 인증 없음(LAN 데모 전제) | Accepted |
 | GD-084 | **사이렌 음높이 패턴 검출기**(027, 신규 설계, 학습 없음): `internal/siren` — 32ms 프레임 FFT로 주 음높이·배음 순도를 구해 최근 4초 궤적에서 미끄러짐·주기 반복·지속음·단속음 4패턴을 0~1로 매기고 `__siren_dsp__`로 주입(`--siren-dsp`, 모델 래퍼). 근거: YAMNet은 0.96초 조각이라 음이 머물거나 좁게 오가는 경보를 Music으로 본다(실녹음 경보 프레임 52%). 실녹음 경보 인식 YAMNet 36%/30% → 합집합 52%/51%, 음성 21클립 오탐 소수 프레임(onset_hold 2로 차단). 비용 hop당 0.1ms | Accepted |
 | GD-085 | **복합 사건 검출**(027, 신규 설계): `internal/composite` + YAML `composite_events:` — 성분(라벨 묶음)을 최근 3.84초에서 모아 서로 다른 성분 N종↑ + required_any 포함이면 사건. 521개 점수 전체를 보는 모델 래퍼가 `__vehicle_crash__` 주입, 전용 카테고리 `vehicle_crash`(가중치 3.0)가 받는다(`--composite`). subpattern_bonus(기준 클래스 필수·같은 프레임·≤0.10)로는 "가중치 낮은 생활음으로 쪼개지는 사고"를 못 푼다. 구분자=차량 성분. 실측: 사고 긴급 1%→10~11%, 주방·문 0% | Accepted |
+| GD-086 | **캡처 백엔드 명시·장치 선택·소프트웨어 게인**(028): `audio.CaptureConfig.Backend`(""자동\|alsa\|pulseaudio\|coreaudio) → malgo 백엔드 강제, `--device`를 실제 장치 선택에 적용(그동안 무시되던 결함 — 이름 정확/부분 일치, 못 찾으면 목록과 함께 실패), `Gain`/`--mic-gain`(적응 후 배율·클리핑). 근거: Ambarella에서 Pulse가 자동 선택되어 ALSA softvol(dmic_gain +33dB)을 건너뛰어 −71dBFS | Accepted |
+| GD-087 | **Ambarella CV72 배포 기준선**(028): 설치는 `/mnt/data/siren`(루트 여유 22MB라 금지), ORT는 보드 venv의 1.25.1 재사용(API 22 하위호환), `--capture-backend alsa --capture-rate 16000 --capture-channels 2`, **DMIC Gain 189(+18.6dB)**(출고 237은 조용한 방 −36dBFS·피크 −4로 과함 → −51/−40), 실행은 `tools/board/run_ambarella.sh`. 모니터에 엔진 CPU·메모리(`sys_stats`). 보드 골든 PASS, CPU ~11%/1코어 | Accepted |
 
 ---
 
@@ -921,4 +923,19 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(D) 실측**(엔진, 사고음 206초 + 2차 45초 + 유리창·문·주방 녹음): 사고 구간 긴급 1%→**10%**/0%→**11%**(7회·2회 발화), 문·주방 **0%**, 유리창 1%. 기존 클립 22개 중 폭발 1개가 "차량 사고"로 오분류(위험 등급은 원래 높음). 플래그 없으면 seed 12/12·speech 6/6 불변.
 - **(E) 한계**: 표본 2건·스피커 재생(음량 작아 충격 성분 거의 없음). **도로변처럼 차 소리가 늘 있는 곳에선 구분자가 약해진다** → 음량 급변(충격 에너지) 조건이 다음 후보. 학습형(분포 기반 로지스틱/K프레임 헤드)은 데이터가 쌓이면 비교 대상.
 - 근거: [history/027](history/027_siren_crash_detectors.md).
+
+## GD-086 — 캡처 백엔드 명시 · `--device` 실제 적용 · 소프트웨어 게인
+- **Accepted.** [history/028](history/028_ambarella_board_bringup.md).
+- **(A) 문제**: Ambarella 보드의 `/etc/asound.conf`는 ALSA 기본 캡처를 softvol `dmic_gain`(+33dB)으로 두는데, PulseAudio가 상주해 miniaudio 자동 백엔드가 Pulse를 골라 하드웨어를 직접 잡으며 softvol을 건너뛰었다 → −71dBFS. 예전 Python은 `--audio-backend alsa-pcm --device dmic_gain`이었다.
+- **(B) 결정**: `CaptureConfig.Backend`로 백엔드를 강제(빈 값 = 기존 자동, 동작 불변). `--device`는 그동안 **장치 선택에 쓰이지 않던 결함**(오류 메시지에만 등장)이라, 캡처 장치 목록에서 이름 정확 일치 → 대소문자 무시 부분 일치로 `DeviceID`를 지정하고, 못 찾으면 사용 가능한 이름 목록과 함께 실패한다(조용히 기본 장치로 가지 않음). `Gain`은 적응 후 16k mono에 곱하고 [−1,1]로 자르며 디바이스 버퍼는 건드리지 않는다(테스트 고정). 레벨 조정의 1차 수단은 ALSA softvol(클리핑이 그 단계에서 생기므로), `--mic-gain`은 보조.
+- **(C) 영향**: 맥은 플래그를 안 주면 그대로. 보드는 `--capture-backend alsa`로 −36dBFS(게인 237 기준).
+
+## GD-087 — Ambarella CV72 배포 기준선
+- **Accepted.** [history/028](history/028_ambarella_board_bringup.md). GD-032(RockChip 우선)와 별개의 **추가 타깃**(데모). NPU(CVflow)는 다음 문제로 미룸(사용자 결정).
+- **(A) 설치**: `/mnt/data/siren`(eMMC, 여유 1.7GB) — 루트는 여유 22MB라 쓰지 않는다. 바이너리·모델·설정·`run.sh` 약 36MB.
+- **(B) ORT**: 보드 Python venv(`/mnt/data/venvs/acu_sed`)의 `libonnxruntime.so.1.25.1` 재사용. onnxruntime_go v1.22.0이 요청하는 C API 22를 1.25가 하위호환으로 제공(실동작 확인). 보드에 인터넷이 없어 새 ORT가 필요하면 맥에서 받아 scp.
+- **(C) 오디오**: `--capture-backend alsa --capture-rate 16000 --capture-channels 2`(DMIC 2ch 고정, 16k 직접 → 리샘플 없음). **DMIC Gain 189(+18.6dB)**: 출고 237(+33.5dB)은 조용한 방 RMS −36dBFS·말소리 피크 −4dBFS로 엔진 음량 기준(−55/−60dB, GD-080)을 무력화하고 큰 소리를 자른다. 189에서 조용한 방 −51/피크 −40dBFS(맥과 같은 범위). 가까운 박수 피크 −0.6 → 근거리 데모는 180 권장. `run.sh`가 시작 때 설정(`DMIC=` 변경).
+- **(D) 검증**: 크로스 컴파일 골든 테스트를 보드에서 실행 — detect 37·logmel 8·audio 80·asr 68 PASS. 전 기능 실시간 CPU ~11%(코어 하나 기준, 2코어 A76)·보드 전체 5~6%·RSS 66~74MB.
+- **(E) 관측**: 모니터 머리글에 `sys_stats`(엔진 CPU % — getrusage·코어 하나 기준, RSS — 리눅스 현재값/맥 최대치, 기기 전체 CPU — 리눅스만) 2초 주기. unix 공통 코드, 그 외 스텁.
+- **(F) 미결**: 부팅 자동 시작(systemd)·장시간 안정성·보드 마이크 감지 품질·보드별 음량 하한(−48dB 후보).
 

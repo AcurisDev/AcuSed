@@ -35,6 +35,7 @@
 | 캡처 적응 경로 정합(P0) | `FileSource` resample 배선(라이브와 동일 `Adapter`) + `ResampleTaps` 32→128 + 리샘플러 parity 골든 13종(torchaudio 교차검증) — **P1 튜닝 하네스 선행 해소** | ✅ | 2026-07-20 |
 | 튜닝·회귀 하네스(P1) | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution) + 12클립 실측 기준선 — **P6 흡수, P5 착수 권고 근거 확보** | ✅ | 2026-07-20 |
 | 상관 카테고리 그룹(P5) | `detect` `aggregate_groups`(mode max+secondary_weight / residual_max) — 비명 클립 aggregate **6.1~9.4→3.5~5.6** 마진 정상화, EMERGENCY 유지. 골든 12종 불변 | ✅ | 2026-07-20 |
+| Ambarella 보드 기동(028) | CV72(2×A76)에 설치(`/mnt/data/siren`, ORT=보드 venv 1.25.1), 캡처 백엔드·`--device`·`--mic-gain`(GD-086), DMIC Gain 189, 모니터 CPU 표시, `tools/board/run_ambarella.sh` — 보드 골든 PASS · CPU ~11%/1코어 · 74MB. [history/028](history/028_ambarella_board_bringup.md) | ✅ (자동 시작·장시간 미정) | 2026-10-21 |
 | 보완 검출기 2종(027) | 사이렌 음높이 패턴 `internal/siren`(`--siren-dsp`) + 복합 사건 `internal/composite`(`composite_events:`·`--composite`, 차량 사고) — 학습 없이 수 초 패턴을 보는 모델 래퍼. 경보 인식 30~36%→51~52%, 사고 긴급 1%→10%, 주방·문 오탐 0%. [history/027](history/027_siren_crash_detectors.md) | ✅ (음악 오탐 미측정) | 2026-10-21 |
 | 브라우저 실시간 모니터(026) | `internal/web`(허브·HTTP/WebSocket·내장 화면) + `acu-sed --web` + SED 관측 훅 `OnScore` — Ambarella CCTV 데모용. 엔진 JSON 불변 + 보조 메시지 4종, 브라우저별 DROP_OLD, 오디오 제공 opt-in. [history/026](history/026_web_monitor.md) | ✅ | 2026-10-21 |
 | Scream 헤드 효과·검증(018~025) | YAMNet 임베딩 전이학습 헤드(binary v1/멀티라벨 v2) 배선(GD-076/077) + `compare` 하네스·관측성·레벨 게이트(GD-078~080) + **이벤트 층위 검증(GD-081)** + **AND 게이트 결합(GD-082)**: 헤드는 미탐 확실히 감소, 침묵-오탐은 게이트가 해결, **잔존 loud-speech 오탐은 and_gate(head≥onset AND yamnet_scream≥0.15)가 5/5·0/3으로 분리**. weighted 권고(021) 정정. [history/025](history/025_and_gate_combine.md) | 🔨 (측정·권고 완료, detect 연결·v3 대기) | 2026-08-20 |
@@ -45,6 +46,13 @@
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
 
 ---
+
+## 2026-10-21 — Ambarella CV72 보드 기동 (028)
+
+- **상태**: ✅ (부팅 자동 시작·장시간 안정성 미정) · **상세**: [history/028_ambarella_board_bringup.md](history/028_ambarella_board_bringup.md)
+- **한 줄**: `ssh Ambarella`(192.168.0.100)에 엔진 설치·실동작. PulseAudio 때문에 ALSA 게인을 건너뛰던 입력(−71dB)을 `--capture-backend alsa`로 해결, 출고 DMIC 게인(237)이 과해 189로 조정, 모니터에 CPU·메모리 표시.
+- **결정**: [GD-086](decisions.md)(캡처 백엔드·`--device` 결함 수정·소프트 게인)·[GD-087](decisions.md)(배포 기준선).
+- **검증**: 보드에서 골든 테스트 detect 37·logmel 8·audio 80·asr 68 PASS, 전 기능 CPU ~11%/1코어·74MB.
 
 ## 2026-10-21 — 학습 없는 보완 검출기 2종: 사이렌 패턴 + 복합 사건 (027)
 
