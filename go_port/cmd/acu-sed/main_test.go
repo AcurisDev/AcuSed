@@ -137,3 +137,15 @@ func TestRunSetupErrorNoWav(t *testing.T) {
 		t.Fatal("expected setup error for missing -wav, got nil")
 	}
 }
+
+// --composite는 설정에 composite_events가 있어야 한다(없으면 setup 오류 = exit 2).
+func TestRunCompositeNeedsConfig(t *testing.T) {
+	wavPath := filepath.Join(t.TempDir(), "silence.wav")
+	if err := audio.WriteWAVMono(wavPath, make([]float32, 4000), 16000); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := parseFlags([]string{"-source", "file", "-wav", wavPath, "-backend", "dummy", "-composite"})
+	if _, err := run(context.Background(), o); err == nil {
+		t.Fatal("--composite without --config succeeded, want setup error")
+	}
+}

@@ -497,19 +497,20 @@ body::before {
     animal_livestock: "가축", animal_wild: "야생동물", music_instrument: "악기", music_genre: "음악",
     nature_weather: "날씨", vehicle_transport: "차량", door_indoor: "문·실내", telephone: "전화",
     mechanism_tools: "기계·공구", liquid: "물소리", general_physical: "일반 소리",
-    acoustic_environment: "음향 환경", siren: "사이렌", alarm: "경보음", loud_unknown: "미확인 큰 소리"
+    acoustic_environment: "음향 환경", siren: "사이렌", alarm: "경보음", loud_unknown: "미확인 큰 소리",
+    vehicle_crash: "차량 사고"
   };
   const LAMP_GROUPS = [
     ["사람", ["human_scream_shout", "human_crying_wailing", "human_pain_groan", "children_emergency", "human_respiratory", "human_speech"]],
-    ["사물·환경", ["glass_break_hard", "physical_impact", "explosion", "gunshot", "siren", "alarm"]]
+    ["사물·환경", ["vehicle_crash", "glass_break_hard", "physical_impact", "explosion", "siren", "alarm"]]
   ];
   const HAZARD_CATS = new Set(["gunshot", "explosion", "glass_break_hard", "physical_impact", "human_scream_shout",
-    "human_crying_wailing", "human_pain_groan", "human_respiratory", "children_emergency", "siren", "alarm", "loud_unknown"]);
+    "human_crying_wailing", "human_pain_groan", "human_respiratory", "children_emergency", "siren", "alarm", "loud_unknown", "vehicle_crash"]);
   const LABEL_INFO = {
     "Silence": ["정적", null], "Speech": ["말소리", "human_speech"], "Conversation": ["대화", "human_speech"],
     "Narration, monologue": ["혼잣말", "human_speech"], "Whispering": ["속삭임", "human_speech"],
     "Screaming": ["비명", "human_scream_shout"], "Shout": ["고함", "human_scream_shout"], "Yell": ["외침", "human_scream_shout"],
-    "__scream_head__": ["비명", "human_scream_shout"], "__siren_dsp__": ["사이렌", "siren"], "Groan": ["신음", "human_pain_groan"], "Grunt": ["끙 소리", "human_pain_groan"],
+    "__scream_head__": ["비명", "human_scream_shout"], "__siren_dsp__": ["사이렌", "siren"], "__vehicle_crash__": ["차량 사고", "vehicle_crash"], "Groan": ["신음", "human_pain_groan"], "Grunt": ["끙 소리", "human_pain_groan"],
     "Sigh": ["한숨", "human_pain_groan"], "Crying, sobbing": ["울음", "human_crying_wailing"], "Wail, moan": ["통곡", "human_crying_wailing"],
     "Glass": ["유리", "glass_break_hard"], "Shatter": ["깨지는 소리", "glass_break_hard"], "Breaking": ["부서짐", "glass_break_hard"],
     "Smash, crash": ["와장창", "glass_break_hard"], "Bang": ["쾅", "physical_impact"], "Thump, thud": ["쿵", "physical_impact"],
@@ -663,14 +664,14 @@ body::before {
       const v = Math.max(0, Math.min(1, raw));
       const cat = labelCat(label);
       const isHead = label === "__scream_head__";
-      const isSirenDsp = label === "__siren_dsp__";
+      const isSirenDsp = label === "__siren_dsp__" || label === "__vehicle_crash__";
       row.classList.toggle("hazard", !!(cat && HAZARD_CATS.has(cat)));
       const lab = row.querySelector(".bar-label");
       lab.innerHTML = `<span class="txt"></span>${isHead ? '<span class="tag">AI</span>' : isSirenDsp ? '<span class="tag">패턴</span>' : ""}`;
       lab.querySelector(".txt").textContent = labelKr(label);
       row.querySelector(".bar-fill").style.width = (v * 100).toFixed(1) + "%";
       row.querySelector(".bar-val").textContent = v.toFixed(2);
-      row.dataset.tip = `${isHead ? "비명 전용 AI 모델" : isSirenDsp ? "사이렌 음높이 패턴 검출" : label}${cat ? " · " + (CAT_KR[cat] || cat) : ""} · ${v.toFixed(3)}`;
+      row.dataset.tip = `${isHead ? "비명 전용 AI 모델" : isSirenDsp ? (label === "__vehicle_crash__" ? "차량·유리·충돌·파편 소리 묶음(4초)" : "사이렌 음높이 패턴 검출") : label}${cat ? " · " + (CAT_KR[cat] || cat) : ""} · ${v.toFixed(3)}`;
     }
   }
 
@@ -848,7 +849,7 @@ body::before {
         const hazard = HAZARD_CATS.has(m.category);
         const speechStart = m.category === "human_speech" && m.new_state === "ONSET";
         if ((hazard && (m.new_state === "ONSET" || m.new_state === "ACTIVE")) || speechStart) {
-          const name = m.label === "__scream_head__" ? "비명 (AI 모델)" : m.label === "__siren_dsp__" ? "사이렌 (음높이 패턴)" : labelKr(m.label);
+          const name = m.label === "__scream_head__" ? "비명 (AI 모델)" : m.label === "__siren_dsp__" ? "사이렌 (음높이 패턴)" : m.label === "__vehicle_crash__" ? "차량·유리·파편 소리 묶음" : labelKr(m.label);
           addFeed({ ts: m.stream_ts, icon: "#i-wave",
             html: `${esc(CAT_KR[m.category] || m.category)} ${m.new_state === "ACTIVE" ? "지속 확인" : "감지"}<small>${esc(name)}</small>`,
             tag: `${m.prev_state}→${m.new_state}` });

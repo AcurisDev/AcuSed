@@ -3729,6 +3729,27 @@ categories:
         decay_hold_steps: 3
         recent_latch_steps: 8
 
+  # ── 차량 사고 (복합 사건, Go 확장 027) ───────────────────────────
+  # 사고는 끌림·충돌·유리·파편·차량 소리가 수 초에 걸쳐 섞여 나와, 모델이 조각마다 "동전·가위·식기·자전거"
+  # 같은 생활음으로 쪼갠다. 아래 composite_events의 vehicle_crash가 그 조각들을 4초 창에서 묶어
+  # __vehicle_crash__ 점수를 낸다(--composite일 때만, 없으면 0 → IDLE, 기존 동작 불변).
+  # weight 3.0 = 단독으로 긴급 임계(3.0)에 닿는다 — 사고 확정은 그 자체로 긴급이다.
+  - name: vehicle_crash
+    severity_weight: 3.0
+    soft_policy:
+      no_confirm_alone: false
+    classes:
+      - label: "__vehicle_crash__"
+        ema_alpha: 0.6
+        peak_hold_gamma: 0.85
+        onset_threshold: 0.50     # 조건 충족(0.6↑)일 때만 넘는다. 부분 증거는 0.4 미만
+        active_threshold: 0.60
+        decay_threshold: 0.35
+        idle_threshold: 0.20
+        onset_hold_steps: 2       # 0.96s 연속 충족
+        decay_hold_steps: 8       # 3.84s
+        recent_latch_steps: 12    # 5.76s
+
 # =====================================================================================
 # Go 확장 섹션 (Python 원본에 없음 — Go 로더만 읽는다, GD-071)
 #
@@ -3801,3 +3822,31 @@ asr:
     trim_threshold_db: -45.0
     trim_margin_s: 0.3
     trim_frame_length: 512
+
+# --- 복합 사건 (Go 확장 027, internal/composite) ---
+#
+# "주 사건이 터지면서 파생되는 부가 소리 묶음"을 사건 단위로 다시 엮는다. 최근 window_seconds 안에
+# 서로 다른 성분이 min_components종 이상 나오고 required_any 중 하나가 포함되면 사건이다.
+# 점수는 label(합성 클래스)로 주입되어 categories의 같은 이름 카테고리가 받는다. `--composite`로 켠다.
+#
+# vehicle_crash 근거(2026-10-21 실녹음: 사고음 206초+45초, 유리창·문·주방 녹음): 유리·파편은 주방에서도
+# 많이 나온다(유리 19%·파편 37%) → 구분자는 **차량 성분**(사고 16% vs 주방·문 0~1%).
+# "차량 + 다른 성분 1종↑, min_score 0.15"에서 사고 프레임 42% 발화 · 주방 0% · 문 0% · 경보 0%.
+# ⚠️ 도로변처럼 차 소리가 늘 있는 곳에선 구분자가 약해진다(음량 급변 조건 추가 필요). Bicycle은
+# 사고음에서 실측으로 자주 나와 넣었다(자전거 소리 자체가 아니라 파편·체인류 오인으로 추정).
+composite_events:
+  - name: vehicle_crash
+    label: "__vehicle_crash__"
+    window_seconds: 3.84
+    min_score: 0.15
+    min_components: 2
+    required_any: [vehicle]
+    components:
+      vehicle: ["Vehicle", "Car", "Motor vehicle (road)", "Bicycle", "Skidding", "Tire squeal",
+                "Car alarm", "Vehicle horn, car horn, honking", "Traffic noise, roadway noise", "Car passing by"]
+      glass:   ["Glass", "Shatter", "Breaking", "Chink, clink", "Crack"]
+      impact:  ["Bang", "Thump, thud", "Slam", "Smash, crash", "Explosion", "Boom", "Burst, pop",
+                "Thunk", "Whack, thwack", "Crushing"]
+      debris:  ["Rattle", "Clatter", "Coin (dropping)", "Dishes, pots, and pans", "Cutlery, silverware",
+                "Keys jangling", "Scissors", "Mechanisms", "Gears", "Ratchet, pawl", "Crumpling, crinkling",
+                "Jingle, tinkle", "Tools"]

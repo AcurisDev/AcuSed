@@ -34,6 +34,7 @@ import (
 	"github.com/acuris/pytogo/internal/app"
 	"github.com/acuris/pytogo/internal/asr"
 	"github.com/acuris/pytogo/internal/audio"
+	"github.com/acuris/pytogo/internal/composite"
 	"github.com/acuris/pytogo/internal/config"
 	"github.com/acuris/pytogo/internal/detect"
 	"github.com/acuris/pytogo/internal/msg"
@@ -57,6 +58,7 @@ type options struct {
 	classMap        string
 	screamHead      string
 	sirenDSP        bool
+	composite       bool
 	cfgPath         string
 	numSamples      int
 	forceBatch      bool
@@ -96,6 +98,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.modelPath, "model", "", "ONNX model path (backend=onnx: waveform / logmel-onnx: CNN-only)")
 	fs.StringVar(&o.classMap, "class-map", "", "class map CSV path (backend=onnx)")
 	fs.StringVar(&o.screamHead, "scream-head", "", "scream head ONNX path (backend=onnx; YAMNet emb→head→__scream_head__ 합성 스코어 가산. 미지정=off, GD-076)")
+	fs.BoolVar(&o.composite, "composite", false, "add composite-event scores from the composite_events section of --config (e.g. __vehicle_crash__, 027)")
 	fs.BoolVar(&o.sirenDSP, "siren-dsp", false, "add the pitch-pattern siren detector score __siren_dsp__ (internal/siren, 027; CGO-free)")
 	fs.StringVar(&o.cfgPath, "config", "", "event_detection.yaml path (empty = default, no categories)")
 	fs.IntVar(&o.numSamples, "expected-num-samples", 15360, "ONNX fixed input length (backend=onnx)")
@@ -150,6 +153,20 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	if o.sirenDSP {
 		hop := int(settings.SedHopSeconds*float64(settings.AudioSampleRateHz) + 0.5)
 		model = siren.WrapModel(model, siren.DefaultConfig(), hop)
+	}
+	// --composite: 설정의 composite_events(예: 차량 사고)를 4초 창에서 묶어 합성 점수로 더한다(027).
+	if o.composite {
+		if o.cfgPath == "" {
+			return app.Result{}, errors.New("--composite needs --config (composite_events section)")
+		}
+		events, cerr := composite.LoadFromYAML(o.cfgPath)
+		if cerr != nil {
+			return app.Result{}, cerr
+		}
+		if len(events) == 0 {
+			return app.Result{}, fmt.Errorf("--composite: %s has no composite_events", o.cfgPath)
+		}
+		model = composite.WrapModel(model, events, settings.SedHopSeconds)
 	}
 	// ONNX 백엔드는 C++ 세션을 쥐고 있다. **닫지 않고 os.Exit하면** ORT의 정적 소멸자가
 	// 이미 정리된 런타임 위에서 돌아 `mutex lock failed`로 abort한다 — 파이프라인이 정상
@@ -380,6 +397,9 @@ func webMeta(o options) string {
 	}
 	if o.sirenDSP {
 		model += " + 사이렌 패턴"
+	}
+	if o.composite {
+		model += " + 복합 사건"
 	}
 	input := "마이크"
 	if o.source == "file" {
