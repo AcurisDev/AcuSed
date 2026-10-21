@@ -9,6 +9,7 @@ import (
 	"github.com/acuris/pytogo/internal/audio"
 	"github.com/acuris/pytogo/internal/config"
 	"github.com/acuris/pytogo/internal/detect"
+	"github.com/acuris/pytogo/internal/msg"
 	"github.com/acuris/pytogo/internal/rt"
 	"github.com/acuris/pytogo/internal/segment"
 	"github.com/acuris/pytogo/internal/speech"
@@ -154,6 +155,43 @@ func TestPipelineEndToEndEvents(t *testing.T) {
 		if d.DroppedNew > 0 || d.DroppedOld > 0 {
 			t.Fatalf("unexpected drops[%s]: %+v", name, d)
 		}
+	}
+}
+
+// OnSedScore 관측 훅(GD-083)은 SED가 발행한 프레임마다 1회 불리고, 켜도 detect 결과가 바뀌지 않는다.
+func TestPipelineOnSedScoreObservesEveryFrame(t *testing.T) {
+	s := smokeSettings()
+	scores := append([]float64{0.5, 0.5, 0.5, 0.5}, make([]float64, 12)...)
+	samples := make([]float32, 2000)
+	for i := range samples {
+		samples[i] = 0.5
+	}
+	run := func(hook func(msg.SedScore)) Result {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return Run(ctx, Options{
+			Settings: s, Src: audio.NewFileSource(samples, s.AudioSampleRateHz, 64),
+			Model: &rampModel{label: "X", scores: scores}, DetectCfg: smokeDetectConfig(),
+			MaxWindows: 16, PollSleep: time.Millisecond, OnSedScore: hook,
+		})
+	}
+	var mu sync.Mutex
+	var seen []msg.SedScore
+	on := run(func(sc msg.SedScore) { mu.Lock(); seen = append(seen, sc); mu.Unlock() })
+	off := run(nil)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 16 {
+		t.Fatalf("observed %d sed_score, want 16", len(seen))
+	}
+	for i := 1; i < len(seen); i++ {
+		if seen[i].StreamTs <= seen[i-1].StreamTs {
+			t.Fatalf("observed out of order at %d: %v <= %v", i, seen[i].StreamTs, seen[i-1].StreamTs)
+		}
+	}
+	if on.ClassEvents != off.ClassEvents || on.SeverityChanges != off.SeverityChanges || on.FinalSeverity != off.FinalSeverity {
+		t.Fatalf("hook changed detect results: on=%+v off=%+v", on, off)
 	}
 }
 

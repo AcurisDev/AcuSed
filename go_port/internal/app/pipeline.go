@@ -51,6 +51,11 @@ type Options struct {
 	// 콘솔이 조용해져 멈춘 것처럼 보인다 — 진행 상황을 드러내기 위한 것. 파이프라인 동작·parity 불변.
 	// **OnEvent와 달리 직렬화되지 않는다**(ASR goroutine에서 직접 호출) → sink는 goroutine-safe여야 한다.
 	OnAsrStatus func(state string, segStartTs, segLatestTs float64)
+
+	// OnSedScore는 SED가 발행한 sed_score를 받는 **관측용** 훅이다(nil 허용, GD-083). 웹 모니터가
+	// 음량(rms/peak dBFS)을 그리는 데 쓴다. SED goroutine에서 직접 호출되므로 goroutine-safe하고
+	// 즉시 반환해야 한다. 파이프라인 동작·parity 불변.
+	OnSedScore func(msg.SedScore)
 }
 
 // Result는 실행 요약이다.
@@ -168,6 +173,7 @@ func Run(parent context.Context, opts Options) Result {
 			MaxWindows:     opts.MaxWindows,
 			ThreadName:     "sed",
 			OnSystemEvent:  w.Bus.Emit,
+			OnScore:        opts.OnSedScore,
 		})
 	})
 	// ASR 활성 시 detect가 trigger_category class_event를 asr_trigger 큐로도 forward한다(가산, event_output 불변).

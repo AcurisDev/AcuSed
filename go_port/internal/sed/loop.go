@@ -26,6 +26,9 @@ type Params struct {
 	MaxWindows     int           // <=0 이면 무제한(Python None). >0 이면 그만큼 발행 후 종료.
 	ThreadName     string        // 메시지/이벤트에 실리는 이름
 	OnSystemEvent  func(rt.SystemEvent)
+	// OnScore는 발행한 sed_score를 그대로 받는 **관측용** 훅이다(nil 허용, GD-083 웹 모니터의 음량 표시).
+	// SED goroutine에서 직접 호출되므로 즉시 반환해야 한다(블로킹 금지). 발행 경로·큐·parity 불변.
+	OnScore func(msg.SedScore)
 }
 
 // scoreTs는 score timestamp를 계산한다(대응: sed_thread._score_ts).
@@ -149,6 +152,9 @@ func publishOne(
 		LagS:          lag,
 	})
 	out.PutNowait(sc, msgTs, p.ThreadName)
+	if p.OnScore != nil {
+		p.OnScore(sc)
+	}
 }
 
 func emitThreadDied(p Params, streamTs float64, errText string) {

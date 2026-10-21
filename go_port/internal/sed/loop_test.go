@@ -75,6 +75,32 @@ func TestRunDeterministicReplay(t *testing.T) {
 	}
 }
 
+// OnScore 관측 훅(GD-083)은 발행한 sed_score를 같은 순서·같은 값으로 받는다. 큐 발행은 그대로다.
+func TestRunOnScoreObservesPublished(t *testing.T) {
+	rb := audio.NewRingBuffer(audio.AudioFormat{SampleRateHz: 1000, Channels: 1}, 5)
+	rb.Append(constPCM(100, 0.5), 100, 0.0)
+	out := rt.NewQueue[msg.SedScore](rt.Spec{Name: "sed_score_queue", Maxsize: 16, Policy: rt.DropOld})
+
+	var seen []msg.SedScore
+	err := Run(context.Background(), rb, DummyModel{ClassName: "sed_dummy"}, out, Params{
+		WindowSeconds: 0.01, HopSeconds: 0.01, ScoreTimestamp: ScoreWindowEnd,
+		PollSleep: time.Millisecond, MaxWindows: 3,
+		OnScore: func(sc msg.SedScore) { seen = append(seen, sc) },
+	})
+	if err != nil {
+		t.Fatalf("Run err = %v, want nil", err)
+	}
+	if len(seen) != 3 || out.Len() != 3 {
+		t.Fatalf("observed %d / queued %d, want 3 / 3", len(seen), out.Len())
+	}
+	for i := range seen {
+		q, _ := out.TryGet()
+		if seen[i].StreamTs != q.StreamTs || seen[i].RmsDbfs != q.RmsDbfs {
+			t.Fatalf("[%d] observed %+v != queued %+v", i, seen[i], q)
+		}
+	}
+}
+
 // score_timestamp=window_mid이면 msg_ts=(start+end)/2.
 func TestRunWindowMid(t *testing.T) {
 	rb := audio.NewRingBuffer(audio.AudioFormat{SampleRateHz: 1000, Channels: 1}, 5)
