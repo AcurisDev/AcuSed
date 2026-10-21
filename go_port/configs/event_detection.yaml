@@ -3451,6 +3451,21 @@ categories:
               min_score: 0.10
               weight: 0.03
 
+      # Go 확장(027): 음높이 궤적 사이렌 검출기(internal/siren)의 합성 점수. --siren-dsp일 때만 값이
+      # 들어온다(없으면 0 → 이 클래스는 IDLE 그대로, 기존 동작 불변). YAMNet이 Music으로 보는 경보
+      # (느린 wail 꼭대기·hi-lo·단음 삑삑)를 4초 음높이 패턴으로 잡는다. 점수는 이미 4초 창으로 평활돼
+      # EMA는 빠르게, 비명·말싸움에서 본 단발 오탐은 onset_hold 2(0.96s 연속)로 거른다.
+      - label: "__siren_dsp__"
+        ema_alpha: 0.5
+        peak_hold_gamma: 0.80
+        onset_threshold: 0.28
+        active_threshold: 0.45
+        decay_threshold: 0.20
+        idle_threshold: 0.10
+        onset_hold_steps: 2
+        decay_hold_steps: 6       # 2.88s
+        recent_latch_steps: 10    # 4.8s
+
       - label: "Civil defense siren"
         ema_alpha: 0.20
         peak_hold_gamma: 0.85

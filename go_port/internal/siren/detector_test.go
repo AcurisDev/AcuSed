@@ -153,3 +153,17 @@ func TestPushChunkingIsDeterministic(t *testing.T) {
 }
 
 func (d *Detector) filledCap() int { return len(d.ring) }
+
+// BenchmarkHop은 SED hop 1회(0.48초 오디오 Push + Score)의 비용이다.
+func BenchmarkHop(b *testing.B) {
+	x := synth(8, func(t float64) float64 { return 1000 - 400*math.Cos(2*math.Pi*t/4) })
+	d := New(DefaultConfig())
+	d.Push(x[:4*sr])
+	const hop = 7680
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		off := 4*sr + (i%8)*hop/2
+		d.Push(x[off : off+hop])
+		_ = d.Score()
+	}
+}

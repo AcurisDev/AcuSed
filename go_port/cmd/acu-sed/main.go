@@ -38,6 +38,7 @@ import (
 	"github.com/acuris/pytogo/internal/detect"
 	"github.com/acuris/pytogo/internal/msg"
 	"github.com/acuris/pytogo/internal/segment"
+	"github.com/acuris/pytogo/internal/siren"
 	"github.com/acuris/pytogo/internal/speech"
 	"github.com/acuris/pytogo/internal/web"
 )
@@ -55,6 +56,7 @@ type options struct {
 	modelPath       string
 	classMap        string
 	screamHead      string
+	sirenDSP        bool
 	cfgPath         string
 	numSamples      int
 	forceBatch      bool
@@ -94,6 +96,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.modelPath, "model", "", "ONNX model path (backend=onnx: waveform / logmel-onnx: CNN-only)")
 	fs.StringVar(&o.classMap, "class-map", "", "class map CSV path (backend=onnx)")
 	fs.StringVar(&o.screamHead, "scream-head", "", "scream head ONNX path (backend=onnx; YAMNet emb→head→__scream_head__ 합성 스코어 가산. 미지정=off, GD-076)")
+	fs.BoolVar(&o.sirenDSP, "siren-dsp", false, "add the pitch-pattern siren detector score __siren_dsp__ (internal/siren, 027; CGO-free)")
 	fs.StringVar(&o.cfgPath, "config", "", "event_detection.yaml path (empty = default, no categories)")
 	fs.IntVar(&o.numSamples, "expected-num-samples", 15360, "ONNX fixed input length (backend=onnx)")
 	fs.BoolVar(&o.forceBatch, "force-batch-dim", true, "feed ONNX as (1,N) (backend=onnx)")
@@ -141,6 +144,12 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	})
 	if err != nil {
 		return app.Result{}, err
+	}
+	// --siren-dsp: 음높이 궤적 사이렌 검출기 점수를 __siren_dsp__로 더한다(027). 아래 Closer 검사보다 먼저
+	// 감싸야 ONNX 세션 Close가 그대로 이어진다(siren.Model.Close가 inner로 위임).
+	if o.sirenDSP {
+		hop := int(settings.SedHopSeconds*float64(settings.AudioSampleRateHz) + 0.5)
+		model = siren.WrapModel(model, siren.DefaultConfig(), hop)
 	}
 	// ONNX 백엔드는 C++ 세션을 쥐고 있다. **닫지 않고 os.Exit하면** ORT의 정적 소멸자가
 	// 이미 정리된 런타임 위에서 돌아 `mutex lock failed`로 abort한다 — 파이프라인이 정상
@@ -368,6 +377,9 @@ func webMeta(o options) string {
 		if o.screamHead != "" {
 			model += " + 비명 AI"
 		}
+	}
+	if o.sirenDSP {
+		model += " + 사이렌 패턴"
 	}
 	input := "마이크"
 	if o.source == "file" {
