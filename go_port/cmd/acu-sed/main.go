@@ -330,6 +330,10 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		}
 		sinks = append(sinks, func(m msg.Message) { hub.Publish(m) })
 		notifier = web.NewSegmentNotifier(notifier, hub, o.webAudio)
+		// 머리글의 "CPU · 메모리" 표시(2초마다). run이 끝나면 함께 멈춘다.
+		statsCtx, statsCancel := context.WithCancel(ctx)
+		defer statsCancel()
+		go web.RunStats(statsCtx, hub, 2*time.Second)
 	}
 
 	var onEvent func(msg.Message)

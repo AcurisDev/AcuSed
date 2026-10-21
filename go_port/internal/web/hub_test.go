@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -134,5 +135,31 @@ func TestSegmentNotifierTees(t *testing.T) {
 		if (s.AudioURL != "") != serve {
 			t.Fatalf("serve=%v audio_url=%q", serve, s.AudioURL)
 		}
+	}
+}
+
+// 자원 사용량은 주기적으로 나가고, 새 브라우저 스냅샷에는 마지막 값만 다시 보낸다.
+func TestRunStatsPublishesAndSnapshotKeepsLast(t *testing.T) {
+	h := NewHub("d", "")
+	c, _ := h.subscribe()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { RunStats(ctx, h, 20*time.Millisecond); close(done) }()
+	var s SysStats
+	select {
+	case b := <-c.ch:
+		_ = json.Unmarshal(b, &s)
+	case <-time.After(2 * time.Second):
+		t.Fatal("no sys_stats within 2s")
+	}
+	cancel()
+	<-done
+	if s.Type != TypeSysStats || s.Cores < 1 || s.CPUPercent < 0 || s.RSSMB <= 0 {
+		t.Fatalf("sys_stats = %+v", s)
+	}
+	_, snap := h.subscribe()
+	frames := decodeArray(t, snap)
+	if last := frames[len(frames)-1]; last["type"] != TypeSysStats {
+		t.Fatalf("snapshot tail = %v, want sys_stats", last["type"])
 	}
 }

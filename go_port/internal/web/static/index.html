@@ -120,6 +120,12 @@ body::before {
 .conn[data-mode="sim"] .conn-dot::after { color: var(--accent); }
 @keyframes ping { 0% { transform: scale(0.6); opacity: 0.9; } 100% { transform: scale(1.8); opacity: 0; } }
 .clock { font-size: 22px; font-weight: 500; letter-spacing: 0.02em; }
+.sys {
+  display: inline-flex; align-items: center; gap: 4px; font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  font-size: 12.5px; color: var(--muted); padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); cursor: default;
+}
+.sys b { font-weight: 500; color: var(--fg); }
+.sys[data-load="high"] b.cpu { color: var(--warn); }
 .theme-btn {
   width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface);
   color: var(--fg-2); display: grid; place-items: center; cursor: pointer;
@@ -352,6 +358,7 @@ body::before {
     </div>
     <div class="top-right">
       <span class="conn" id="conn" data-mode="sim"><span class="conn-dot"></span><span id="conn-text">시뮬레이션</span></span>
+      <span class="sys" id="sys" hidden><span>CPU</span> <b class="cpu" id="sys-cpu">–</b><span>·</span><b id="sys-mem">–</b><span>MB</span></span>
       <span class="clock num" id="clock">--:--:--</span>
       <button class="theme-btn" id="theme-btn" type="button" aria-label="화면 테마 전환">
         <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 010 16z" fill="currentColor"/></svg>
@@ -871,6 +878,17 @@ body::before {
         // 발화 오디오 파일 — 최근 키워드에 연결
         if (m.audio_url) { const b = $("asr-play"); b.hidden = false; b.onclick = () => { if (audioEl) audioEl.pause(); audioEl = new Audio(m.audio_url); audioEl.play().catch(() => {}); }; }
         break;
+      case "sys_stats": {
+        const el = $("sys"); el.hidden = false;
+        const cores = m.cores || 1;
+        $("sys-cpu").textContent = Math.round(m.cpu_percent) + "%";
+        $("sys-mem").textContent = Math.round(m.rss_mb);
+        el.dataset.load = m.cpu_percent / cores > 70 ? "high" : "ok";
+        el.title = `엔진 CPU ${m.cpu_percent.toFixed(1)}% (코어 1개 기준 · 이 기기 ${cores}코어, 최대 ${cores * 100}%)` +
+          (m.sys_cpu_percent >= 0 ? `\n기기 전체 CPU ${m.sys_cpu_percent.toFixed(0)}%` : "") +
+          `\n메모리 ${m.rss_mb.toFixed(0)}MB${m.rss_peak ? " (최대치)" : ""}`;
+        break;
+      }
       case "system_event":
         addFeed({ ts: m.stream_ts, level: "WARNING", icon: "#i-warning", html: `시스템 · ${esc(m.kind)}`, tag: "" });
         break;
@@ -994,6 +1012,7 @@ body::before {
     for (const f of FILLER) if (!(f in scores)) scores[f] = rnd() * 0.03;
     const top = Object.entries(scores).sort((a, b) => b[1] - a[1]).slice(0, 8);
     handle({ type: "yamnet_scores", schema_version: 1, stream_ts: ts, top_scores: top });
+    if (Math.round(t / HOP) % 4 === 0) handle({ type: "sys_stats", schema_version: 1, stream_ts: ts, cpu_percent: 8 + rnd() * 5, cores: 2, rss_mb: 73 + rnd() * 2, sys_cpu_percent: 12 + rnd() * 6 });
     const lv = levelAt(t);
     if (lv !== "NORMAL") {
       const cats = {};

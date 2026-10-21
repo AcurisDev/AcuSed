@@ -29,8 +29,8 @@ type Hub struct {
 	events  [][]byte
 	levels  [][]byte
 	// 최신값만 의미 있는 프레임 메시지: 새 브라우저가 첫 화면을 바로 채우도록 마지막 것만 보관한다.
-	lastScores, lastStatus, lastAsr []byte
-	lastTs                          float64
+	lastScores, lastStatus, lastAsr, lastStats []byte
+	lastTs                                     float64
 
 	dropped atomic.Uint64
 }
@@ -83,6 +83,8 @@ func (h *Hub) Publish(v any) {
 		h.lastStatus = b
 	case kindAsr:
 		h.lastAsr = b
+	case kindStats:
+		h.lastStats = b
 	}
 	for c := range h.clients {
 		h.sendLocked(c, b)
@@ -119,17 +121,24 @@ func (h *Hub) subscribe() (*client, []byte) {
 		Base:   base(TypeHello, h.lastTs),
 		Device: h.device, Meta: h.meta, WallMs: h.now().UnixMilli(),
 	})
-	frames := make([][]byte, 0, 1+len(h.levels)+len(h.events)+3)
+	frames := make([][]byte, 0, 1+len(h.levels)+len(h.events)+4)
 	frames = append(frames, hello)
 	frames = append(frames, h.levels...)
 	frames = append(frames, h.events...)
-	for _, b := range [][]byte{h.lastStatus, h.lastScores, h.lastAsr} {
+	for _, b := range [][]byte{h.lastStatus, h.lastScores, h.lastAsr, h.lastStats} {
 		if b != nil {
 			frames = append(frames, b)
 		}
 	}
 	h.clients[c] = struct{}{}
 	return c, joinArray(frames)
+}
+
+// streamTs는 지금까지 본 가장 최신 stream_ts다(자원 사용량처럼 오디오 시각이 없는 메시지용).
+func (h *Hub) streamTs() float64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lastTs
 }
 
 func (h *Hub) unsubscribe(c *client) {
@@ -146,6 +155,7 @@ const (
 	kindScores
 	kindStatus
 	kindAsr
+	kindStats
 )
 
 func classify(v any) (kind, float64, bool) {
@@ -168,6 +178,8 @@ func classify(v any) (kind, float64, bool) {
 		return kindStatus, m.StreamTs, true
 	case AsrStatus:
 		return kindAsr, m.StreamTs, true
+	case SysStats:
+		return kindStats, m.StreamTs, true
 	}
 	return 0, 0, false
 }
