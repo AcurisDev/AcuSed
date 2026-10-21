@@ -121,7 +121,7 @@ func TestWebURLsAndMeta(t *testing.T) {
 		t.Fatalf("wildcard host last = %v", last)
 	}
 	m := webMeta(options{backend: "onnx", screamHead: "h.onnx", source: "live", enableAsr: true})
-	if m != "On-device 분석 · YAMNet + 비명 AI · 마이크 · 음성 키워드" {
+	if m != "On-device 분석 · AcuSed + 비명 AI · 마이크 · 음성 키워드" {
 		t.Fatalf("meta = %q", m)
 	}
 }

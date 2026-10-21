@@ -364,7 +364,7 @@ func webMeta(o options) string {
 	model := "dummy 모델"
 	switch o.backend {
 	case "onnx", "logmel-onnx":
-		model = "YAMNet"
+		model = "AcuSed"
 		if o.screamHead != "" {
 			model += " + 비명 AI"
 		}
