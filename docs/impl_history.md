@@ -35,6 +35,7 @@
 | 캡처 적응 경로 정합(P0) | `FileSource` resample 배선(라이브와 동일 `Adapter`) + `ResampleTaps` 32→128 + 리샘플러 parity 골든 13종(torchaudio 교차검증) — **P1 튜닝 하네스 선행 해소** | ✅ | 2026-07-20 |
 | 튜닝·회귀 하네스(P1) | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution) + 12클립 실측 기준선 — **P6 흡수, P5 착수 권고 근거 확보** | ✅ | 2026-07-20 |
 | 상관 카테고리 그룹(P5) | `detect` `aggregate_groups`(mode max+secondary_weight / residual_max) — 비명 클립 aggregate **6.1~9.4→3.5~5.6** 마진 정상화, EMERGENCY 유지. 골든 12종 불변 | ✅ | 2026-07-20 |
+| 총성 강화(029) | `internal/impulse`(총성 모양 순간음 `--gun-impulse`) + `gunfire_event` 복합 사건 + composite `exclude_any`·`component_min_score`·`suppressed_by`, 총성의 차량 사고 오인 차단, 데모 화면 문구 고정 — 총성 긴급 51→60%, 헷갈리는 소리 오판 0. [history/029](history/029_gunshot_impulse.md) | ✅ | 2026-10-23 |
 | Ambarella 보드 기동(028) | CV72(2×A76)에 설치(`/mnt/data/siren`, ORT=보드 venv 1.25.1), 캡처 백엔드·`--device`·`--mic-gain`(GD-086), DMIC Gain 189, 모니터 CPU 표시, `tools/board/run_ambarella.sh` — 보드 골든 PASS · CPU ~11%/1코어 · 74MB. [history/028](history/028_ambarella_board_bringup.md) | ✅ (자동 시작·장시간 미정) | 2026-10-21 |
 | 보완 검출기 2종(027) | 사이렌 음높이 패턴 `internal/siren`(`--siren-dsp`) + 복합 사건 `internal/composite`(`composite_events:`·`--composite`, 차량 사고) — 학습 없이 수 초 패턴을 보는 모델 래퍼. 경보 인식 30~36%→51~52%, 사고 긴급 1%→10%, 주방·문 오탐 0%. [history/027](history/027_siren_crash_detectors.md) | ✅ (음악 오탐 미측정) | 2026-10-21 |
 | 브라우저 실시간 모니터(026) | `internal/web`(허브·HTTP/WebSocket·내장 화면) + `acu-sed --web` + SED 관측 훅 `OnScore` — Ambarella CCTV 데모용. 엔진 JSON 불변 + 보조 메시지 4종, 브라우저별 DROP_OLD, 오디오 제공 opt-in. [history/026](history/026_web_monitor.md) | ✅ | 2026-10-21 |
@@ -46,6 +47,13 @@
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
 
 ---
+
+## 2026-10-23 — 총성 강화 (029)
+
+- **상태**: ✅ · **상세**: [history/029_gunshot_impulse.md](history/029_gunshot_impulse.md)
+- **한 줄**: 027 플레이북 그대로 — 총성 녹음(작게·크게)·헷갈리는 소리 녹음 → 순간음 특징 분석(상승 1.0 vs 13ms) → 순간음 검출기 + 총성 복합 사건 → 반복 측정(총 라벨 0.3, 사건 우선순위, 유리 제외) → 보드 반영.
+- **결정**: [GD-088](decisions.md)·[GD-089](decisions.md).
+- **검증**: 기본 게이트·태그 green, seed 12/12·speech 6/6 불변, 실녹음 엔진 실측(총성 긴급 51→60%, 오판 0).
 
 ## 2026-10-21 — Ambarella CV72 보드 기동 (028)
 

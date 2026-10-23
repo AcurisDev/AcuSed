@@ -95,6 +95,8 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-085 | **복합 사건 검출**(027, 신규 설계): `internal/composite` + YAML `composite_events:` — 성분(라벨 묶음)을 최근 3.84초에서 모아 서로 다른 성분 N종↑ + required_any 포함이면 사건. 521개 점수 전체를 보는 모델 래퍼가 `__vehicle_crash__` 주입, 전용 카테고리 `vehicle_crash`(가중치 3.0)가 받는다(`--composite`). subpattern_bonus(기준 클래스 필수·같은 프레임·≤0.10)로는 "가중치 낮은 생활음으로 쪼개지는 사고"를 못 푼다. 구분자=차량 성분. 실측: 사고 긴급 1%→10~11%, 주방·문 0% | Accepted |
 | GD-086 | **캡처 백엔드 명시·장치 선택·소프트웨어 게인**(028): `audio.CaptureConfig.Backend`(""자동\|alsa\|pulseaudio\|coreaudio) → malgo 백엔드 강제, `--device`를 실제 장치 선택에 적용(그동안 무시되던 결함 — 이름 정확/부분 일치, 못 찾으면 목록과 함께 실패), `Gain`/`--mic-gain`(적응 후 배율·클리핑). 근거: Ambarella에서 Pulse가 자동 선택되어 ALSA softvol(dmic_gain +33dB)을 건너뛰어 −71dBFS | Accepted |
 | GD-087 | **Ambarella CV72 배포 기준선**(028): 설치는 `/mnt/data/siren`(루트 여유 22MB라 금지), ORT는 보드 venv의 1.25.1 재사용(API 22 하위호환), `--capture-backend alsa --capture-rate 16000 --capture-channels 2`, **DMIC Gain 189(+18.6dB)**(출고 237은 조용한 방 −36dBFS·피크 −4로 과함 → −51/−40), 실행은 `tools/board/run_ambarella.sh`. 모니터에 엔진 CPU·메모리(`sys_stats`). 보드 골든 PASS, CPU ~11%/1코어 | Accepted |
+| GD-088 | **총성 순간음 검출기**(029): `internal/impulse` — 100Hz 고역통과·5ms 에너지 점프 후보 → 상승(10%→50%)·크레스트·초반 20ms 중심·고역 비율·상대 크기 → 0~1, `__gun_impulse__`(`--gun-impulse`, 모델 래퍼). 근거: 총성 vs 폭죽·문 실측 상승 1.0 vs 13ms·중심 1.7k vs 0.57kHz. 강한 순간음 총성 30 / 헷갈리는 소리 0~2 | Accepted |
+| GD-089 | **총성 복합 사건 + 복합 사건 우선순위**(029): `composite_events`에 `exclude_any`·`component_min_score`·`suppressed_by` 추가, `gunfire_event`(총 라벨≥0.3 또는 순간음≥0.5 필수 + 폭발류, 강한 유리면 제외, 가중치 3.0, blast_impact 그룹), `vehicle_crash`는 총성이면 제외·총성 사건이 성립하면 억제. 총성 긴급 51→60%, 폭죽·문·유리 오판 0, 총성의 사고 오인 2→0 | Accepted |
 
 ---
 
@@ -938,4 +940,19 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(D) 검증**: 크로스 컴파일 골든 테스트를 보드에서 실행 — detect 37·logmel 8·audio 80·asr 68 PASS. 전 기능 실시간 CPU ~11%(코어 하나 기준, 2코어 A76)·보드 전체 5~6%·RSS 66~74MB.
 - **(E) 관측**: 모니터 머리글에 `sys_stats`(엔진 CPU % — getrusage·코어 하나 기준, RSS — 리눅스 현재값/맥 최대치, 기기 전체 CPU — 리눅스만) 2초 주기. unix 공통 코드, 그 외 스텁.
 - **(F) 미결**: 부팅 자동 시작(systemd)·장시간 안정성·보드 마이크 감지 품질·보드별 음량 하한(−48dB 후보).
+
+## GD-088 — 총성 순간음 검출기 (`internal/impulse`, `--gun-impulse`)
+- **Accepted.** 신규 설계, 학습 없는 신호 처리(GD-084와 같은 계열). [history/029](history/029_gunshot_impulse.md).
+- **(A) 근거**: 총성은 YAMNet이 폭발·폭죽·문으로 이름을 쪼개고, 멀리서는 잔향을 생활음으로 본다. 반면 물리 모양이 독특하다 — 실녹음 총성(크게) 72개 vs 폭죽·문 31개: 상승 중앙 1.0 vs 13ms, 스펙트럼 중심 1.7k vs 0.57kHz, 3kHz↑ 비율 0.22 vs 0.03.
+- **(B) 설계**: 100Hz 1차 고역통과(맥 마이크 저역 웅웅거림 제거) → 5ms 에너지가 직전 150ms 중앙값보다 18dB↑ 뛰면 후보(100ms 재검출 금지) → 50ms 뒤 평가: 피크(절대 −45dBFS↑), **상승 = 10%→50% 도달 시간**(10%→피크는 잡음성 충격에서 최댓값이 늦게 나와 오판), 크레스트(피크 대 50ms RMS), 초반 20ms 스펙트럼 중심·3kHz↑ 비율. 점수 = sharp(≤1.5ms→1, 5ms→0) × bright(max(중심 0.8~1.6k, 고역 0.08~0.2)) × crest(10~14dB) × loud(점프 18~26dB). Score = 최근 0.96초 최고, Count = 최근 4초 0.5↑ 개수(보관 4.5초).
+- **(C) 연결**: `impulse.WrapModel`(siren과 같은 hop 이어 붙이기, Close 위임). composite보다 **안쪽**에 감싸야 복합 사건이 성분으로 본다.
+- **(D) 한계**: 먼 총성(잔향으로 상승 흐림)은 못 잡음 → YAMNet 총 라벨이 보완. 유리 깨짐·카메라 셔터에도 일부 반응 → 단독으로 위험을 올리지 않고 복합 사건 성분으로만 쓴다.
+
+## GD-089 — 총성 복합 사건 + 복합 사건 우선순위
+- **Accepted.** [history/029](history/029_gunshot_impulse.md). GD-085 확장.
+- **(A) 엔진 확장**: `exclude_any`(창 안에 이 성분이면 사건 아님, 제외 성분은 개수에도 안 셈) · `component_min_score`(성분별 출현 기준 — 척도가 다른 합성 점수용) · `suppressed_by`(다른 사건이 최근 창에서 성립했으면 이 사건 점수를 0.39로 — 모델 래퍼 안에서 사건 간 우선순위). 이름·성분 참조 오류는 로드 시 실패.
+- **(B) gunfire_event**: 성분 gun(Gunshot·Machine gun·Fusillade·Cap gun·Artillery fire, ≥0.3) · blast(Explosion·Burst/pop·Boom·Fireworks·Firecracker·Crack·Crackle·Bang) · impulse(`__gun_impulse__` ≥0.5) · glass(Glass·Shatter·Chink/clink ≥0.6, 제외용). required_any [gun, impulse], N=2, 3.84초, exclude_any [glass]. 카테고리 가중치 3.0·onset_hold 1, **blast_impact 그룹(max)**에 넣어 gunshot·explosion·pyrotechnics와 이중 계산 없음.
+- **(C) vehicle_crash 보정**: gunfire 성분(총 라벨) `exclude_any` + `suppressed_by: [gunfire_event]`. exclude만으로는 사고(폭발+자전거)가 총 라벨보다 먼저 성립해 효과가 없었다(2→2) → 우선순위로 해결(2→0).
+- **(D) 값의 근거(반복)**: 총 라벨 0.15 → 문 쾅·노크·폭죽에 약한 Gunshot으로 오판 2회 → 0.3. 유리 깨짐 클립(순간음 0.64+약한 Crack) 오판 → 강한 유리 제외. 최종: 총성 크게 59%·6회(긴급 51→60%), 먼 거리 24%, 헷갈리는 소리·사고·경보·주방·유리 0회, 폭발 클립 1개만 "총성" 이름(같은 그룹).
+- **(E) 한계**: 차량 사고의 약한 차량 라벨 오탐은 기준 조정으로 못 푼다(진짜 사고도 약함) — 충격 크기 조건이 다음 수. 연발 Count 미사용.
 
