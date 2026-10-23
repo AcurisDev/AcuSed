@@ -35,6 +35,7 @@
 | 캡처 적응 경로 정합(P0) | `FileSource` resample 배선(라이브와 동일 `Adapter`) + `ResampleTaps` 32→128 + 리샘플러 parity 골든 13종(torchaudio 교차검증) — **P1 튜닝 하네스 선행 해소** | ✅ | 2026-07-20 |
 | 튜닝·회귀 하네스(P1) | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution) + 12클립 실측 기준선 — **P6 흡수, P5 착수 권고 근거 확보** | ✅ | 2026-07-20 |
 | 상관 카테고리 그룹(P5) | `detect` `aggregate_groups`(mode max+secondary_weight / residual_max) — 비명 클립 aggregate **6.1~9.4→3.5~5.6** 마진 정상화, EMERGENCY 유지. 골든 12종 불변 | ✅ | 2026-07-20 |
+| 정규화·보드 오디오(030) | `internal/normalize`(`--normalize`, 소리 있을 때만 모델 입력 −20dBFS로) + 보드 캡처 48kHz·DMIC 210 고정·컨트롤 생성 + 보드 대 맥 총성 음향 분석(EQ 보정 안 함) + 데모용 `run.sh`(정리·믹서·백그라운드·웹 확인) — 총성 −10dB 긴급 25→47%. [history/030](history/030_board_audio_normalize.md) | ✅ | 2026-10-23 |
 | 총성 강화(029) | `internal/impulse`(총성 모양 순간음 `--gun-impulse`) + `gunfire_event` 복합 사건 + composite `exclude_any`·`component_min_score`·`suppressed_by`, 총성의 차량 사고 오인 차단, 데모 화면 문구 고정 — 총성 긴급 51→60%, 헷갈리는 소리 오판 0. [history/029](history/029_gunshot_impulse.md) | ✅ | 2026-10-23 |
 | Ambarella 보드 기동(028) | CV72(2×A76)에 설치(`/mnt/data/siren`, ORT=보드 venv 1.25.1), 캡처 백엔드·`--device`·`--mic-gain`(GD-086), DMIC Gain 189, 모니터 CPU 표시, `tools/board/run_ambarella.sh` — 보드 골든 PASS · CPU ~11%/1코어 · 74MB. [history/028](history/028_ambarella_board_bringup.md) | ✅ (자동 시작·장시간 미정) | 2026-10-21 |
 | 보완 검출기 2종(027) | 사이렌 음높이 패턴 `internal/siren`(`--siren-dsp`) + 복합 사건 `internal/composite`(`composite_events:`·`--composite`, 차량 사고) — 학습 없이 수 초 패턴을 보는 모델 래퍼. 경보 인식 30~36%→51~52%, 사고 긴급 1%→10%, 주방·문 오탐 0%. [history/027](history/027_siren_crash_detectors.md) | ✅ (음악 오탐 미측정) | 2026-10-21 |
@@ -47,6 +48,13 @@
 > **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
 
 ---
+
+## 2026-10-23 — 조건부 정규화 + 보드 오디오 기준선 + 데모용 run.sh (030)
+
+- **상태**: ✅ · **상세**: [history/030_board_audio_normalize.md](history/030_board_audio_normalize.md)
+- **한 줄**: 작은 소리를 모델이 못 알아듣는 문제를 입력 게인이 아니라 **조건부 정규화**로(모델 사본만, 소리 있을 때만) → 보드 DMIC 210 고정·48kHz 캡처 → 보드 총성 원음 분석(고음 −4~7dB, 상승 19.5ms — 음향 경로, 보정 안 함) → 데모는 `./run.sh` 하나로.
+- **결정**: [GD-090](decisions.md)·[GD-091](decisions.md)(GD-087 (C) 대체).
+- **검증**: 정규화 커밋 시점 게이트 green, 보드 run.sh 연속 재시작·ssh 종료 후 유지·믹서 복원 확인, 보드에서 정규화 끔/켬 비교(켬 우세).
 
 ## 2026-10-23 — 총성 강화 (029)
 

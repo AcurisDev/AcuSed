@@ -94,9 +94,11 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-084 | **사이렌 음높이 패턴 검출기**(027, 신규 설계, 학습 없음): `internal/siren` — 32ms 프레임 FFT로 주 음높이·배음 순도를 구해 최근 4초 궤적에서 미끄러짐·주기 반복·지속음·단속음 4패턴을 0~1로 매기고 `__siren_dsp__`로 주입(`--siren-dsp`, 모델 래퍼). 근거: YAMNet은 0.96초 조각이라 음이 머물거나 좁게 오가는 경보를 Music으로 본다(실녹음 경보 프레임 52%). 실녹음 경보 인식 YAMNet 36%/30% → 합집합 52%/51%, 음성 21클립 오탐 소수 프레임(onset_hold 2로 차단). 비용 hop당 0.1ms | Accepted |
 | GD-085 | **복합 사건 검출**(027, 신규 설계): `internal/composite` + YAML `composite_events:` — 성분(라벨 묶음)을 최근 3.84초에서 모아 서로 다른 성분 N종↑ + required_any 포함이면 사건. 521개 점수 전체를 보는 모델 래퍼가 `__vehicle_crash__` 주입, 전용 카테고리 `vehicle_crash`(가중치 3.0)가 받는다(`--composite`). subpattern_bonus(기준 클래스 필수·같은 프레임·≤0.10)로는 "가중치 낮은 생활음으로 쪼개지는 사고"를 못 푼다. 구분자=차량 성분. 실측: 사고 긴급 1%→10~11%, 주방·문 0% | Accepted |
 | GD-086 | **캡처 백엔드 명시·장치 선택·소프트웨어 게인**(028): `audio.CaptureConfig.Backend`(""자동\|alsa\|pulseaudio\|coreaudio) → malgo 백엔드 강제, `--device`를 실제 장치 선택에 적용(그동안 무시되던 결함 — 이름 정확/부분 일치, 못 찾으면 목록과 함께 실패), `Gain`/`--mic-gain`(적응 후 배율·클리핑). 근거: Ambarella에서 Pulse가 자동 선택되어 ALSA softvol(dmic_gain +33dB)을 건너뛰어 −71dBFS | Accepted |
-| GD-087 | **Ambarella CV72 배포 기준선**(028): 설치는 `/mnt/data/siren`(루트 여유 22MB라 금지), ORT는 보드 venv의 1.25.1 재사용(API 22 하위호환), `--capture-backend alsa --capture-rate 16000 --capture-channels 2`, **DMIC Gain 189(+18.6dB)**(출고 237은 조용한 방 −36dBFS·피크 −4로 과함 → −51/−40), 실행은 `tools/board/run_ambarella.sh`. 모니터에 엔진 CPU·메모리(`sys_stats`). 보드 골든 PASS, CPU ~11%/1코어 | Accepted |
+| GD-087 | **Ambarella CV72 배포 기준선**(028): 설치는 `/mnt/data/siren`(루트 여유 22MB라 금지), ORT는 보드 venv의 1.25.1 재사용(API 22 하위호환), `--capture-backend alsa --capture-rate 16000 --capture-channels 2`, **DMIC Gain 189(+18.6dB)**(출고 237은 조용한 방 −36dBFS·피크 −4로 과함 → −51/−40), 실행은 `tools/board/run_ambarella.sh`. 모니터에 엔진 CPU·메모리(`sys_stats`). 보드 골든 PASS, CPU ~11%/1코어 | Accepted — **(C) 오디오 값(16k·DMIC 189)은 GD-091로 대체** |
 | GD-088 | **총성 순간음 검출기**(029): `internal/impulse` — 100Hz 고역통과·5ms 에너지 점프 후보 → 상승(10%→50%)·크레스트·초반 20ms 중심·고역 비율·상대 크기 → 0~1, `__gun_impulse__`(`--gun-impulse`, 모델 래퍼). 근거: 총성 vs 폭죽·문 실측 상승 1.0 vs 13ms·중심 1.7k vs 0.57kHz. 강한 순간음 총성 30 / 헷갈리는 소리 0~2 | Accepted |
 | GD-089 | **총성 복합 사건 + 복합 사건 우선순위**(029): `composite_events`에 `exclude_any`·`component_min_score`·`suppressed_by` 추가, `gunfire_event`(총 라벨≥0.3 또는 순간음≥0.5 필수 + 폭발류, 강한 유리면 제외, 가중치 3.0, blast_impact 그룹), `vehicle_crash`는 총성이면 제외·총성 사건이 성립하면 억제. 총성 긴급 51→60%, 폭죽·문·유리 오판 0, 총성의 사고 오인 2→0 | Accepted |
+| GD-090 | **조건부 정규화**(030): `internal/normalize`(`--normalize`) — 창 RMS가 최근 30초 바닥(하위 10%)보다 6dB↑일 때만 **모델에 넘기는 사본**을 목표 −20dBFS로(최대 +20dB, 피크 0.9) 키운다. 가장 안쪽 래퍼라 사이렌·순간음·위험 가중치 음량은 원본. 입력 게인을 올리면 잡음까지 커져 "차량" 오인(DMIC 255) → 소리가 있을 때만. 총성 −10dB 긴급 25→47%. 대가 폭죽·문 총성 오판 0→2. 보드·맥 실행 스크립트 기본 켬(보드 비교에서 켠 쪽이 좋음) | Accepted |
+| GD-091 | **Ambarella 오디오 기준선 갱신 + 데모 실행**(030, GD-087 (C) 대체): 캡처 **48kHz**(16k는 ALSA plug 변환으로 총성이 헤어드라이어로 들림 → 엔진 리샘플러), **DMIC Gain 210(+25.1dB) 고정**(실행마다 재설정·확인, `DMIC=` 제거), 컨트롤 없으면 `arecord -D dmic_gain`으로 생성. 보드 총성은 음향 경로로 고음 −4~7dB·상승 19.5ms → **소프트웨어 EQ 보정은 적용 안 함**, 스피커 배치로 해결. `./run.sh` = 정리·믹서·백그라운드·웹 확인 | Accepted |
 
 ---
 
@@ -936,7 +938,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **Accepted.** [history/028](history/028_ambarella_board_bringup.md). GD-032(RockChip 우선)와 별개의 **추가 타깃**(데모). NPU(CVflow)는 다음 문제로 미룸(사용자 결정).
 - **(A) 설치**: `/mnt/data/siren`(eMMC, 여유 1.7GB) — 루트는 여유 22MB라 쓰지 않는다. 바이너리·모델·설정·`run.sh` 약 36MB.
 - **(B) ORT**: 보드 Python venv(`/mnt/data/venvs/acu_sed`)의 `libonnxruntime.so.1.25.1` 재사용. onnxruntime_go v1.22.0이 요청하는 C API 22를 1.25가 하위호환으로 제공(실동작 확인). 보드에 인터넷이 없어 새 ORT가 필요하면 맥에서 받아 scp.
-- **(C) 오디오**: `--capture-backend alsa --capture-rate 16000 --capture-channels 2`(DMIC 2ch 고정, 16k 직접 → 리샘플 없음). **DMIC Gain 189(+18.6dB)**: 출고 237(+33.5dB)은 조용한 방 RMS −36dBFS·말소리 피크 −4dBFS로 엔진 음량 기준(−55/−60dB, GD-080)을 무력화하고 큰 소리를 자른다. 189에서 조용한 방 −51/피크 −40dBFS(맥과 같은 범위). 가까운 박수 피크 −0.6 → 근거리 데모는 180 권장. `run.sh`가 시작 때 설정(`DMIC=` 변경).
+- **(C) 오디오** — **Superseded by [GD-091](#gd-091--ambarella-오디오-기준선-갱신--데모-실행)(캡처 48kHz·DMIC 210 고정, 2026-10-23).** 당시 값: `--capture-backend alsa --capture-rate 16000 --capture-channels 2`(DMIC 2ch 고정, 16k 직접 → 리샘플 없음). **DMIC Gain 189(+18.6dB)**: 출고 237(+33.5dB)은 조용한 방 RMS −36dBFS·말소리 피크 −4dBFS로 엔진 음량 기준(−55/−60dB, GD-080)을 무력화하고 큰 소리를 자른다. 189에서 조용한 방 −51/피크 −40dBFS(맥과 같은 범위). 가까운 박수 피크 −0.6 → 근거리 데모는 180 권장. `run.sh`가 시작 때 설정(`DMIC=` 변경).
 - **(D) 검증**: 크로스 컴파일 골든 테스트를 보드에서 실행 — detect 37·logmel 8·audio 80·asr 68 PASS. 전 기능 실시간 CPU ~11%(코어 하나 기준, 2코어 A76)·보드 전체 5~6%·RSS 66~74MB.
 - **(E) 관측**: 모니터 머리글에 `sys_stats`(엔진 CPU % — getrusage·코어 하나 기준, RSS — 리눅스 현재값/맥 최대치, 기기 전체 CPU — 리눅스만) 2초 주기. unix 공통 코드, 그 외 스텁.
 - **(F) 미결**: 부팅 자동 시작(systemd)·장시간 안정성·보드 마이크 감지 품질·보드별 음량 하한(−48dB 후보).
@@ -956,3 +958,17 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(D) 값의 근거(반복)**: 총 라벨 0.15 → 문 쾅·노크·폭죽에 약한 Gunshot으로 오판 2회 → 0.3. 유리 깨짐 클립(순간음 0.64+약한 Crack) 오판 → 강한 유리 제외. 최종: 총성 크게 59%·6회(긴급 51→60%), 먼 거리 24%, 헷갈리는 소리·사고·경보·주방·유리 0회, 폭발 클립 1개만 "총성" 이름(같은 그룹).
 - **(E) 한계**: 차량 사고의 약한 차량 라벨 오탐은 기준 조정으로 못 푼다(진짜 사고도 약함) — 충격 크기 조건이 다음 수. 연발 Count 미사용.
 
+## GD-090 — 조건부 정규화 (`internal/normalize`, `--normalize`)
+- **Accepted.** 신규 설계. [history/030](history/030_board_audio_normalize.md).
+- **(A) 문제**: 같은 소리도 작게 들어오면 모델이 덜 또렷하게 본다(로그 스펙트럼에서 특징이 바닥으로 눌림). 보드에서 스피커 총성은 피크 −10dBFS 근처는 돼야 잡혔다. 입력 게인(DMIC)을 올리면 잡음도 커져 255에서 바닥 −31dBFS·조용한 방 잡음을 "Vehicle"로 들어 차량 사고 오탐.
+- **(B) 설계**: SED 모델 래퍼. 창 RMS가 최근 64창(≈30초) 하위 10% 분위 바닥보다 `GateDB` 6dB↑일 때만 모델 입력 사본을 목표 RMS −20dBFS로 키운다(최대 +20dB, 키운 뒤 피크 0.9 상한). 조용할 때는 그대로. **가장 안쪽**(normalize → siren → impulse → composite) — 사이렌·순간음 검출기와 sed 루프의 음량(위험 가중치·레벨 게이트)은 원본을 본다. 플래그 없으면 동작 불변.
+- **(C) 측정**(같은 총성의 크기만 줄여, 끔→켬): −10dB 총 라벨 7→19%·긴급 25→47%, 먼 거리 녹음 긴급 24→32%, −20dB는 총 라벨 1→15%지만 등급 불변(위험 가중치가 원본 음량 기준 — 의도). 대가: 폭죽·문 총성 오판 0→2, 경보 녹음 차량 사고 0→1. 조용한 구간·기존 클립 21개는 나빠진 것 없음.
+- **(D) 기본값**: 보드 `run.sh`·맥 `acu-run.sh web` 기본 켬(`NORM=0` 끔). 2026-10-23 보드에서 끔/켬 비교 — 사용자 판단으로 켠 쪽이 더 좋았다. 엔진 플래그 기본은 끔(`--normalize` opt-in) 유지.
+- **(E) 같이 바꾼 것**: impulse 크기 점수 범위 설정화(`LoudLoDB`/`LoudHiDB`). 기준을 낮추면 먼 총성 0→4·유리창 오탐 2→13이라 기본값 유지.
+
+## GD-091 — Ambarella 오디오 기준선 갱신 + 데모 실행
+- **Accepted.** [history/030](history/030_board_audio_normalize.md). **GD-087 (C)를 대체**(나머지 GD-087 항목은 유효).
+- **(A) 캡처 48kHz**: `--capture-rate 48000 --capture-channels 2`. 16k로 받으면 ALSA `plug`의 단순 변환이 고음을 접어 총성이 "헤어드라이어·믹서기"로 들렸다. 48k에서 엔진 `Adapter`(128탭)로 내리면 타악기·망치·접시로 바뀜(개선, 총 라벨은 아직 약함). 시험용 `RATE=`.
+- **(B) DMIC Gain 210(+25.1dB) 고정**: 189에서 스피커 총성 피크 약 −27dBFS로 작아 200 → 210(조용할 때 약 −46dBFS). 255는 잡음 오인. 실행마다 `amixer cset`으로 쓰고 `cget`으로 확인(저장값·수동 조작에 흔들리지 않게), `DMIC=` 환경변수 제거. 컨트롤이 없으면 `arecord -D dmic_gain -d 1 -f S16_LE -r 16000 -c 2 /dev/null`로 생성(CPRO SW팀 안내). 보드 믹서 컨트롤은 이것 하나뿐.
+- **(C) 고음 보정 안 함**: 보드 원음 대 맥 녹음 — 2~4kHz −12.2 vs −5.3dB, 4~8kHz −9.4 vs −5.2dB, 상승 19.5 vs 1.3ms, SNR 17.4 vs 27.2dB, L=R 동일. 음향 경로(거리·방향·하우징·스피커) 문제로 판단, 사용자 결정으로 **소프트웨어 EQ는 적용하지 않고** 스피커를 마이크 정면 가까이 두는 배치로 해결. 보정 버전은 만든다면 스위치(기본 끔)로 비교용.
+- **(D) 데모 실행**: `./run.sh`(인자 없음) = 파일 확인 → 기존 엔진 graceful 종료(10초 초과 시 강제) → 믹서 고정 → `setsid nohup` 백그라운드 → 웹 응답 대기(30초) → 주소 출력. `stop`·`status`·`log`·`fg`. 기본 동작이 포그라운드에서 백그라운드로 바뀜(터미널을 닫아도 유지). 시작 확인은 띄운 PID로(이름은 막 띄운 순간 `setsid nohup …`이라 오판).
