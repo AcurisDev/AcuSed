@@ -15,6 +15,11 @@
 #   2026-10-23 사용자 요청으로 200, 보드 실측 후 210(+25.1dB): 조용할 때 약 -46dBFS. 스피커 총성은 피크 -10dB 근처에서 잡힘
 #   — 게인은 잡음도 같이 키우므로(255에서 바닥 -31dB·잡음을 "차량"으로 오인) 더 키우지 말고 스피커를 가깝게/크게.
 cd "$(dirname "$0")" || exit 1
+# DMIC Gain(softvol) 컨트롤은 dmic_gain PCM을 한 번 열어야 생긴다(CPRO SW팀 안내 절차 2단계).
+# 재부팅 후엔 alsactl이 저장값으로 복원하지만, 상태 파일이 없거나 새 펌웨어면 없을 수 있어 직접 만든다.
+if ! amixer -c 0 sget "DMIC Gain" >/dev/null 2>&1; then
+  arecord -D dmic_gain -d 1 -f S16_LE -r 16000 -c 2 /dev/null >/dev/null 2>&1
+fi
 amixer -c 0 sset "DMIC Gain" "${DMIC:-210}" >/dev/null 2>&1 || echo "warn: DMIC Gain 설정 실패(계속 진행)"
 # 정규화(029 후속): 소리가 바닥보다 클 때만 모델 입력을 목표 음량으로 키운다 — 스피커 재생처럼 작은 소리 인식 ↑.
 #   NORM=0 ./run.sh 로 끈다. 대가: 폭죽 효과음을 총성으로 보는 경우가 생길 수 있다(실측 2회).
