@@ -116,3 +116,71 @@ func TestWrapModelInjectsAndDelegatesClose(t *testing.T) {
 		t.Fatal("Close not delegated")
 	}
 }
+
+// exclude_any: 총성 성분이 창 안에 있으면 차량 사고가 아니다. 창을 벗어나면 다시 성립.
+func TestExcludeAnyBlocksEvent(t *testing.T) {
+	spec := crashSpec()
+	spec.Components["gunfire"] = []string{"Gunshot, gunfire"}
+	spec.ExcludeAny = []string{"gunfire"}
+	tr := NewTracker(spec, 0.48)
+	if r := tr.Observe(map[string]float64{"Vehicle": 0.9, "Glass": 0.9, "Gunshot, gunfire": 0.5}); r.Satisfied || r.Score >= 0.5 {
+		t.Fatalf("gunfire present: %+v, want not satisfied", r)
+	}
+	for i := 0; i < 4; i++ { // 창(4프레임) 밖으로 밀어낸다
+		tr.Observe(map[string]float64{"Vehicle": 0.9, "Glass": 0.9})
+	}
+	if r := tr.Observe(map[string]float64{"Vehicle": 0.9, "Glass": 0.9}); !r.Satisfied {
+		t.Fatalf("after gunfire left window: %+v, want satisfied", r)
+	}
+}
+
+// component_min_score: 척도가 다른 합성 점수 성분은 자기 기준으로만 출현한다.
+func TestComponentMinScore(t *testing.T) {
+	spec := EventSpec{Name: "gun", Label: "__g__", WindowSeconds: 0.48, MinScore: 0.15, MinComponents: 2,
+		RequiredAny:       []string{"impulse"},
+		Components:        map[string][]string{"impulse": {"__gun_impulse__"}, "blast": {"Explosion"}},
+		ComponentMinScore: map[string]float64{"impulse": 0.5}}
+	tr := NewTracker(spec, 0.48)
+	if r := tr.Observe(map[string]float64{"__gun_impulse__": 0.3, "Explosion": 0.9}); r.Satisfied {
+		t.Fatalf("impulse 0.3 < 0.5 counted: %+v", r)
+	}
+	if r := tr.Observe(map[string]float64{"__gun_impulse__": 0.6, "Explosion": 0.9}); !r.Satisfied {
+		t.Fatalf("impulse 0.6 not counted: %+v", r)
+	}
+}
+
+type mapModel struct {
+	seq []map[string]float64
+	i   int
+}
+
+func (f *mapModel) Predict([]float32, int) (map[string]float64, error) {
+	m := f.seq[f.i%len(f.seq)]
+	f.i++
+	return m, nil
+}
+
+// suppressed_by: 총성 사건이 창 안에서 성립하면 같은 창의 차량 사고는 성립해도 점수를 부분 증거로 낮춘다.
+func TestSuppressedBy(t *testing.T) {
+	crash := crashSpec()
+	crash.SuppressedBy = []string{"gun"}
+	gun := EventSpec{Name: "gun", Label: "__g__", WindowSeconds: 1.92, MinScore: 0.15, MinComponents: 2,
+		RequiredAny: []string{"gun"}, Components: map[string][]string{"gun": {"Gunshot, gunfire"}, "blast": {"Explosion"}}}
+	in := &mapModel{seq: []map[string]float64{
+		{"Vehicle": 0.5, "Glass": 0.5, "Gunshot, gunfire": 0.5, "Explosion": 0.5}, // 둘 다 성립 → 사고 억제
+		{"Vehicle": 0.5, "Glass": 0.5},                                            // 총성은 창 안에 남아 있다 → 계속 억제
+		{}, {}, {}, {}, {}, {},                                                    // 총성은 증거가 빠진 뒤 자기 창만큼 성립이 남고, 억제는 그 뒤 창 하나 더 이어진다
+		{"Vehicle": 0.5, "Glass": 0.5}, // 총성 기억이 사라짐 → 사고 성립
+	}}
+	m := WrapModel(in, []EventSpec{crash, gun}, 0.48)
+	want := []bool{false, false, false, false, false, false, false, false, true}
+	for i, w := range want {
+		got, _ := m.Predict(nil, 16000)
+		if (got["__vehicle_crash__"] >= 0.5) != w {
+			t.Fatalf("frame %d: crash score %.2f, want satisfied=%v (gun %.2f)", i, got["__vehicle_crash__"], w, got["__g__"])
+		}
+	}
+	if _, err := ParseFromYAML([]byte("composite_events:\n  - name: a\n    label: A\n    suppressed_by: [nope]\n    components: {x: [X]}\n")); err == nil {
+		t.Fatal("unknown suppressed_by accepted")
+	}
+}

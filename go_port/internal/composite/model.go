@@ -14,14 +14,37 @@ type Model struct {
 	mu       sync.Mutex
 	trackers []*Tracker
 	labels   []string
+	names    []string
+	supp     [][]int  // 사건 i를 억제하는 사건들의 인덱스
+	recent   [][]bool // 사건별 최근 창(프레임) 성립 여부 링
+	head     int
 }
 
 // WrapModel은 inner를 감싼다. hopSeconds는 SED hop(0.48).
 func WrapModel(inner sed.Model, events []EventSpec, hopSeconds float64) *Model {
 	m := &Model{inner: inner}
-	for _, e := range events {
+	idx := map[string]int{}
+	w := 1
+	for i, e := range events {
 		m.trackers = append(m.trackers, NewTracker(e, hopSeconds))
 		m.labels = append(m.labels, e.Label)
+		m.names = append(m.names, e.Name)
+		idx[e.Name] = i
+		if n := int(e.WindowSeconds/hopSeconds + 0.5); n > w {
+			w = n
+		}
+	}
+	m.supp = make([][]int, len(events))
+	for i, e := range events {
+		for _, s := range e.SuppressedBy {
+			if j, ok := idx[s]; ok {
+				m.supp[i] = append(m.supp[i], j)
+			}
+		}
+	}
+	m.recent = make([][]bool, len(events))
+	for i := range m.recent {
+		m.recent[i] = make([]bool, w)
 	}
 	return m
 }
@@ -37,9 +60,19 @@ func (m *Model) Predict(pcm []float32, sampleRate int) (map[string]float64, erro
 		out[k] = v
 	}
 	m.mu.Lock()
+	res := make([]Result, len(m.trackers))
 	for i, t := range m.trackers {
-		out[m.labels[i]] = t.Observe(scores).Score
+		res[i] = t.Observe(scores)
+		m.recent[i][m.head] = res[i].Satisfied
 	}
+	for i := range m.trackers {
+		r := res[i]
+		if r.Satisfied && m.suppressed(i) {
+			r.Score = 0.39 // 부분 증거 상한 바로 아래 — 화면에서도 숨는다
+		}
+		out[m.labels[i]] = r.Score
+	}
+	m.head = (m.head + 1) % len(m.recent[0])
 	m.mu.Unlock()
 	return out, nil
 }
@@ -50,4 +83,16 @@ func (m *Model) Close() error {
 		return c.Close()
 	}
 	return nil
+}
+
+// suppressed는 사건 i를 억제하는 사건이 최근 창 안에서 한 번이라도 성립했는지다.
+func (m *Model) suppressed(i int) bool {
+	for _, j := range m.supp[i] {
+		for _, ok := range m.recent[j] {
+			if ok {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -28,6 +28,14 @@ type EventSpec struct {
 	MinComponents int                 `yaml:"min_components"` // 서로 다른 성분 수 하한
 	RequiredAny   []string            `yaml:"required_any"`   // 이 중 하나는 반드시 포함(구분자)
 	Components    map[string][]string `yaml:"components"`     // 성분 이름 → 라벨들
+	// ExcludeAny 성분이 창 안에 있으면 이 사건이 아니다(예: 총성이 들리면 차량 사고로 보지 않는다, 029).
+	ExcludeAny []string `yaml:"exclude_any"`
+	// ComponentMinScore는 성분별 출현 기준(없으면 MinScore). 합성 점수 성분(예: __gun_impulse__)처럼
+	// 척도가 다른 성분에 쓴다.
+	ComponentMinScore map[string]float64 `yaml:"component_min_score"`
+	// SuppressedBy에 적은 다른 사건이 최근 WindowSeconds 안에 성립했으면 이 사건은 성립하지 않는다(우선순위).
+	// 예: 총성 장면의 폭발+차량 라벨이 차량 사고로 먼저 잡히는 것을 막는다(029). WrapModel 안에서만 적용된다.
+	SuppressedBy []string `yaml:"suppressed_by"`
 }
 
 // LoadFromYAML은 운영 YAML의 Go 확장 섹션 `composite_events:`를 읽는다(GD-071과 같은 소비자 패키지 로더 관례).
@@ -59,9 +67,27 @@ func ParseFromYAML(raw []byte) ([]EventSpec, error) {
 		if e.MinComponents <= 0 {
 			e.MinComponents = 2
 		}
-		for _, r := range e.RequiredAny {
-			if _, ok := e.Components[r]; !ok {
-				return nil, fmt.Errorf("composite: %q: required_any %q가 components에 없습니다", e.Name, r)
+		for _, list := range [][]string{e.RequiredAny, e.ExcludeAny} {
+			for _, r := range list {
+				if _, ok := e.Components[r]; !ok {
+					return nil, fmt.Errorf("composite: %q: required_any/exclude_any %q가 components에 없습니다", e.Name, r)
+				}
+			}
+		}
+		for c := range e.ComponentMinScore {
+			if _, ok := e.Components[c]; !ok {
+				return nil, fmt.Errorf("composite: %q: component_min_score %q가 components에 없습니다", e.Name, c)
+			}
+		}
+	}
+	names := map[string]bool{}
+	for _, e := range doc.Events {
+		names[e.Name] = true
+	}
+	for _, e := range doc.Events {
+		for _, s := range e.SuppressedBy {
+			if !names[s] || s == e.Name {
+				return nil, fmt.Errorf("composite: %q: suppressed_by %q가 다른 사건 이름이 아닙니다", e.Name, s)
 			}
 		}
 	}
@@ -106,7 +132,15 @@ type Result struct {
 func (t *Tracker) Observe(scores map[string]float64) Result {
 	cur := map[string]bool{}
 	for l, v := range scores {
-		if c, ok := t.l2c[l]; ok && v >= t.spec.MinScore {
+		c, ok := t.l2c[l]
+		if !ok {
+			continue
+		}
+		thr := t.spec.MinScore
+		if m, ok := t.spec.ComponentMinScore[c]; ok {
+			thr = m
+		}
+		if v >= thr {
 			cur[c] = true
 		}
 	}
@@ -133,8 +167,20 @@ func (t *Tracker) Observe(scores map[string]float64) Result {
 			required = true
 		}
 	}
-	k, need := len(r.Components), t.spec.MinComponents
-	r.Satisfied = required && k >= need
+	excluded := false
+	for _, c := range t.spec.ExcludeAny {
+		if seen[c] {
+			excluded = true
+		}
+	}
+	// 제외 성분은 사건의 증거로 세지 않는다(창 안에 있으면 사건 자체가 아니다).
+	k, need := 0, t.spec.MinComponents
+	for _, c := range r.Components {
+		if !contains(t.spec.ExcludeAny, c) {
+			k++
+		}
+	}
+	r.Satisfied = required && !excluded && k >= need
 	switch {
 	case r.Satisfied:
 		// 성분이 더 많을수록 확신이 커진다: 최소 충족 0.6, 이후 성분 1종당 +0.1.
@@ -147,4 +193,13 @@ func (t *Tracker) Observe(scores map[string]float64) Result {
 		r.Score = 0.4 * float64(k) / float64(need+1)
 	}
 	return r
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
