@@ -8,11 +8,12 @@
 # 사용: ./run.sh            (포그라운드, Ctrl-C로 graceful 종료)
 #       NAME="CCTV-01 · 회의실" GAIN=1.5 PORT=8080 ./run.sh
 #       BG=1 ./run.sh       (백그라운드, 로그 /tmp/siren.log)
-#       DMIC=200 ./run.sh   (ALSA DMIC 게인 값, 0~255 · 한 칸 ≈ 0.31dB · 기본 189 ≈ +18.6dB)
+#       DMIC=189 ./run.sh   (ALSA DMIC 게인 값, 0~255 · 한 칸 ≈ 0.31dB · 기본 200 ≈ +22.0dB)
 # 게인 근거(2026-10-21 실측): 출고값 237(+33.5dB)은 조용한 방 -36dBFS·말소리 피크 -4dBFS로 과함
 #   (음량 기준 -55/-60dB가 무력화되고 큰 소리는 클리핑). 189에서 조용한 방 -51dBFS·피크 -40dBFS.
+#   2026-10-23 사용자 요청으로 200(+3.4dB)으로 올림 — 근거리 큰 소리 클리핑 여유는 그만큼 줄어든다.
 cd "$(dirname "$0")" || exit 1
-amixer -c 0 sset "DMIC Gain" "${DMIC:-189}" >/dev/null 2>&1 || echo "warn: DMIC Gain 설정 실패(계속 진행)"
+amixer -c 0 sset "DMIC Gain" "${DMIC:-200}" >/dev/null 2>&1 || echo "warn: DMIC Gain 설정 실패(계속 진행)"
 export ORT_DYLIB_PATH="${ORT_DYLIB_PATH:-/mnt/data/venvs/acu_sed/lib64/python3.12/site-packages/onnxruntime/capi/libonnxruntime.so.1.25.1}"
 set -- ./acu-sed --source live --capture-backend alsa --capture-rate 16000 --capture-channels 2 \
   --mic-gain "${GAIN:-1.0}" \
