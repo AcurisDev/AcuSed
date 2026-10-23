@@ -31,6 +31,8 @@ type Config struct {
 	JumpDB        float64 // 18: 직전 150ms 대비 이만큼 뛰어야 후보
 	MinPeakDB     float64 // -45: 피크 절대 하한(dBFS)
 	WindowSeconds float64 // 0.96: Score가 보는 최근 구간
+	LoudLoDB      float64 // 18: 점프가 이 이상이면 크기 점수 시작
+	LoudHiDB      float64 // 26: 점프가 이 이상이면 크기 점수 만점
 }
 
 func (c Config) withDefaults() Config {
@@ -45,6 +47,12 @@ func (c Config) withDefaults() Config {
 	}
 	if c.WindowSeconds == 0 {
 		c.WindowSeconds = 0.96
+	}
+	if c.LoudLoDB == 0 {
+		c.LoudLoDB = 18
+	}
+	if c.LoudHiDB == 0 {
+		c.LoudHiDB = 26
 	}
 	return c
 }
@@ -207,7 +215,7 @@ func (d *Detector) evaluate(p pend) (Impulse, bool) {
 	imp := Impulse{T: float64(pkI) / sr, PeakDB: pkDB, JumpDB: p.jump, RiseMs: rise, CrestDB: crest, Centroid: cen, HiRatio: hr}
 	sharp := ramp(5.0-rise, 0, 3.5) // 1.5ms 이하 1, 5ms 이상 0
 	bright := math.Max(ramp(cen, 800, 1600), ramp(hr, 0.08, 0.20))
-	imp.Score = sharp * bright * ramp(crest, 10, 14) * ramp(p.jump, 18, 26)
+	imp.Score = sharp * bright * ramp(crest, 10, 14) * ramp(p.jump, d.cfg.LoudLoDB, d.cfg.LoudHiDB)
 	return imp, true
 }
 

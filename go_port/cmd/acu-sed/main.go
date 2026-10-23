@@ -39,6 +39,7 @@ import (
 	"github.com/acuris/pytogo/internal/detect"
 	"github.com/acuris/pytogo/internal/impulse"
 	"github.com/acuris/pytogo/internal/msg"
+	"github.com/acuris/pytogo/internal/normalize"
 	"github.com/acuris/pytogo/internal/segment"
 	"github.com/acuris/pytogo/internal/siren"
 	"github.com/acuris/pytogo/internal/speech"
@@ -62,6 +63,7 @@ type options struct {
 	screamHead      string
 	sirenDSP        bool
 	gunImpulse      bool
+	normalize       bool
 	composite       bool
 	cfgPath         string
 	numSamples      int
@@ -105,6 +107,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.classMap, "class-map", "", "class map CSV path (backend=onnx)")
 	fs.StringVar(&o.screamHead, "scream-head", "", "scream head ONNX path (backend=onnx; YAMNet emb→head→__scream_head__ 합성 스코어 가산. 미지정=off, GD-076)")
 	fs.BoolVar(&o.composite, "composite", false, "add composite-event scores from the composite_events section of --config (e.g. __vehicle_crash__, 027)")
+	fs.BoolVar(&o.normalize, "normalize", false, "feed the SED model a level-normalized copy when sound is above the recent noise floor (quiet sounds become clearer; silence untouched)")
 	fs.BoolVar(&o.gunImpulse, "gun-impulse", false, "add the gunshot-like impulse detector score __gun_impulse__ (internal/impulse, 029; CGO-free)")
 	fs.BoolVar(&o.sirenDSP, "siren-dsp", false, "add the pitch-pattern siren detector score __siren_dsp__ (internal/siren, 027; CGO-free)")
 	fs.StringVar(&o.cfgPath, "config", "", "event_detection.yaml path (empty = default, no categories)")
@@ -154,6 +157,11 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	})
 	if err != nil {
 		return app.Result{}, err
+	}
+	// --normalize: 모델(YAMNet)에만 조건부로 키운 사본을 넘긴다. 가장 안쪽에 감싸야 사이렌·순간음·복합 사건과
+	// 위험 가중치용 음량은 원본을 본다.
+	if o.normalize {
+		model = normalize.WrapModel(model, normalize.Config{})
 	}
 	// --siren-dsp: 음높이 궤적 사이렌 검출기 점수를 __siren_dsp__로 더한다(027). 아래 Closer 검사보다 먼저
 	// 감싸야 ONNX 세션 Close가 그대로 이어진다(siren.Model.Close가 inner로 위임).

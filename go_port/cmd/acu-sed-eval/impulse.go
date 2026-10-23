@@ -17,6 +17,9 @@ func runImpulse(args []string) error {
 	wavs := fs.String("wav", "", "WAV 경로들(쉼표 구분). 경로@시작-끝 으로 구간 지정 가능")
 	thr := fs.Float64("thr", 0.5, "강한 순간음으로 셀 점수")
 	list := fs.Bool("list", false, "순간음을 하나씩 출력")
+	jump := fs.Float64("jump", 0, "후보 점프 기준 dB(0=기본 18)")
+	loudLo := fs.Float64("loud-lo", 0, "크기 점수 시작 점프 dB(0=기본 18)")
+	loudHi := fs.Float64("loud-hi", 0, "크기 점수 만점 점프 dB(0=기본 26)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -41,7 +44,7 @@ func runImpulse(args []string) error {
 			hi = int(b * sr)
 		}
 		x = x[lo:hi]
-		d := impulse.New(impulse.Config{})
+		d := impulse.New(impulse.Config{JumpDB: *jump, LoudLoDB: *loudLo, LoudHiDB: *loudHi})
 		var all []impulse.Impulse
 		seen := map[float64]bool{}
 		frames, fired := 0, 0
