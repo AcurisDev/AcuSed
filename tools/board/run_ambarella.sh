@@ -18,7 +18,7 @@ set -- ./acu-sed --source live --capture-backend alsa --capture-rate 16000 --cap
   --mic-gain "${GAIN:-1.0}" \
   --backend onnx --model models/model_fixed_b1_15360.onnx --class-map models/yamnet_class_map.csv \
   --config configs/event_detection.yaml --expected-num-samples 15360 --force-batch-dim --aggregation max \
-  --ring-buffer-seconds 13 --scream-head models/scream_head_v1.onnx --siren-dsp --composite \
+  --ring-buffer-seconds 13 --scream-head models/scream_head_v1.onnx --siren-dsp --composite --gun-impulse \
   --enable-speech-fsm --segment-dir /tmp/siren_segs \
   --enable-asr --asr-backend onnx --asr-model models/iitp_model.onnx --asr-labels models/iitp_model.labels.json \
   --web ":${PORT:-8080}" --web-name "${NAME:-CV72 데모 보드}" --log-events

@@ -140,6 +140,7 @@ aggregate_groups:
       - gunshot
       - explosion
       - pyrotechnics
+      - gunfire_event     # 029: 총성 복합 사건 — 같은 사건의 총성·폭발·폭죽 라벨과 이중 계산 방지
 
   # 사이렌과 경보는 음향적으로 같은 계열이다(실측: scream_5에서 3.36s에 둘 다 ACTIVE).
   - name: alarm_siren
@@ -3750,6 +3751,27 @@ categories:
         decay_hold_steps: 8       # 3.84s
         recent_latch_steps: 12    # 5.76s
 
+  # ── 총성 (복합 사건, Go 확장 029) ────────────────────────────────
+  # 총성은 모델이 폭발·폭죽·문소리로 이름을 쪼개고, 멀리서 나면 잔향이 생활음으로 잡힌다(2026-10-23 실녹음).
+  # composite_events의 gunfire_event가 "총 라벨 또는 총성 순간음(__gun_impulse__, --gun-impulse)" + 폭발류·순간음을
+  # 4초 안에서 묶어 __gunfire_event__를 낸다(--composite일 때만, 없으면 0 → IDLE). weight 3.0 = 단독 긴급.
+  # blast_impact 그룹(max)에 속해 gunshot·explosion·pyrotechnics와 이중 계산되지 않는다.
+  - name: gunfire_event
+    severity_weight: 3.0
+    soft_policy:
+      no_confirm_alone: false
+    classes:
+      - label: "__gunfire_event__"
+        ema_alpha: 0.6
+        peak_hold_gamma: 0.85
+        onset_threshold: 0.50     # 조건 충족(0.6↑)일 때만 넘는다
+        active_threshold: 0.60
+        decay_threshold: 0.35
+        idle_threshold: 0.20
+        onset_hold_steps: 1       # 총성은 순간 사건 — 충족 즉시
+        decay_hold_steps: 8       # 3.84s
+        recent_latch_steps: 12    # 5.76s
+
 # =====================================================================================
 # Go 확장 섹션 (Python 원본에 없음 — Go 로더만 읽는다, GD-071)
 #
@@ -3841,7 +3863,10 @@ composite_events:
     min_score: 0.15
     min_components: 2
     required_any: [vehicle]
+    exclude_any: [gunfire]      # 029: 총성 녹음에서 폭발(충격)+차량 라벨로 오인 → 총 라벨이 있으면 사고 아님
+    suppressed_by: [gunfire_event]  # 029: 총 라벨이 창에 들어오기 전에 사고가 먼저 성립하던 순서 문제 → 총성 사건이 4초 안에 성립했으면 사고 아님
     components:
+      gunfire: ["Gunshot, gunfire", "Machine gun", "Fusillade", "Artillery fire"]
       vehicle: ["Vehicle", "Car", "Motor vehicle (road)", "Bicycle", "Skidding", "Tire squeal",
                 "Car alarm", "Vehicle horn, car horn, honking", "Traffic noise, roadway noise", "Car passing by"]
       glass:   ["Glass", "Shatter", "Breaking", "Chink, clink", "Crack"]
@@ -3850,3 +3875,25 @@ composite_events:
       debris:  ["Rattle", "Clatter", "Coin (dropping)", "Dishes, pots, and pans", "Cutlery, silverware",
                 "Keys jangling", "Scissors", "Mechanisms", "Gears", "Ratchet, pawl", "Crumpling, crinkling",
                 "Jingle, tinkle", "Tools"]
+
+  # 029 근거(2026-10-23 실녹음: 총성 크게 144초·먼 거리 137초, 폭죽·문·타자기 녹음):
+  # 순간음 검출기(internal/impulse)가 총성 26개를 강하게 잡고 폭죽·문·타자기·사고·경보에서는 0개(유리창 2개).
+  # 총 라벨만으로는 조각이 폭발·폭죽으로 흩어져 이름이 바뀌므로, 총 라벨 또는 순간음을 필수로 하고
+  # 폭발류 조각·순간음을 함께 묶는다. 폭죽 효과음은 총 라벨·강한 순간음이 없어 성립하지 않는다.
+  - name: gunfire_event
+    label: "__gunfire_event__"
+    window_seconds: 3.84
+    min_score: 0.15
+    min_components: 2
+    required_any: [gun, impulse]
+    exclude_any: [glass]  # 유리 깨짐도 날카롭고 고음인 충격음(순간음 0.64)이라 glass_2 클립이 총성으로 잡혔다 → 강한 유리 라벨이면 총성 아님
+    component_min_score:
+      impulse: 0.5
+      gun: 0.30     # 문 쾅·노크·폭죽 장면에 YAMNet이 Gunshot을 0.15~0.3으로 약하게 붙여 오판 → 0.3↑만 인정
+      glass: 0.60   # 총성 녹음에도 유리 라벨이 0.3↑로 몇 프레임 나온다 → 유리 깨짐 수준(0.7~0.8)만 제외 근거
+    components:
+      glass:   ["Glass", "Shatter", "Chink, clink"]
+      gun:     ["Gunshot, gunfire", "Machine gun", "Fusillade", "Cap gun", "Artillery fire"]
+      blast:   ["Explosion", "Burst, pop", "Boom", "Fireworks", "Firecracker", "Crack", "Crackle", "Bang"]
+      impulse: ["__gun_impulse__"]
+

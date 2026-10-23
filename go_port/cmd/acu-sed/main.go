@@ -37,6 +37,7 @@ import (
 	"github.com/acuris/pytogo/internal/composite"
 	"github.com/acuris/pytogo/internal/config"
 	"github.com/acuris/pytogo/internal/detect"
+	"github.com/acuris/pytogo/internal/impulse"
 	"github.com/acuris/pytogo/internal/msg"
 	"github.com/acuris/pytogo/internal/segment"
 	"github.com/acuris/pytogo/internal/siren"
@@ -60,6 +61,7 @@ type options struct {
 	classMap        string
 	screamHead      string
 	sirenDSP        bool
+	gunImpulse      bool
 	composite       bool
 	cfgPath         string
 	numSamples      int
@@ -103,6 +105,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.classMap, "class-map", "", "class map CSV path (backend=onnx)")
 	fs.StringVar(&o.screamHead, "scream-head", "", "scream head ONNX path (backend=onnx; YAMNet emb→head→__scream_head__ 합성 스코어 가산. 미지정=off, GD-076)")
 	fs.BoolVar(&o.composite, "composite", false, "add composite-event scores from the composite_events section of --config (e.g. __vehicle_crash__, 027)")
+	fs.BoolVar(&o.gunImpulse, "gun-impulse", false, "add the gunshot-like impulse detector score __gun_impulse__ (internal/impulse, 029; CGO-free)")
 	fs.BoolVar(&o.sirenDSP, "siren-dsp", false, "add the pitch-pattern siren detector score __siren_dsp__ (internal/siren, 027; CGO-free)")
 	fs.StringVar(&o.cfgPath, "config", "", "event_detection.yaml path (empty = default, no categories)")
 	fs.IntVar(&o.numSamples, "expected-num-samples", 15360, "ONNX fixed input length (backend=onnx)")
@@ -157,6 +160,12 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	if o.sirenDSP {
 		hop := int(settings.SedHopSeconds*float64(settings.AudioSampleRateHz) + 0.5)
 		model = siren.WrapModel(model, siren.DefaultConfig(), hop)
+	}
+	// --gun-impulse: 날카로운 충격음(총성 모양) 점수를 __gun_impulse__로 더한다(029). composite보다 안쪽에 감싸야
+	// 복합 사건(총성)이 이 점수를 성분으로 본다.
+	if o.gunImpulse {
+		hop := int(settings.SedHopSeconds*float64(settings.AudioSampleRateHz) + 0.5)
+		model = impulse.WrapModel(model, impulse.Config{}, hop)
 	}
 	// --composite: 설정의 composite_events(예: 차량 사고)를 4초 창에서 묶어 합성 점수로 더한다(027).
 	if o.composite {
@@ -393,31 +402,10 @@ func webDeviceName(name string) string {
 	return "SIREN"
 }
 
-// webMeta는 머리글 둘째 줄(무엇으로 듣고 있는지)이다.
+// webMeta는 머리글 둘째 줄이다. 데모(2026-10-26 월)용으로 켜진 기능 나열 없이 고정 문구만 보인다(사용자 요청).
 func webMeta(o options) string {
-	model := "dummy 모델"
-	switch o.backend {
-	case "onnx", "logmel-onnx":
-		model = "AcuSed"
-		if o.screamHead != "" {
-			model += " + 비명 AI"
-		}
-	}
-	if o.sirenDSP {
-		model += " + 사이렌 패턴"
-	}
-	if o.composite {
-		model += " + 복합 사건"
-	}
-	input := "마이크"
-	if o.source == "file" {
-		input = "파일 재생"
-	}
-	meta := "On-device 분석 · " + model + " · " + input
-	if o.enableAsr {
-		meta += " · 음성 키워드"
-	}
-	return meta
+	_ = o
+	return "On-device 분석 · AcuSed"
 }
 
 // webURLs는 콘솔에 띄울 접속 주소다. ":8080"처럼 모든 인터페이스면 이 기기의 IPv4 주소마다 하나씩.

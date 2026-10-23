@@ -353,7 +353,7 @@ body::before {
       <div class="brand-divider" aria-hidden="true"></div>
       <div class="device">
         <span class="device-name" id="device-name">CCTV-01 · 거실</span>
-        <span class="device-meta" id="device-meta">On-device 분석 · 마이크 1ch</span>
+        <span class="device-meta" id="device-meta">On-device 분석 · AcuSed</span>
       </div>
     </div>
     <div class="top-right">
@@ -479,7 +479,7 @@ body::before {
     <div class="spec">
       <span>입력 <b>16 kHz mono</b></span>
       <span>분석 창 <b>0.96 s / 0.48 s</b></span>
-      <span>모델 <b>AcuSed + 비명 AI</b></span>
+      <span>모델 <b>AcuSed</b></span>
       <span>스트림 시각 <b id="stream-ts">0.00 s</b></span>
     </div>
     <span id="footer-note">분석은 모두 기기 안에서 수행됩니다</span>
@@ -505,19 +505,23 @@ body::before {
     nature_weather: "날씨", vehicle_transport: "차량", door_indoor: "문·실내", telephone: "전화",
     mechanism_tools: "기계·공구", liquid: "물소리", general_physical: "일반 소리",
     acoustic_environment: "음향 환경", siren: "사이렌", alarm: "경보음", loud_unknown: "미확인 큰 소리",
-    vehicle_crash: "차량 사고"
+    vehicle_crash: "차량 사고", gunfire_event: "총성"
   };
   const LAMP_GROUPS = [
     ["사람", ["human_scream_shout", "human_crying_wailing", "human_pain_groan", "children_emergency", "human_respiratory", "human_speech"]],
-    ["사물·환경", ["vehicle_crash", "glass_break_hard", "physical_impact", "explosion", "siren", "alarm"]]
+    ["사물·환경", ["vehicle_crash", "gunshot", "glass_break_hard", "explosion", "siren", "alarm"]]
   ];
   const HAZARD_CATS = new Set(["gunshot", "explosion", "glass_break_hard", "physical_impact", "human_scream_shout",
-    "human_crying_wailing", "human_pain_groan", "human_respiratory", "children_emergency", "siren", "alarm", "loud_unknown", "vehicle_crash"]);
+    "human_crying_wailing", "human_pain_groan", "human_respiratory", "children_emergency", "siren", "alarm", "loud_unknown", "vehicle_crash", "gunfire_event"]);
+  // 램프 하나가 여러 카테고리를 함께 보여 줄 때(총성 = YAMNet 총성 + 총성 복합 사건)
+  const LAMP_ALIAS = { gunshot: ["gunshot", "gunfire_event"] };
+  // 합성 점수 라벨: 기준 미만(모이는 중·약한 증거)은 막대에서 숨긴다 — 0.2짜리 "차량 사고" 막대가 오해를 부른다
+  const SYNTH_MIN = { "__vehicle_crash__": 0.5, "__gunfire_event__": 0.5, "__siren_dsp__": 0.28, "__gun_impulse__": 0.5 };
   const LABEL_INFO = {
     "Silence": ["정적", null], "Speech": ["말소리", "human_speech"], "Conversation": ["대화", "human_speech"],
     "Narration, monologue": ["혼잣말", "human_speech"], "Whispering": ["속삭임", "human_speech"],
     "Screaming": ["비명", "human_scream_shout"], "Shout": ["고함", "human_scream_shout"], "Yell": ["외침", "human_scream_shout"],
-    "__scream_head__": ["비명", "human_scream_shout"], "__siren_dsp__": ["사이렌", "siren"], "__vehicle_crash__": ["차량 사고", "vehicle_crash"], "Groan": ["신음", "human_pain_groan"], "Grunt": ["끙 소리", "human_pain_groan"],
+    "__scream_head__": ["비명", "human_scream_shout"], "__siren_dsp__": ["사이렌", "siren"], "__vehicle_crash__": ["차량 사고", "vehicle_crash"], "__gunfire_event__": ["총성", "gunfire_event"], "__gun_impulse__": ["총성 충격음", "gunshot"], "Groan": ["신음", "human_pain_groan"], "Grunt": ["끙 소리", "human_pain_groan"],
     "Sigh": ["한숨", "human_pain_groan"], "Crying, sobbing": ["울음", "human_crying_wailing"], "Wail, moan": ["통곡", "human_crying_wailing"],
     "Glass": ["유리", "glass_break_hard"], "Shatter": ["깨지는 소리", "glass_break_hard"], "Breaking": ["부서짐", "glass_break_hard"],
     "Smash, crash": ["와장창", "glass_break_hard"], "Bang": ["쾅", "physical_impact"], "Thump, thud": ["쿵", "physical_impact"],
@@ -600,7 +604,8 @@ body::before {
   })();
   function catState(cat) {
     let best = "IDLE";
-    for (const v of S.labelStates.values()) if (v.cat === cat && STATE_RANK[v.state] > STATE_RANK[best]) best = v.state;
+    const cats = LAMP_ALIAS[cat] || [cat];
+    for (const v of S.labelStates.values()) if (cats.includes(v.cat) && STATE_RANK[v.state] > STATE_RANK[best]) best = v.state;
     return best;
   }
   function renderLamps() {
@@ -660,7 +665,7 @@ body::before {
   }
   function renderBars(all) {
     // 조용할 때 YAMNet은 0.00 근처 값을 알파벳 순으로 채운다 → 의미 있는 것(0.01 이상)만 보인다.
-    const top = (all || []).filter((x) => x[1] >= 0.01);
+    const top = (all || []).filter((x) => x[1] >= (SYNTH_MIN[x[0]] ?? 0.01));
     if (top.length === 0 && all && all.length) top.push(all[0]);
     for (let i = 0; i < 8; i++) {
       const row = barRows[i];
@@ -671,14 +676,14 @@ body::before {
       const v = Math.max(0, Math.min(1, raw));
       const cat = labelCat(label);
       const isHead = label === "__scream_head__";
-      const isSirenDsp = label === "__siren_dsp__" || label === "__vehicle_crash__";
+      const isSirenDsp = label in SYNTH_MIN;
       row.classList.toggle("hazard", !!(cat && HAZARD_CATS.has(cat)));
       const lab = row.querySelector(".bar-label");
       lab.innerHTML = `<span class="txt"></span>${isHead ? '<span class="tag">AI</span>' : isSirenDsp ? '<span class="tag">패턴</span>' : ""}`;
       lab.querySelector(".txt").textContent = labelKr(label);
       row.querySelector(".bar-fill").style.width = (v * 100).toFixed(1) + "%";
       row.querySelector(".bar-val").textContent = v.toFixed(2);
-      row.dataset.tip = `${isHead ? "비명 전용 AI 모델" : isSirenDsp ? (label === "__vehicle_crash__" ? "차량·유리·충돌·파편 소리 묶음(4초)" : "사이렌 음높이 패턴 검출") : label}${cat ? " · " + (CAT_KR[cat] || cat) : ""} · ${v.toFixed(3)}`;
+      row.dataset.tip = `${isHead ? "비명 전용 AI 모델" : isSirenDsp ? ({ "__vehicle_crash__": "차량·유리·충돌·파편 소리 묶음(4초)", "__gunfire_event__": "총 소리·충격음·폭발류 묶음(4초)", "__gun_impulse__": "날카로운 충격음(1ms 상승·고음) 검출", "__siren_dsp__": "사이렌 음높이 패턴 검출" })[label] : label}${cat ? " · " + (CAT_KR[cat] || cat) : ""} · ${v.toFixed(3)}`;
     }
   }
 
@@ -856,7 +861,7 @@ body::before {
         const hazard = HAZARD_CATS.has(m.category);
         const speechStart = m.category === "human_speech" && m.new_state === "ONSET";
         if ((hazard && (m.new_state === "ONSET" || m.new_state === "ACTIVE")) || speechStart) {
-          const name = m.label === "__scream_head__" ? "비명 (AI 모델)" : m.label === "__siren_dsp__" ? "사이렌 (음높이 패턴)" : m.label === "__vehicle_crash__" ? "차량·유리·파편 소리 묶음" : labelKr(m.label);
+          const name = m.label === "__scream_head__" ? "비명 (AI 모델)" : m.label === "__siren_dsp__" ? "사이렌 (음높이 패턴)" : m.label === "__vehicle_crash__" ? "차량·유리·파편 소리 묶음" : m.label === "__gunfire_event__" ? "총 소리·충격음 묶음" : labelKr(m.label);
           addFeed({ ts: m.stream_ts, icon: "#i-wave",
             html: `${esc(CAT_KR[m.category] || m.category)} ${m.new_state === "ACTIVE" ? "지속 확인" : "감지"}<small>${esc(name)}</small>`,
             tag: `${m.prev_state}→${m.new_state}` });
