@@ -84,7 +84,7 @@ parity 기준(GD-009): 상태전이 시퀀스·프레임 **정확 일치** + 수
 
 ## 다음 할 일 / 유예 (착수 전 사용자 확인)
 
-- **★지금 다음 (1) Ambarella CCTV 데모 — 보드 기동 완료(028)★** — `ssh Ambarella`(192.168.0.100, root, 키 인증) → `cd /mnt/data/siren && ./run.sh`(BG=1·NAME=·DMIC=·GAIN=), 모니터 `http://192.168.0.100:8080`. 업데이트 절차·보드 사양·오디오 조치는 [history/028](history/028_ambarella_board_bringup.md). 남은 것: **부팅 자동 시작(systemd) 여부 결정**, 장시간 안정성, 보드 마이크로 감지 품질 확인, 데모 거리에 맞춘 DMIC(근거리 180), 음량 하한 보드 조정(−48dB 후보). NPU(CVflow)는 다음 문제.
+- **★지금 다음 (1) Ambarella CCTV 데모 — 보드 기동 완료(028)★** — `ssh cpro`(**192.168.100.188**, root, 키 인증 — 2026-10-23 이름·IP 변경, 옛 `Ambarella`/192.168.0.100) → `cd /mnt/data/siren && ./run.sh`(BG=1·NAME=·DMIC=·GAIN=), 모니터 `http://192.168.100.188:8080`. 재부팅해도 설치·DMIC 189 유지, 엔진은 자동 시작 아님. 업데이트 절차·보드 사양·오디오 조치는 [history/028](history/028_ambarella_board_bringup.md). 남은 것: **부팅 자동 시작(systemd) 여부 결정**, 장시간 안정성, 보드 마이크로 감지 품질 확인, 데모 거리에 맞춘 DMIC(근거리 180), 음량 하한 보드 조정(−48dB 후보). NPU(CVflow)는 다음 문제.
 - **★지금 다음 (1-b) 027 후속★** — **음악 녹음으로 사이렌·사고 오탐 측정**(가장 큰 빈칸) → 사고 충격 에너지 조건 → 데이터 쌓이면 학습형과 비교. 상세 [history/027](history/027_siren_crash_detectors.md).
 - **★지금 다음 (2) Scream 헤드, 025 이후★** — 순서대로:
   1. **positive 확충(선결)** — 도메인 통제된 비명(연속·다양한 마이크·**YAMNet이 놓치는 비명** 포함)으로 and_gate recall 재확인. and_gate의 미탐 리스크(YAMNet 비명 민감도 종속) 정량화. 현 표본은 POS 5(짧은 크롭)·NEG 3(30초)으로 비대칭이고 `sample_4`는 로컬에서 삭제됨.
