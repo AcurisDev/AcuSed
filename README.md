@@ -44,7 +44,7 @@ PyToGo/
 ## 빠른 시작
 
 ```bash
-# Go 빌드/검증 (개발 1.26.x, go.mod 지시어 1.23)
+# Go 빌드/검증 (개발 1.26.x, go.mod 지시어 1.25.0)
 cd go_port && go build ./... && go vet ./... && go test ./...
 
 # 크로스 컴파일 (타깃 Linux)
