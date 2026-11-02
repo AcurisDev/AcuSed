@@ -1,13 +1,30 @@
 {
   "permissions": {
-    "deny": [
-      "Edit(./Python/src/**)",
-      "Write(./Python/src/**)"
-    ],
     "allow": [
       "Bash(go build ./...)",
       "Bash(go test ./...)",
-      "Bash(go vet ./...)"
+      "Bash(go vet ./...)",
+      "Bash(python3 -)",
+      "Bash(CFG_IN=../Python/src/configs/event_detection.yaml CFG_OUT=/tmp/cfg_go.json go test -run TestZZProbeConfigDump -v ./internal/detect/)",
+      "Bash(CFG_IN=/Users/steve/Projects/Acuris/SED/PyToGo/Python/src/configs/event_detection.yaml CFG_OUT=/tmp/cfg_go.json go test -run TestZZProbeConfigDump -v ./internal/detect/)",
+      "Bash(conda run -n py310 python -c ' *)",
+      "Bash(cd /Users/steve/Projects/Acuris/SED/PyToGo/go_port *)",
+      "Read(//Users/steve/Projects/Acuris/SED/Python/src/configs/**)",
+      "Bash(mkdir -p go_port/configs)",
+      "Bash(cp Python/src/configs/event_detection.yaml go_port/configs/event_detection.yaml)",
+      "Bash(mv internal/audio/zz_probe_resample_test.go internal/audio/resample_probe_test.go)",
+      "Bash(mv internal/detect/zz_probe_cfg_test.go internal/detect/config_probe_test.go)",
+      "Bash(sed -i '' 's/TestZZProbeResample/TestResampleProbe/; s/^\\\\/\\\\/ 임시 진단용\\(커밋하지 않음\\): /\\\\/\\\\/ 진단 프로브\\(env 없으면 skip\\): /' internal/audio/resample_probe_test.go)",
+      "Bash(sed -i '' 's/TestZZProbeConfigDump/TestConfigDumpProbe/; s/^\\\\/\\\\/ 임시 진단용\\(커밋하지 않음\\): /\\\\/\\\\/ 진단 프로브\\(env 없으면 skip\\): /' internal/detect/config_probe_test.go)",
+      "Bash(ASR_LATENCY=1 ORT_DYLIB_PATH=__TRACKED_VAR__ CGO_ENABLED=1 go test -tags onnx -run TestAsrLatencyProbe -v ./internal/asr/)",
+      "Bash(gofmt -w internal/app/ cmd/ internal/asr/)",
+      "Bash(ORT_DYLIB_PATH=__TRACKED_VAR__ ./bin/acu-sed-onnx --source file --wav /tmp/speech_16k.wav --backend onnx --model ../Python/src/models/model_fixed_b1_15360.onnx --class-map ../Python/src/models/yamnet_class_map.csv --config configs/event_detection.yaml --expected-num-samples 15360 --force-batch-dim --ring-buffer-seconds 13 --max-windows 40 --enable-asr --asr-backend onnx --asr-model ../Python/src/models/iitp_model.onnx --asr-labels ../Python/src/models/iitp_model.labels.json --log-events)",
+      "Bash(ORT_DYLIB_PATH=__TRACKED_VAR__ ./bin/acu-sed-onnx --source file --wav /tmp/speech_16k.wav --backend onnx --model ../Python/src/models/model_fixed_b1_15360.onnx --class-map ../Python/src/models/yamnet_class_map.csv --config configs/event_detection.yaml --expected-num-samples 15360 --force-batch-dim --ring-buffer-seconds 13 --max-windows 40 --enable-asr --asr-backend dummy --log-events --log-verbose)",
+      "Bash(./bin/acu-sed-onnx --source file --wav ../test_16k_smoke.wav --backend dummy --max-windows 6 --ring-buffer-seconds 8)"
+    ],
+    "deny": [
+      "Edit(./Python/src/**)",
+      "Write(./Python/src/**)"
     ]
   }
 }
