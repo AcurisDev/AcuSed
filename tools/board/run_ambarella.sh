@@ -20,6 +20,15 @@
 #   ./run.sh open-port    방화벽에 웹 포트 ACCEPT 규칙만 넣는다(start·fg는 자동으로 한다)
 # 시험용 환경변수(데모에는 쓰지 않는다 — 기본값이 데모 설정):
 #   NORM=0 정규화 끄기 · RATE=16000 캡처 속도 · GAIN=1.5 소프트웨어 게인 · PORT=8090 · NAME="CCTV-01 · 회의실"
+#   SRC=ipnc|alsa 입력 강제(기본 자동)
+#
+# 입력 자동 선택(history 034):
+# - CCTV 제품 보드(카메라 앱 ipnc가 돈다): ipnc가 마이크(hw:0,2)를 독점하고 스피커와 snd_pcm_link로 묶어
+#   ALSA로는 같이 열 수 없다(dsnoop도 link 미지원으로 실패). 대신 ipnc의 플러그인 오디오 포트
+#   (/tmp/plugin/port.conf AUDIO=60001)에서 G.711 µ-law 8kHz를 받는다 → --source ipnc.
+#   믹서(DMIC Gain)는 카메라 웹 설정(Audio Volume)이 정하므로 건드리지 않는다. /etc/asound.conf 확인도 없다.
+#   카메라 웹 설정 Audio encode는 Codec=G.711 ulaw · 8,000Hz여야 한다(AAC면 엔진이 거부).
+# - 개발보드(ipnc 없음): 지금까지처럼 ALSA dmic_gain 48kHz + DMIC 210 고정.
 #
 # 웹 포트 8090: CCTV 제품 보드에선 8080을 카메라 분석 앱(vca_core_app)이 쓴다(2026-11-04 확인).
 # 방화벽: 제품 보드의 iptables 규칙은 메모리에만 있어 재부팅하면 사라진다(루트 읽기 전용) → 시작할 때마다
@@ -45,6 +54,11 @@ LOG=/tmp/siren.log
 PIDFILE=/tmp/siren.pid
 
 engine_pids() { pgrep -f '^\./acu-sed' ; }
+
+if [ -z "${SRC:-}" ]; then
+  if pidof ipnc >/dev/null 2>&1; then SRC=ipnc; else SRC=alsa; fi
+fi
+ipnc_addr() { p=$(sed -n 's/^AUDIO=//p' /tmp/plugin/port.conf 2>/dev/null); echo "127.0.0.1:${p:-60001}"; }
 
 board_ip() { ip -4 -o addr show scope global 2>/dev/null | sed -n 's/.* inet \([0-9.]*\)\/.*/\1/p' | head -1; }
 
@@ -141,7 +155,7 @@ check_files() {
     models/yamnet_class_map.csv models/scream_head_v1.onnx models/iitp_model.onnx models/iitp_model.labels.json; do
     [ -e "$f" ] || { echo "error: 파일 없음 — $f"; ok=0; }
   done
-  if ! has_dmic_pcm; then
+  if [ "$SRC" = alsa ] && ! has_dmic_pcm; then
     echo "error: /etc/asound.conf에 dmic_gain이 없음 — 마이크 게인이 빠져 소리가 아주 작게 들어간다. 먼저: ./run.sh setup-audio"
     ok=0
   fi
@@ -150,8 +164,11 @@ check_files() {
 
 print_settings() {
   if [ "${NORM:-1}" = "0" ]; then n="꺼짐(NORM=0)"; else n="켜짐"; fi
-  echo "설정: 정규화 $n · 캡처 ${RATE:-48000}Hz · 소프트웨어 게인 ${GAIN:-1.0} · 사이렌/총성 검출기·복합 사건 켜짐"
+  if [ "$SRC" = ipnc ]; then i="ipnc $(ipnc_addr) (G.711 µ-law 8kHz, 믹서는 카메라 설정 그대로)"; else i="ALSA ${RATE:-48000}Hz"; fi
+  echo "설정: 입력 $i · 정규화 $n · 소프트웨어 게인 ${GAIN:-1.0} · 사이렌/총성 검출기·복합 사건 켜짐"
 }
+
+prepare_audio() { [ "$SRC" = alsa ] && set_mixer; return 0; }
 
 wait_ready() {
   # 웹 모니터가 응답하면 준비 완료. 모델 로딩 포함 보통 수 초.
@@ -170,7 +187,13 @@ wait_ready() {
 # 엔진 명령줄(start·fg 공통). 모드를 먼저 저장하고 위치 인자를 엔진 인자로 쓴다.
 MODE="${1:-start}"
 NORM_FLAG="--normalize"; [ "${NORM:-1}" = "0" ] && NORM_FLAG=""
-set -- ./acu-sed --source live --capture-backend alsa --capture-rate "${RATE:-48000}" --capture-channels 2 \
+if [ "$SRC" = ipnc ]; then
+  SRC_ARGS="--source ipnc --ipnc-addr $(ipnc_addr)"
+else
+  SRC_ARGS="--source live --capture-backend alsa --capture-rate ${RATE:-48000} --capture-channels 2"
+fi
+# shellcheck disable=SC2086 — SRC_ARGS는 공백 없는 단어들이라 일부러 나눈다.
+set -- ./acu-sed $SRC_ARGS \
   --mic-gain "${GAIN:-1.0}" \
   --backend onnx --model models/model_fixed_b1_15360.onnx --class-map models/yamnet_class_map.csv \
   --config configs/event_detection.yaml --expected-num-samples 15360 --force-batch-dim --aggregation max \
@@ -185,7 +208,7 @@ case "$MODE" in
     stop_engine
     check_port || exit 1
     open_port
-    set_mixer
+    prepare_audio
     print_settings
     # setsid + nohup: 터미널(ssh·USB 시리얼)을 닫아도 SIGHUP으로 죽지 않는다.
     setsid nohup "$@" \
@@ -208,7 +231,7 @@ case "$MODE" in
     cmd=$(tr '\0' ' ' < /proc/$(echo $pids | cut -d' ' -f1)/cmdline)
     case "$cmd" in *--normalize*) n="켜짐" ;; *) n="꺼짐" ;; esac
     echo "ORT $ORT_DYLIB_PATH"
-    echo "정규화 $n · $(echo "$cmd" | grep -o -- '--capture-rate [0-9]*') · DMIC Gain $(amixer -c 0 cget name='DMIC Gain' 2>/dev/null | sed -n 's/.*: values=//p')"
+    echo "정규화 $n · $(echo "$cmd" | grep -o -E -- '--source [a-z]+|--capture-rate [0-9]+' | tr '\n' ' ')· DMIC Gain $(amixer -c 0 cget name='DMIC Gain' 2>/dev/null | sed -n 's/.*: values=//p')"
     ;;
   log)
     tail -f "$LOG"
@@ -218,7 +241,7 @@ case "$MODE" in
     stop_engine
     check_port || exit 1
     open_port
-    set_mixer
+    prepare_audio
     print_settings
     exec "$@"
     ;;
