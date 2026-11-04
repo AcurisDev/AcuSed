@@ -47,6 +47,8 @@
 #   2026-10-23 사용자 요청으로 200, 보드 실측 후 210: 조용할 때 약 -46dBFS. 스피커 총성은 피크 -10dB 근처에서 잡힘
 #   — 게인은 잡음도 같이 키우므로(255에서 바닥 -31dB·잡음을 "차량"으로 오인) 더 키우지 말고 스피커를 가깝게/크게.
 cd "$(dirname "$0")" || exit 1
+# ssh로 들어오면 PATH에 /sbin·/usr/sbin이 빠져 있다(CCTV 제품 보드) → ip·iptables·alsactl을 못 찾는다.
+PATH="$PATH:/sbin:/usr/sbin"; export PATH
 
 DMIC_GAIN=210
 PORT="${PORT:-8090}"
