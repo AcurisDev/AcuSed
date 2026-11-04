@@ -52,3 +52,6 @@ go_port/testdata/eval/clips/
 
 # Claude Code (개인 설정만 제외, 공유 settings.json은 커밋)
 .claude/settings.local.json
+
+# Ambarella 보드 설치본 보관(바이너리·모델·ORT .so, 약 55MB) — 미추적
+/ambarella/

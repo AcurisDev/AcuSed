@@ -2,9 +2,12 @@
 # Ambarella CV72 보드에서 SIREN 엔진 + 웹 모니터 실행 (028 보드 실측 기준 설정).
 # 설치 위치: /mnt/data/siren (루트 파티션은 여유 22MB뿐이라 쓰지 않는다)
 #   acu-sed (go_port/bin/acu-sed-linux-arm64-full 복사본) · models/ · configs/event_detection.yaml
-# ORT: 예전 Python 가상환경의 onnxruntime 1.25.1 라이브러리를 그대로 쓴다(엔진은 API 22 요청 → 하위호환).
+#   lib/libonnxruntime.so.1.25.1 · etc/asound.conf (설치 묶음 — tools/board/make_ambarella_bundle.sh)
+# ORT: 묶음의 lib/ 것을 쓴다. 없으면 개발보드의 Python 가상환경 것(onnxruntime 1.25.1)을 쓴다.
+#   엔진(onnxruntime_go v1.22)은 C API 22를 요청 → 1.25가 하위호환으로 제공. 필요 glibc 2.27·libstdc++.
 # 오디오: PulseAudio가 돌고 있어 자동 백엔드면 /etc/asound.conf의 dmic_gain softvol을 건너뛴다
 #   → --capture-backend alsa (기본 장치 = dmic_gain). DMIC는 2채널 고정(L=R 동일).
+#   dmic_gain은 CPRO SW팀이 준 /etc/asound.conf에 정의돼 있다. 새 보드엔 없을 수 있다 → ./run.sh setup-audio
 #
 # 사용(데모는 ./run.sh 하나면 된다 — 기존 엔진 정리 → 믹서 고정 → 백그라운드 시작 → 웹 응답 확인 → 주소 출력):
 #   ./run.sh          시작(= start, web). 터미널을 닫아도 엔진은 계속 돈다. 로그 /tmp/siren.log
@@ -12,6 +15,8 @@
 #   ./run.sh status   실행 여부·설정·주소
 #   ./run.sh log      로그 따라 보기(Ctrl-C는 로그 보기만 끝낸다)
 #   ./run.sh fg       포그라운드 실행(Ctrl-C로 graceful 종료) — 디버깅용
+#   ./run.sh setup-audio  새 보드 첫 설치 때 한 번: 묶음의 etc/asound.conf를 /etc에 설치(기존 파일은 백업)
+#                         → DMIC Gain 컨트롤 생성·210 설정 → alsactl store(재부팅 후 복원)
 # 시험용 환경변수(데모에는 쓰지 않는다 — 기본값이 데모 설정):
 #   NORM=0 정규화 끄기 · RATE=16000 캡처 속도 · GAIN=1.5 소프트웨어 게인 · PORT=8080 · NAME="CCTV-01 · 회의실"
 #
@@ -68,13 +73,41 @@ set_mixer() {
   fi
 }
 
+VENV_ORT=/mnt/data/venvs/acu_sed/lib64/python3.12/site-packages/onnxruntime/capi/libonnxruntime.so.1.25.1
+if [ -z "${ORT_DYLIB_PATH:-}" ]; then
+  if [ -e "$PWD/lib/libonnxruntime.so.1.25.1" ]; then ORT_DYLIB_PATH="$PWD/lib/libonnxruntime.so.1.25.1"; else ORT_DYLIB_PATH="$VENV_ORT"; fi
+fi
+export ORT_DYLIB_PATH
+
+has_dmic_pcm() { grep -q '^pcm\.dmic_gain' /etc/asound.conf 2>/dev/null; }
+
+setup_audio() {
+  [ -f etc/asound.conf ] || { echo "error: 묶음에 etc/asound.conf가 없음"; return 1; }
+  if cmp -s etc/asound.conf /etc/asound.conf; then
+    echo "/etc/asound.conf: 이미 같은 내용"
+  else
+    if [ -e /etc/asound.conf ]; then
+      bak="/etc/asound.conf.bak.$(date +%Y%m%d%H%M%S)"
+      cp /etc/asound.conf "$bak" || { echo "error: 기존 파일 백업 실패"; return 1; }
+      echo "기존 /etc/asound.conf → $bak"
+    fi
+    cp etc/asound.conf /etc/asound.conf || { echo "error: /etc/asound.conf 쓰기 실패(읽기 전용 파일시스템?)"; return 1; }
+    echo "/etc/asound.conf 설치"
+  fi
+  set_mixer
+  alsactl store 2>/dev/null && echo "alsactl store: 재부팅 후 DMIC Gain 복원" || echo "warn: alsactl store 실패(실행할 때마다 run.sh가 다시 설정하므로 동작에는 지장 없음)"
+}
+
 check_files() {
-  export ORT_DYLIB_PATH="${ORT_DYLIB_PATH:-/mnt/data/venvs/acu_sed/lib64/python3.12/site-packages/onnxruntime/capi/libonnxruntime.so.1.25.1}"
   ok=1
   for f in ./acu-sed "$ORT_DYLIB_PATH" configs/event_detection.yaml models/model_fixed_b1_15360.onnx \
     models/yamnet_class_map.csv models/scream_head_v1.onnx models/iitp_model.onnx models/iitp_model.labels.json; do
     [ -e "$f" ] || { echo "error: 파일 없음 — $f"; ok=0; }
   done
+  if ! has_dmic_pcm; then
+    echo "error: /etc/asound.conf에 dmic_gain이 없음 — 마이크 게인이 빠져 소리가 아주 작게 들어간다. 먼저: ./run.sh setup-audio"
+    ok=0
+  fi
   [ $ok = 1 ]
 }
 
@@ -135,6 +168,7 @@ case "$MODE" in
     echo "엔진 실행 중(pid $(echo $pids)) — 모니터: http://$(board_ip):$PORT/"
     cmd=$(tr '\0' ' ' < /proc/$(echo $pids | cut -d' ' -f1)/cmdline)
     case "$cmd" in *--normalize*) n="켜짐" ;; *) n="꺼짐" ;; esac
+    echo "ORT $ORT_DYLIB_PATH"
     echo "정규화 $n · $(echo "$cmd" | grep -o -- '--capture-rate [0-9]*') · DMIC Gain $(amixer -c 0 cget name='DMIC Gain' 2>/dev/null | sed -n 's/.*: values=//p')"
     ;;
   log)
@@ -147,7 +181,10 @@ case "$MODE" in
     print_settings
     exec "$@"
     ;;
+  setup-audio)
+    setup_audio || exit 1
+    ;;
   *)
-    echo "사용: ./run.sh [start|stop|status|log|fg]"; exit 2
+    echo "사용: ./run.sh [start|stop|status|log|fg|setup-audio]"; exit 2
     ;;
 esac
