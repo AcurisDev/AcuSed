@@ -56,6 +56,7 @@ type options struct {
 	captureDtype    string
 	captureBackend  string
 	micGain         float64
+	ipncAddr        string
 	captureDump     string
 	backend         string
 	modelPath       string
@@ -93,7 +94,8 @@ var errNoWav = errors.New("-wav is required for source=file")
 func parseFlags(args []string) (options, error) {
 	fs := flag.NewFlagSet("acu-sed", flag.ContinueOnError)
 	var o options
-	fs.StringVar(&o.source, "source", "live", "input source: live (mic capture, needs -tags live) | file (WAV replay)")
+	fs.StringVar(&o.source, "source", "live", "input source: live (mic capture, needs -tags live) | file (WAV replay) | ipnc (CCTV camera app plugin audio, G.711 µ-law 8k over TCP)")
+	fs.StringVar(&o.ipncAddr, "ipnc-addr", audio.IpncDefaultAddr, "ipnc plugin audio address (source=ipnc; /tmp/plugin/port.conf AUDIO)")
 	fs.StringVar(&o.wav, "wav", "", "input WAV file (16kHz mono/stereo, PCM16 or float32) — source=file")
 	fs.StringVar(&o.device, "device", "", "capture device id/name (source=live; empty=default)")
 	fs.StringVar(&o.captureDump, "capture-dump", "", "write the exact 16k mono audio the engine receives to this WAV path (diagnostics; GD-074)")
@@ -251,7 +253,8 @@ func run(ctx context.Context, o options) (app.Result, error) {
 	}
 
 	var src audio.Source
-	if o.source == "file" {
+	switch o.source {
+	case "file":
 		if o.wav == "" {
 			return app.Result{}, errNoWav
 		}
@@ -259,7 +262,11 @@ func run(ctx context.Context, o options) (app.Result, error) {
 		if err != nil {
 			return app.Result{}, err
 		}
-	} else {
+	case "ipnc":
+		// CCTV 제품 보드: 카메라 앱이 마이크를 독점 → 플러그인 오디오 포트에서 받는다(history 034).
+		src = audio.NewIpncSource(audio.IpncConfig{Addr: o.ipncAddr, Gain: o.micGain})
+		log.Printf("acu-sed: ipnc capture addr=%s gain=%.2f (G.711 µ-law 8k → 16k mono)", o.ipncAddr, o.micGain)
+	default:
 		src, err = app.NewLiveSource(app.CaptureSpec{
 			Device: o.device, CaptureRateHz: o.captureRate, Channels: o.captureChannels,
 			Dtype: o.captureDtype, BlockSize: o.blockSize, Backend: o.captureBackend, Gain: o.micGain,
