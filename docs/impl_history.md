@@ -36,7 +36,7 @@
 | 튜닝·회귀 하네스(P1) | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution) + 12클립 실측 기준선 — **P6 흡수, P5 착수 권고 근거 확보** | ✅ | 2026-07-20 |
 | 상관 카테고리 그룹(P5) | `detect` `aggregate_groups`(mode max+secondary_weight / residual_max) — 비명 클립 aggregate **6.1~9.4→3.5~5.6** 마진 정상화, EMERGENCY 유지. 골든 12종 불변 | ✅ | 2026-07-20 |
 | CCTV 보드 설치 묶음(033) | 개발보드 설치본·ORT·사운드 설정 보관(`ambarella/`, 미추적) + `run.sh`가 묶음 `lib/`의 ORT 사용·`dmic_gain` 없으면 알림·`setup-audio`(/etc/asound.conf 설치·게인 저장) + `tools/board/asound.conf` + `make_ambarella_bundle.sh`(크로스 빌드→`siren-<커밋>.tar.gz`, BUILD_INFO·MANIFEST.md5). 개발보드 별도 폴더에서 묶음 ORT로 기동 확인. [history/033](history/033_cctv_board_bundle.md) | ✅ (CCTV 보드 미시도) | 2026-11-04 |
-| CCTV 보드 + ipnc 오디오 입력(034) | 제품 보드는 카메라 앱 ipnc가 마이크 독점(link·리샘플 끔 → dsnoop 실패, 원복) → ipnc 플러그인 포트 127.0.0.1:60001(G.711 µ-law 8k)을 읽는 `--source ipnc`(`internal/audio/ipnc.go`, 순수 Go) + `run.sh` 입력 자동 선택·포트 8090·방화벽·PATH. 보드 `/mnt/plugin/acuris/siren`에서 기동, 모니터 확인. [history/034](history/034_cctv_ipnc_audio.md) | ✅ (8k 성능 미측정) | 2026-11-04 |
+| CCTV 보드 + ipnc 오디오 입력(034) | 제품 보드는 카메라 앱 ipnc가 마이크 독점(link·리샘플 끔 → dsnoop 실패, 원복) → ipnc 플러그인 포트 127.0.0.1:60001(G.711 µ-law 8k)을 읽는 `--source ipnc`(`internal/audio/ipnc.go`, 순수 Go) + `run.sh` 입력 자동 선택·포트 8090·방화벽·PATH. 보드 `/mnt/plugin/acuris/siren`에서 기동, 모니터 확인. 실사용 결과 8k는 인식률 크게 저하(특히 파열음) → CPRO에 플러그인 스트림 품질 상향 요청 방향. [history/034](history/034_cctv_ipnc_audio.md) | ✅ (CPRO 회신 대기) | 2026-11-04 |
 | Ambarella 문서 정정(032) | handoff·README·인덱스의 낡은 Ambarella·타깃 서술 정정(데모 예정일 경과·결과 기록 없음, 크로스 빌드는 Ambarella에서 확보·RockChip 배포는 남음, ORT는 C API 22 이상) + 2026-11-04 사용자 확인("보드에서 잘 돈다", 보드 미접속) + **linux/arm64 크로스 빌드(zig) 절차를 repo에 기록** + `run_ambarella.sh` 주석 027→028. 코드·결정 변경 없음. [history/032](history/032_ambarella_docs_correction.md) | ✅ | 2026-11-04 |
 | Go 지시어 통일(031) | `go_port/go.mod` `go 1.23` → `1.25.0`(GD-092, GD-004 대체) — SIREN 워크스페이스 Go 모듈 4개를 Motion_Sensor 기준에 맞춤. 코드 변경 없음. [history/031](history/031_go_directive_1_25.md) | ✅ | 2026-10-29 |
 | 정규화·보드 오디오(030) | `internal/normalize`(`--normalize`, 소리 있을 때만 모델 입력 −20dBFS로) + 보드 캡처 48kHz·DMIC 210 고정·컨트롤 생성 + 보드 대 맥 총성 음향 분석(EQ 보정 안 함) + 데모용 `run.sh`(정리·믹서·백그라운드·웹 확인) — 총성 −10dB 긴급 25→47%. [history/030](history/030_board_audio_normalize.md) | ✅ | 2026-10-23 |
@@ -56,7 +56,8 @@
 ## 2026-11-04 — CCTV 제품 보드 설치 + ipnc 오디오 입력 (034)
 
 - **요약**: 제품 보드는 ipnc가 마이크를 독점 → dsnoop 공유 실험 실패(snd_pcm_link 미지원, 원복) → ipnc 플러그인 오디오 포트(60001, G.711 µ-law 8k)를 읽는 `--source ipnc` 추가, `run.sh`가 자동 선택. 보드에서 기동·모니터 확인. [GD-093](decisions.md).
-- **상태**: ✅ (8k 입력 인식 성능 미측정) · **상세**: [history/034_cctv_ipnc_audio.md](history/034_cctv_ipnc_audio.md)
+- **후반**: 실사용에서 8k 입력은 개발보드(48k→16k)보다 인식률이 크게 떨어짐(특히 파열음). 사용자 결정 — 드라이버·믹싱 공유는 하지 않고 CPRO에 플러그인 오디오 스트림 품질 상향(16k 이상·무압축 PCM16) 요청.
+- **상태**: ✅ (CPRO 회신 대기) · **상세**: [history/034_cctv_ipnc_audio.md](history/034_cctv_ipnc_audio.md)
 
 ## 2026-11-04 — CCTV 보드용 설치 묶음 (033)
 
