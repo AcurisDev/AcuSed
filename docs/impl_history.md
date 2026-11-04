@@ -35,6 +35,7 @@
 | 캡처 적응 경로 정합(P0) | `FileSource` resample 배선(라이브와 동일 `Adapter`) + `ResampleTaps` 32→128 + 리샘플러 parity 골든 13종(torchaudio 교차검증) — **P1 튜닝 하네스 선행 해소** | ✅ | 2026-07-20 |
 | 튜닝·회귀 하네스(P1) | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution) + 12클립 실측 기준선 — **P6 흡수, P5 착수 권고 근거 확보** | ✅ | 2026-07-20 |
 | 상관 카테고리 그룹(P5) | `detect` `aggregate_groups`(mode max+secondary_weight / residual_max) — 비명 클립 aggregate **6.1~9.4→3.5~5.6** 마진 정상화, EMERGENCY 유지. 골든 12종 불변 | ✅ | 2026-07-20 |
+| CCTV 보드 설치 묶음(033) | 개발보드 설치본·ORT·사운드 설정 보관(`ambarella/`, 미추적) + `run.sh`가 묶음 `lib/`의 ORT 사용·`dmic_gain` 없으면 알림·`setup-audio`(/etc/asound.conf 설치·게인 저장) + `tools/board/asound.conf` + `make_ambarella_bundle.sh`(크로스 빌드→`siren-<커밋>.tar.gz`, BUILD_INFO·MANIFEST.md5). 개발보드 별도 폴더에서 묶음 ORT로 기동 확인. [history/033](history/033_cctv_board_bundle.md) | ✅ (CCTV 보드 미시도) | 2026-11-04 |
 | Ambarella 문서 정정(032) | handoff·README·인덱스의 낡은 Ambarella·타깃 서술 정정(데모 예정일 경과·결과 기록 없음, 크로스 빌드는 Ambarella에서 확보·RockChip 배포는 남음, ORT는 C API 22 이상) + 2026-11-04 사용자 확인("보드에서 잘 돈다", 보드 미접속) + **linux/arm64 크로스 빌드(zig) 절차를 repo에 기록** + `run_ambarella.sh` 주석 027→028. 코드·결정 변경 없음. [history/032](history/032_ambarella_docs_correction.md) | ✅ | 2026-11-04 |
 | Go 지시어 통일(031) | `go_port/go.mod` `go 1.23` → `1.25.0`(GD-092, GD-004 대체) — SIREN 워크스페이스 Go 모듈 4개를 Motion_Sensor 기준에 맞춤. 코드 변경 없음. [history/031](history/031_go_directive_1_25.md) | ✅ | 2026-10-29 |
 | 정규화·보드 오디오(030) | `internal/normalize`(`--normalize`, 소리 있을 때만 모델 입력 −20dBFS로) + 보드 캡처 48kHz·DMIC 210 고정·컨트롤 생성 + 보드 대 맥 총성 음향 분석(EQ 보정 안 함) + 데모용 `run.sh`(정리·믹서·백그라운드·웹 확인) — 총성 −10dB 긴급 25→47%. [history/030](history/030_board_audio_normalize.md) | ✅ | 2026-10-23 |
@@ -50,6 +51,13 @@
 > **다음/유예**: RockChip 보드 배포(크로스 빌드는 Ambarella에서 확보 — [history/032](history/032_ambarella_docs_correction.md)) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
 
 ---
+
+## 2026-11-04 — CCTV 보드용 설치 묶음 (033)
+
+- **상태**: ✅ (CCTV 보드 자체는 미시도) · **상세**: [history/033_cctv_board_bundle.md](history/033_cctv_board_bundle.md)
+- **한 줄**: 같은 보드를 쓰는 실제 CCTV 보드 설치 준비 — 개발보드가 빌려 쓰던 ORT(venv 1.25.1)와 CPRO `/etc/asound.conf`를 묶음에 넣고, `run.sh`가 묶음 ORT를 쓰며 `setup-audio`로 오디오 설정을 설치하게 했다. `make_ambarella_bundle.sh`로 커밋이 찍힌 tar.gz 생성.
+- **결정**: 없음(GD-092까지 그대로).
+- **검증**: 개발보드 별도 폴더에 풀어 MANIFEST OK·setup-audio·기동·웹 200·엔진이 묶음 ORT를 불러온 것 확인 후 정리.
 
 ## 2026-11-04 — Ambarella 관련 문서 정정 + arm64 크로스 빌드 절차 (032)
 

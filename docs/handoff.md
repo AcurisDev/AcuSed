@@ -10,7 +10,7 @@ Python 실시간 오디오 SED(Sound Event Detection) 엔진 `acu_sed`(`Python/s
 
 **절대 규칙**: `Python/src/`는 참조 전용(SSoT), **절대 수정 금지**. 대용량 자산(onnx/rknn/npz/wav/rfft)은 리포 미추적(gitignore).
 
-## 현재 상태 (2026-11-04 — 마지막 작업 history 032(Ambarella 문서 정정) · GD-092)
+## 현재 상태 (2026-11-04 — 마지막 작업 history 033(CCTV 보드 설치 묶음) · GD-092)
 
 **Phase 1(M0~M7) 완료 + LiveSource 하드닝 완료 + Phase 2 신규설계 4건(Speech FSM, Segment Extractor+ZeroMQ, Supervisor, 통합 러너) 완료 + ASR end-to-end 완료(골격 1/3·전처리 2/3·mel 3a/4·ONNX 3b/4 포팅) + 개선 로드맵(P0·P1·P5·P2+P3, 012~017) 완료 + Scream 헤드 통합·측정(018~025) 진행 중(측정·권고 완료, and_gate detect 연결 전) + 브라우저 실시간 모니터(026, `--web`) 완료 + 보완 검출기 2종(027: 사이렌 패턴 `--siren-dsp`, 복합 사건·차량 사고 `--composite`) 완료 + **Ambarella CV72 보드 기동(028) — 보드에서 실시간 동작·골든 PASS.** + 총성 강화(029: 순간음 `--gun-impulse` + 총성 복합 사건, 사건 간 우선순위) + 조건부 정규화·보드 오디오 기준선·데모용 `run.sh`(030: `--normalize`, 48kHz·DMIC 210 고정) + go 지시어 1.25.0(031) + Ambarella 관련 문서 정정·arm64 크로스 빌드 절차 기록(032).** **Ambarella 보드는 2026-11-04 사용자 확인으로 정상 동작 중**(032 작업에서는 보드에 접속하지 않았다). 기본 빌드는 CGO-free, ONNX는 `-tags onnx`, 라이브 캡처는 `-tags live`, ZeroMQ PUSH는 `-tags zmq`(순수 Go).
 
@@ -84,12 +84,12 @@ parity 기준(GD-009): 상태전이 시퀀스·프레임 **정확 일치** + 수
 
 ## 다음 할 일 / 유예 (착수 전 사용자 확인)
 
-- **Ambarella CV72 보드(데모용 추가 타깃, [GD-087](decisions.md)) — 기동 완료(028), 2026-11-04 사용자 확인: "현재 암바렐라 개발보드에서는 잘 돈다."** 032 작업에서는 보드에 접속하지 않았으므로 보드의 바이너리 버전·설정은 직접 확인하지 않았다. 보드에 올라간 바이너리가 어느 커밋인지는 기록이 없다. **arm64 크로스 빌드(zig)·업데이트 절차: [history/032 §크로스 빌드](history/032_ambarella_docs_correction.md)** — 이 절차는 RockChip에도 그대로 쓸 수 있다(미시도). 접속: `ssh cpro`(**192.168.100.188**, root, 키 인증 — 2026-10-23 이름·IP 변경, 옛 `Ambarella`/192.168.0.100) → `cd /mnt/data/siren && ./run.sh`(인자 없이 = 기존 엔진 정리·DMIC 210 고정·백그라운드 시작·웹 확인, `stop`/`status`/`log`/`fg`, 시험용 `NORM=0`·`RATE=`·`GAIN=`·`NAME=`), 모니터 `http://192.168.100.188:8080`. 재부팅해도 설치 유지, 엔진은 자동 시작 아님. 030에서 캡처 48kHz·DMIC 210 고정·정규화 기본 켬([GD-091](decisions.md)). 보드 사양·오디오 조치는 [history/028](history/028_ambarella_board_bringup.md)(028의 업데이트 절차는 미추적 `acu-run.sh`에 기대므로 032 절차를 쓴다). 남은 것: **부팅 자동 시작(systemd) 여부 결정**, 장시간 안정성(몇 시간 연속 미확인), 보드 마이크로 감지 품질 확인, 시연 거리에 맞춘 DMIC(현재 210 고정), 음량 하한 보드 조정(−48dB 후보), 보드 바이너리↔커밋 대응 기록(다음 배포부터), 실시간 입력의 Python 대조(보드에서 한 것은 골든 fixture 테스트뿐). NPU(CVflow)는 다음 문제(사용자 결정).
+- **Ambarella CV72 보드(데모용 추가 타깃, [GD-087](decisions.md)) — 기동 완료(028), 2026-11-04 사용자 확인: "현재 암바렐라 개발보드에서는 잘 돈다."** **033: 실제 CCTV 보드(같은 보드) 설치 묶음** — `tools/board/make_ambarella_bundle.sh` → `ambarella/siren-<커밋>.tar.gz`(엔진·모델·설정·**ORT `lib/`**·**`etc/asound.conf`**·BUILD_INFO·MANIFEST.md5). 보드에서 풀고 `./run.sh setup-audio`(새 보드 한 번) → `./run.sh`. 개발보드 별도 폴더에서 시험 완료, CCTV 보드는 미시도. 설치 절차·CCTV 보드에서 먼저 볼 것은 [history/033](history/033_cctv_board_bundle.md). 개발보드 기존 설치(`/mnt/data/siren`)의 바이너리는 10-23 빌드(정규화 커밋 직전 작업 트리로 추정, 033에서 확인). **arm64 크로스 빌드(zig)·업데이트 절차: [history/032 §크로스 빌드](history/032_ambarella_docs_correction.md)** — 이 절차는 RockChip에도 그대로 쓸 수 있다(미시도). 접속: `ssh cpro`(**192.168.100.188**, root, 키 인증 — 2026-10-23 이름·IP 변경, 옛 `Ambarella`/192.168.0.100) → `cd /mnt/data/siren && ./run.sh`(인자 없이 = 기존 엔진 정리·DMIC 210 고정·백그라운드 시작·웹 확인, `stop`/`status`/`log`/`fg`, 시험용 `NORM=0`·`RATE=`·`GAIN=`·`NAME=`), 모니터 `http://192.168.100.188:8080`. 재부팅해도 설치 유지, 엔진은 자동 시작 아님. 030에서 캡처 48kHz·DMIC 210 고정·정규화 기본 켬([GD-091](decisions.md)). 보드 사양·오디오 조치는 [history/028](history/028_ambarella_board_bringup.md)(028의 업데이트 절차는 미추적 `acu-run.sh`에 기대므로 032 절차를 쓴다). 남은 것: **부팅 자동 시작(systemd) 여부 결정**, 장시간 안정성(몇 시간 연속 미확인), 보드 마이크로 감지 품질 확인, 시연 거리에 맞춘 DMIC(현재 210 고정), 음량 하한 보드 조정(−48dB 후보), 보드 바이너리↔커밋 대응(033 묶음의 BUILD_INFO로 해결, 개발보드 기존 설치는 미교체), 실시간 입력의 Python 대조(보드에서 한 것은 골든 fixture 테스트뿐). NPU(CVflow)는 다음 문제(사용자 결정).
 - **데모(예정 2026-10-26)** — 예정일이 지났고, 실시 여부와 결과는 repo에 기록이 없다(2026-11-04 기준). 보드 시연 운용 메모(030 결정, 계속 유효): 보드 총성은 음향 경로로 고음이 뭉개져 총 라벨이 약하다 → 소프트웨어 보정 없이 스피커를 마이크 정면 20~30cm·크게(보정 버전은 원하면 스위치 기본 끔으로 비교용). 화면 문구 고정(머리글 "On-device 분석 · AcuSed", 하단 "모델 AcuSed") — 임의로 늘리지 말 것. 맥은 로컬 `./acu-run.sh web`(미추적 스크립트, 정규화 기본 켬).
 - **★지금 다음 (1-b) 027 후속★** — **음악 녹음으로 사이렌·사고 오탐 측정**(가장 큰 빈칸) → 사고 충격 에너지 조건 → 데이터 쌓이면 학습형과 비교. 상세 [history/027](history/027_siren_crash_detectors.md).
 - **★지금 다음 (2) Scream 헤드, 025 이후★** — 순서대로:
   1. **positive 확충(선결)** — 도메인 통제된 비명(연속·다양한 마이크·**YAMNet이 놓치는 비명** 포함)으로 and_gate recall 재확인. and_gate의 미탐 리스크(YAMNet 비명 민감도 종속) 정량화. 현 표본은 POS 5(짧은 크롭)·NEG 3(30초)으로 비대칭이고 `sample_4`는 로컬에서 삭제됨.
-  2. **and_gate detect 연결 — 033 이후 번호**(026~032가 번호 사용) — `head≥0.824 AND yamnet_scream≥0.15`를 detect에 넣는 설계(detect ClassSpec co-condition vs app 층 결합). 신규설계라 착수 전 계약 사용자 승인. 런타임은 현재 019 augment 그대로.
+  2. **and_gate detect 연결 — 034 이후 번호**(026~033이 번호 사용) — `head≥0.824 AND yamnet_scream≥0.15`를 detect에 넣는 설계(detect ClassSpec co-condition vs app 층 결합). 신규설계라 착수 전 계약 사용자 승인. 런타임은 현재 019 augment 그대로.
   3. **020 연속오디오 FA/hour** — 배포 관문(번호 예약, 미착수).
   4. **v3 재학습(코워커 TL 팀)** — loud/격앙 말소리 하드 네거. and_gate와 병행 옵션.
   - 상세: [history/025](history/025_and_gate_combine.md) §다음 할 일, [GD-082](decisions.md).
@@ -114,7 +114,7 @@ parity 기준(GD-009): 상태전이 시퀀스·프레임 **정확 일치** + 수
 - **프롬프트 작성**: VS Code Claude Code를 태스크마다 compact/clear하며 쓰므로, 각 구현 프롬프트는 콜드 스타트 전제 **자기완결형**으로, 복사 편하게 **단일 코드블록**으로 만든다. 프롬프트 파일은 `docs/prompts/NNN_<slug>.md`(실행순서 넘버링, history 번호와 일치).
 - **작업 단위 = 프롬프트 실행 단위.** 각 실행 완료 시: ①`docs/history/NNN_<slug>.md`에 자기완결형 기록 신규 생성, ②`impl_history.md`는 **인덱스/현황표만** 갱신, ③**이 handoff.md "현재 상태"도 갱신**(진입점이 stale해지지 않게), ④논리 슬라이스로 커밋(히스토리 문서 포함).
 - 새 결정은 `decisions.md`에 GD-xxx로 추가(현재 **GD-092**까지 → 다음 GD-093). 요약표와 상세 둘 다 쓴다. 기존 결정 변경 시 조용히 고치지 말고 Superseded 처리.
-- **번호**: history는 032까지 사용. **020은 연속오디오 FA/hour용 예약**(미실행), 011·026~032는 프롬프트 파일 없는 실행. 새 슬라이스는 **033**부터.
+- **번호**: history는 033까지 사용. **020은 연속오디오 FA/hour용 예약**(미실행), 011·026~033은 프롬프트 파일 없는 실행. 새 슬라이스는 **034**부터.
 - **보조 검출기로 이벤트 강화하기**(사이렌·차량 사고 방식): 진단 → 사용자가 틀고 녹음 → 분석 → 신호 검출기 또는 `composite_events` 설정 → 측정 → 연결 절차가 [history/027 §플레이북](history/027_siren_crash_detectors.md)에 있다. 도구: `tools/eval/ws_collect.mjs`·`tools/eval/composite_probe.py`·`acu-sed-eval siren`.
 - 착수 전 Python 원본을 읽어 계약을 이해하고, "동등해 보이는 새 구현"으로 대체하지 않는다. 신규설계(Python 원본 없음)는 골든 대신 합성 시나리오로 검증하고 착수 전 계약을 사용자 승인.
 
