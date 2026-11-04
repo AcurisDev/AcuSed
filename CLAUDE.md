@@ -46,6 +46,7 @@
 ## 범위
 
 - **타깃 순서(GD-032)**: mac/Linux **CPU 기본 버전을 먼저 완성·안정화**한 뒤 **RockChip NPU(RKNN fp16)를 추가**한다. 크로스컴파일/배포·NPU 백엔드 확장은 CPU 기준선 안정화 후 착수(`logmel-onnx` fp32가 RKNN 대조 앵커). Phase 2·Supervisor·통합 러너 등 남은 코어도 CPU 기준선 위에서 진행.
+- **데모용 추가 타깃(GD-087)**: Ambarella CV72 개발보드(CPU 실행, `tools/board/run_ambarella.sh`). 제품 타깃 순서(GD-032)는 바꾸지 않는다. NPU(CVflow)는 미착수.
 - **Phase 1(대상)**: 런타임 코어, RingBuffer, SED loop, Event Detection, 메시지, ONNX CPU 백엔드.
 - **유예**: log-mel exact 이식, RKNN(NPU), ASR.
 - **미구현(포팅 아님, 신규 설계)**: Speech FSM, Segment Extractor, ZeroMQ, Supervisor. → 상세는 [docs/python_dev_status.md](docs/python_dev_status.md) §10.

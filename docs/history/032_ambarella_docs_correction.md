@@ -92,7 +92,7 @@ ssh cpro '/mnt/data/siren/run.sh'               # 정리 → 믹서 고정 → �
 
 ## 이번에 고치지 않은 것
 
-- **`CLAUDE.md` §범위**: 타깃이 "mac/Linux CPU → RockChip NPU(GD-032)"로만 적혀 있다. GD-087에 따라 Ambarella CV72를 데모용 추가 타깃으로 한 줄 넣는 것이 맞지만, 이번 작업에서는 `CLAUDE.md`를 고치지 않았다(에이전트 설정 파일 — 사용자가 직접 승인해야 한다). 제안 문구: "- **데모용 추가 타깃(GD-087)**: Ambarella CV72 개발보드(CPU 실행, `tools/board/run_ambarella.sh`). 제품 타깃 순서(GD-032)는 바꾸지 않는다. NPU(CVflow)는 미착수."
+- **`CLAUDE.md` §범위**: 타깃이 "mac/Linux CPU → RockChip NPU(GD-032)"로만 적혀 있다. GD-087에 따라 Ambarella CV72를 데모용 추가 타깃으로 한 줄 넣는 것이 맞지만, 이번 작업에서는 `CLAUDE.md`를 고치지 않았다(에이전트 설정 파일 — 사용자가 직접 승인해야 한다). → **2026-11-04 사용자 승인으로 후속 커밋에서 아래 문구 그대로 반영했다.** 제안 문구: "- **데모용 추가 타깃(GD-087)**: Ambarella CV72 개발보드(CPU 실행, `tools/board/run_ambarella.sh`). 제품 타깃 순서(GD-032)는 바꾸지 않는다. NPU(CVflow)는 미착수."
 - `.claude/agents/go-porter.md`의 "go.mod는 `go 1.23` 유지" — GD-092로 낡았다(Ambarella와 무관, 에이전트 설정이라 고치지 않음).
 - 미추적 `acu-run.sh`의 `build_arm64` 끝 안내 "보드에 ORT_DYLIB_PATH=<libonnxruntime.so 1.22> 필요" — C API 22 이상이 맞다. repo 밖 파일이라 고치지 않음.
 - `docs/HandOff_2026-07-23.md` — 날짜가 붙은 과거 기록이라 그대로 둔다.
