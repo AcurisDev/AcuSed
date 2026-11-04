@@ -35,6 +35,7 @@
 | 캡처 적응 경로 정합(P0) | `FileSource` resample 배선(라이브와 동일 `Adapter`) + `ResampleTaps` 32→128 + 리샘플러 parity 골든 13종(torchaudio 교차검증) — **P1 튜닝 하네스 선행 해소** | ✅ | 2026-07-20 |
 | 튜닝·회귀 하네스(P1) | `internal/eval`(순수 판정) + `cmd/acu-sed-eval`(evaluate/sweep/distribution) + 12클립 실측 기준선 — **P6 흡수, P5 착수 권고 근거 확보** | ✅ | 2026-07-20 |
 | 상관 카테고리 그룹(P5) | `detect` `aggregate_groups`(mode max+secondary_weight / residual_max) — 비명 클립 aggregate **6.1~9.4→3.5~5.6** 마진 정상화, EMERGENCY 유지. 골든 12종 불변 | ✅ | 2026-07-20 |
+| Ambarella 문서 정정(032) | handoff·README·인덱스의 낡은 Ambarella·타깃 서술 정정(데모 예정일 경과·결과 기록 없음, 크로스 빌드는 Ambarella에서 확보·RockChip 배포는 남음, ORT는 C API 22 이상) + 2026-11-04 사용자 확인("보드에서 잘 돈다", 보드 미접속) + **linux/arm64 크로스 빌드(zig) 절차를 repo에 기록** + `run_ambarella.sh` 주석 027→028. 코드·결정 변경 없음. [history/032](history/032_ambarella_docs_correction.md) | ✅ | 2026-11-04 |
 | Go 지시어 통일(031) | `go_port/go.mod` `go 1.23` → `1.25.0`(GD-092, GD-004 대체) — SIREN 워크스페이스 Go 모듈 4개를 Motion_Sensor 기준에 맞춤. 코드 변경 없음. [history/031](history/031_go_directive_1_25.md) | ✅ | 2026-10-29 |
 | 정규화·보드 오디오(030) | `internal/normalize`(`--normalize`, 소리 있을 때만 모델 입력 −20dBFS로) + 보드 캡처 48kHz·DMIC 210 고정·컨트롤 생성 + 보드 대 맥 총성 음향 분석(EQ 보정 안 함) + 데모용 `run.sh`(정리·믹서·백그라운드·웹 확인) — 총성 −10dB 긴급 25→47%. [history/030](history/030_board_audio_normalize.md) | ✅ | 2026-10-23 |
 | 총성 강화(029) | `internal/impulse`(총성 모양 순간음 `--gun-impulse`) + `gunfire_event` 복합 사건 + composite `exclude_any`·`component_min_score`·`suppressed_by`, 총성의 차량 사고 오인 차단, 데모 화면 문구 고정 — 총성 긴급 51→60%, 헷갈리는 소리 오판 0. [history/029](history/029_gunshot_impulse.md) | ✅ | 2026-10-23 |
@@ -46,9 +47,16 @@
 > **Phase 1(M0~M7) 완료 (2026-07-02).** 런타임 코어(rt 큐/드롭·wiring·runner)·RingBuffer·SED 루프·Event Detection(+YAML)·메시지·waveform ONNX CPU 백엔드·end-to-end 스모크 러너까지 이식·검증 완료. 기본 빌드 CGO-free, ONNX는 `-tags onnx`. Python/src 무수정(SSoT).
 > **Phase 2 진행(2026-07-06~08)**: LiveSource 하드닝(GD-027/028)·Speech FSM(GD-029~031)·Segment Extractor+ZeroMQ(GD-033~037)·Supervisor(GD-038~042)·통합 러너(GD-043~047)·ASR 골격 1/3(GD-048~052)·ASR 전처리 2/3(GD-053~055)·ASR mel 3a/4(GD-056~060)·**ASR ONNX 3b/4(GD-061~065)** 완료 → **ASR end-to-end 완비**. 타깃 순서 GD-032(CPU 먼저→RKNN 후속).
 > **개선 로드맵 착수(2026-07-20~)**: [Review_Improve.md](Review_Improve.md)의 P0~P6. **P0(캡처 적응)·P1(튜닝 하네스, P6 흡수)·P5(상관 그룹)·P2+P3(speech/asr YAML 외부화) 완료 + 016 품질 슬라이스(speech 미탐·ASR 재트리거) 완료.** 남은 것은 P4 class_defaults(**조건부** — 전역 defaults가 이미 있어 실제 중복 실측 후 판단)와 014가 남긴 튜닝(scream_2 민감도·loud_unknown weight).
-> **다음/유예**: 크로스컴파일·배포(Rockchip arm64) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
+> **다음/유예**: RockChip 보드 배포(크로스 빌드는 Ambarella에서 확보 — [history/032](history/032_ambarella_docs_correction.md)) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
 
 ---
+
+## 2026-11-04 — Ambarella 관련 문서 정정 + arm64 크로스 빌드 절차 (032)
+
+- **상태**: ✅ · **상세**: [history/032_ambarella_docs_correction.md](history/032_ambarella_docs_correction.md)
+- **한 줄**: 현재 상태 문서(handoff·README·이 인덱스)의 Ambarella·타깃 서술을 사실에 맞추고, 미추적 `acu-run.sh`에만 있던 linux/arm64 전체 기능 크로스 빌드(zig) 절차를 repo에 남겼다. 2026-11-04 사용자 확인 "현재 암바렐라 개발보드에서는 잘 돈다"(이번 작업은 보드 미접속). 데모(예정 2026-10-26)는 결과 기록 없음. 지난 히스토리 본문은 두고 정정표로 기록.
+- **결정**: 없음(GD-092까지 그대로).
+- **검증**: 게이트 변경 전후 green. 크로스 빌드 명령을 맥(Go 1.27.3·zig 0.17.0)에서 실행 — aarch64 ELF, 최대 `GLIBC_2.17` 요구. 보드 실행은 안 함.
 
 ## 2026-10-29 — go.mod 지시어 1.25.0 통일 (031)
 
