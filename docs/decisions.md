@@ -979,3 +979,11 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - `go_port/go.mod`의 `go` 지시어를 `1.23` → `1.25.0`. 같은 `go.work`의 `go-xvf3800`·`go-xvf3800/benchmark`도 함께 올렸고 `Motion_Sensor`는 이미 1.25.0.
 - 이유: PyToGo가 통합 메인으로서 `Motion_Sensor` 패키지(go 1.25.0)를 import하면 최소 버전이 어차피 1.25로 오른다. 모듈마다 다르게 두면 어느 쪽이 기준인지 흐려진다 → 사용자 결정으로 높은 쪽에 통일.
 - 대가: 1.25 미만 툴체인(구형 배포판 패키지 Go)으로는 빌드 불가. 타깃 배포는 원래 크로스 컴파일 바이너리라 런타임 영향은 없다. 오프라인 빌드 머신은 Go 1.25 이상을 둔다.
+
+## GD-093 — CCTV 제품 보드 오디오 입력 = ipnc 플러그인 포트(`--source ipnc`)
+- **Accepted.** 신규 설계. [history/034](history/034_cctv_ipnc_audio.md). GD-091은 개발보드 기준으로 유지(이 결정은 ipnc가 있는 제품 보드에만 적용).
+- **(A) 문제**: 제품 보드에서는 카메라 앱 ipnc가 마이크(hw:0,2)를 혼자 연다. 재생·캡처를 `snd_pcm_link`로 묶고 자동 리샘플도 끈다. 그래서 엔진이 같은 장치를 열 수 없고, dsnoop 공유도 link 미지원(ENOSYS)이라 ipnc가 실패한다(실측 후 원복). ipnc는 CPRO 코드라 고칠 수 없다.
+- **(B) 결정**: ipnc가 플러그인에 주는 `127.0.0.1:60001`(port.conf AUDIO)을 읽는다. 64바이트 헤더(실측)를 읽고 G.711 µ-law를 풀어, LiveSource와 같은 `captureCore`로 16k mono·stream_ts(GD-026/028)를 만든다. 형식 불일치(AAC)·3초 무음 멈춤·끊김은 `Err()` → RunInput 재시도. 순수 Go(태그 없음).
+- **(C) 입력 품질**: 8kHz(4kHz 대역)가 한계. 웹 설정 AAC 16k도 ipnc의 ALSA 캡처는 8k 고정이라 늘린 것뿐이어서 받지 않는다. 진짜 16k 이상은 CPRO가 ipnc 캡처 속도를 바꿔야 한다(사용자 판단으로 지금은 요청하지 않음). 8k에서 인식이 얼마나 떨어지는지는 미측정.
+- **(D) 실행**: `run.sh`가 `pidof ipnc`로 제품 보드를 알아보고 `--source ipnc`를 쓴다. 믹서(DMIC Gain)·`/etc/asound.conf`는 건드리지 않는다(카메라 웹 Audio Volume이 정한다). 웹 포트 8090(8080은 vca_core_app), 시작할 때마다 iptables ACCEPT(재부팅 시 사라짐). 설치 위치 `/mnt/plugin/acuris/siren`.
+
