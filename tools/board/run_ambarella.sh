@@ -17,8 +17,14 @@
 #   ./run.sh fg       포그라운드 실행(Ctrl-C로 graceful 종료) — 디버깅용
 #   ./run.sh setup-audio  새 보드 첫 설치 때 한 번: 묶음의 etc/asound.conf를 /etc에 설치(기존 파일은 백업)
 #                         → DMIC Gain 컨트롤 생성·210 설정 → alsactl store(재부팅 후 복원)
+#   ./run.sh open-port    방화벽에 웹 포트 ACCEPT 규칙만 넣는다(start·fg는 자동으로 한다)
 # 시험용 환경변수(데모에는 쓰지 않는다 — 기본값이 데모 설정):
-#   NORM=0 정규화 끄기 · RATE=16000 캡처 속도 · GAIN=1.5 소프트웨어 게인 · PORT=8080 · NAME="CCTV-01 · 회의실"
+#   NORM=0 정규화 끄기 · RATE=16000 캡처 속도 · GAIN=1.5 소프트웨어 게인 · PORT=8090 · NAME="CCTV-01 · 회의실"
+#
+# 웹 포트 8090: CCTV 제품 보드에선 8080을 카메라 분석 앱(vca_core_app)이 쓴다(2026-11-04 확인).
+# 방화벽: 제품 보드의 iptables 규칙은 메모리에만 있어 재부팅하면 사라진다(루트 읽기 전용) → 시작할 때마다
+#   INPUT에 "tcp dport PORT ACCEPT"를 넣는다(이미 있으면 그대로). iptables가 없는 보드면 건너뛴다.
+#   비밀번호를 여러 번 틀리면 보드의 fail2ban(/root/f2b)이 그 IP를 INPUT 맨 앞에서 DROP한다 — 이 규칙으로 풀리지 않는다.
 #
 # 데모 설정 근거:
 # - 정규화 켬(029 후속): 소리가 바닥보다 클 때만 모델 입력을 목표 음량으로 키운다. 보드 비교에서 켠 쪽이 더 좋았다
@@ -34,7 +40,7 @@
 cd "$(dirname "$0")" || exit 1
 
 DMIC_GAIN=210
-PORT="${PORT:-8080}"
+PORT="${PORT:-8090}"
 LOG=/tmp/siren.log
 PIDFILE=/tmp/siren.pid
 
@@ -70,6 +76,37 @@ set_mixer() {
     echo "mixer: DMIC Gain $DMIC_GAIN (+25.1dB)"
   else
     echo "warn: DMIC Gain 고정 실패 — 현재 값 '${got:-없음}' (계속 진행)"
+  fi
+}
+
+iptables_bin() {
+  # ssh로 들어오면 PATH에 /usr/sbin·/sbin이 빠져 있다(제품 보드) → 경로를 직접 찾는다.
+  for p in /usr/sbin/iptables /sbin/iptables "$(command -v iptables 2>/dev/null)"; do
+    [ -n "$p" ] && [ -x "$p" ] && { echo "$p"; return 0; }
+  done
+  return 1
+}
+
+open_port() {
+  ipt=$(iptables_bin) || { echo "firewall: iptables 없음 — 건너뜀"; return 0; }
+  if "$ipt" -C INPUT -p tcp --dport "$PORT" -j ACCEPT 2>/dev/null; then
+    echo "firewall: tcp $PORT 이미 열림"
+  elif "$ipt" -I INPUT -p tcp --dport "$PORT" -j ACCEPT 2>/dev/null; then
+    echo "firewall: tcp $PORT 열기(INPUT ACCEPT)"
+  else
+    echo "warn: 방화벽 규칙 추가 실패 — 바깥에서 모니터가 안 열리면 확인(계속 진행)"
+  fi
+}
+
+port_busy() {
+  # 기존 엔진을 정리한 뒤에도 PORT를 누가 쓰고 있으면 엔진 웹 서버가 못 뜬다.
+  netstat -lnt 2>/dev/null | grep -q -E "[:.]$PORT[[:space:]].*LISTEN"
+}
+
+check_port() {
+  if port_busy; then
+    echo "error: 포트 $PORT를 다른 프로그램이 쓰고 있음 — 다른 포트로: PORT=8091 ./run.sh"
+    return 1
   fi
 }
 
@@ -146,6 +183,8 @@ case "$MODE" in
   start|web|"")
     check_files || exit 1
     stop_engine
+    check_port || exit 1
+    open_port
     set_mixer
     print_settings
     # setsid + nohup: 터미널(ssh·USB 시리얼)을 닫아도 SIGHUP으로 죽지 않는다.
@@ -177,6 +216,8 @@ case "$MODE" in
   fg)
     check_files || exit 1
     stop_engine
+    check_port || exit 1
+    open_port
     set_mixer
     print_settings
     exec "$@"
@@ -184,7 +225,10 @@ case "$MODE" in
   setup-audio)
     setup_audio || exit 1
     ;;
+  open-port)
+    open_port
+    ;;
   *)
-    echo "사용: ./run.sh [start|stop|status|log|fg|setup-audio]"; exit 2
+    echo "사용: ./run.sh [start|stop|status|log|fg|setup-audio|open-port]"; exit 2
     ;;
 esac
