@@ -37,6 +37,7 @@
 | 상관 카테고리 그룹(P5) | `detect` `aggregate_groups`(mode max+secondary_weight / residual_max) — 비명 클립 aggregate **6.1~9.4→3.5~5.6** 마진 정상화, EMERGENCY 유지. 골든 12종 불변 | ✅ | 2026-07-20 |
 | CCTV 보드 설치 묶음(033) | 개발보드 설치본·ORT·사운드 설정 보관(`ambarella/`, 미추적) + `run.sh`가 묶음 `lib/`의 ORT 사용·`dmic_gain` 없으면 알림·`setup-audio`(/etc/asound.conf 설치·게인 저장) + `tools/board/asound.conf` + `make_ambarella_bundle.sh`(크로스 빌드→`siren-<커밋>.tar.gz`, BUILD_INFO·MANIFEST.md5). 개발보드 별도 폴더에서 묶음 ORT로 기동 확인. [history/033](history/033_cctv_board_bundle.md) | ✅ (CCTV 보드 미시도) | 2026-11-04 |
 | CCTV 보드 + ipnc 오디오 입력(034) | 제품 보드는 카메라 앱 ipnc가 마이크 독점(link·리샘플 끔 → dsnoop 실패, 원복) → ipnc 플러그인 포트 127.0.0.1:60001(G.711 µ-law 8k)을 읽는 `--source ipnc`(`internal/audio/ipnc.go`, 순수 Go) + `run.sh` 입력 자동 선택·포트 8090·방화벽·PATH. 보드 `/mnt/plugin/acuris/siren`에서 기동, 모니터 확인. 실사용 결과 8k는 인식률 크게 저하(특히 파열음) → CPRO에 플러그인 스트림 품질 상향 요청 방향. [history/034](history/034_cctv_ipnc_audio.md) | ✅ (CPRO 회신 대기) | 2026-11-04 |
+| 무기한 실행 메모리 누수(035) | 파이프라인이 `Result` 개수를 세려고 모든 이벤트 메시지(yamnet_scores는 프레임마다)를 쌓아 CCTV 보드 RSS 80→300MB(시간당 약 100MB) → 개수만 세기(`eventTally`) + Supervisor 이벤트 최근 256개·CollectorNotifier 최근 1024개. 30분 실음원 비교 +48MB → 평평, 결과 동일. 회귀 테스트. [history/035](history/035_live_memory_leak.md) | ✅ | 2026-11-05 |
 | Ambarella 문서 정정(032) | handoff·README·인덱스의 낡은 Ambarella·타깃 서술 정정(데모 예정일 경과·결과 기록 없음, 크로스 빌드는 Ambarella에서 확보·RockChip 배포는 남음, ORT는 C API 22 이상) + 2026-11-04 사용자 확인("보드에서 잘 돈다", 보드 미접속) + **linux/arm64 크로스 빌드(zig) 절차를 repo에 기록** + `run_ambarella.sh` 주석 027→028. 코드·결정 변경 없음. [history/032](history/032_ambarella_docs_correction.md) | ✅ | 2026-11-04 |
 | Go 지시어 통일(031) | `go_port/go.mod` `go 1.23` → `1.25.0`(GD-092, GD-004 대체) — SIREN 워크스페이스 Go 모듈 4개를 Motion_Sensor 기준에 맞춤. 코드 변경 없음. [history/031](history/031_go_directive_1_25.md) | ✅ | 2026-10-29 |
 | 정규화·보드 오디오(030) | `internal/normalize`(`--normalize`, 소리 있을 때만 모델 입력 −20dBFS로) + 보드 캡처 48kHz·DMIC 210 고정·컨트롤 생성 + 보드 대 맥 총성 음향 분석(EQ 보정 안 함) + 데모용 `run.sh`(정리·믹서·백그라운드·웹 확인) — 총성 −10dB 긴급 25→47%. [history/030](history/030_board_audio_normalize.md) | ✅ | 2026-10-23 |
@@ -52,6 +53,11 @@
 > **다음/유예**: RockChip 보드 배포(크로스 빌드는 Ambarella에서 확보 — [history/032](history/032_ambarella_docs_correction.md)) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
 
 ---
+
+## 2026-11-05 — 무기한 실행 메모리 누수 수정 (035)
+
+- **요약**: CCTV 보드에서 엔진 RSS가 몇 시간 만에 80MB → 300MB 가까이. 원인은 큐가 아니라 결과 집계용 목록 — 파이프라인이 모든 이벤트 메시지를, Supervisor가 모든 시스템 이벤트를, 기본 notifier가 모든 구간 알림을 보관. 개수만 세고 목록은 최근 N개로. 실음원 30분 비교 +48MB → 평평(결과 동일), 보드 교체 후 72~76MB 유지(사용자 확인).
+- **상태**: ✅ · **상세**: [history/035_live_memory_leak.md](history/035_live_memory_leak.md)
 
 ## 2026-11-04 — CCTV 제품 보드 설치 + ipnc 오디오 입력 (034)
 
