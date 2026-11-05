@@ -28,29 +28,40 @@ type NoopNotifier struct{}
 func (NoopNotifier) Notify(SegmentFile) error { return nil }
 func (NoopNotifier) Close() error             { return nil }
 
-// CollectorNotifier는 알림을 메모리에 수집한다(테스트·smoke 집계용). 동시성 안전.
+// CollectorKept는 CollectorNotifier가 보관하는 최근 알림 수다. ZeroMQ를 안 쓰는 라이브 실행의 기본
+// notifier이기도 해서, 전부 쌓으면 무기한 실행에서 메모리가 계속 는다(history 035). Count는 전체를 센다.
+const CollectorKept = 1024
+
+// CollectorNotifier는 알림을 메모리에 수집한다(테스트·smoke 집계용, 라이브 기본값). 동시성 안전.
+// Files는 최근 CollectorKept개, Count는 전체 개수.
 type CollectorNotifier struct {
 	mu    sync.Mutex
 	files []SegmentFile
+	total int
 }
 
 func (c *CollectorNotifier) Notify(f SegmentFile) error {
 	c.mu.Lock()
+	if len(c.files) >= CollectorKept {
+		n := copy(c.files, c.files[len(c.files)-CollectorKept+1:])
+		c.files = c.files[:n]
+	}
 	c.files = append(c.files, f)
+	c.total++
 	c.mu.Unlock()
 	return nil
 }
 
 func (c *CollectorNotifier) Close() error { return nil }
 
-// Count는 수집한 알림 수를 반환한다.
+// Count는 지금까지 받은 알림 전체 수를 반환한다.
 func (c *CollectorNotifier) Count() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.files)
+	return c.total
 }
 
-// Files는 수집한 파일 목록의 복사본을 반환한다(리더 격리).
+// Files는 수집한 최근 파일 목록(최대 CollectorKept개)의 복사본을 반환한다(리더 격리).
 func (c *CollectorNotifier) Files() []SegmentFile {
 	c.mu.Lock()
 	defer c.mu.Unlock()

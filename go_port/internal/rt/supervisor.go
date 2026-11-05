@@ -57,8 +57,13 @@ func (c SupervisorConfig) Decide(e SystemEvent) SupervisorAction {
 	}
 }
 
+// SupervisorEventsKept는 Supervisor가 보관하는 최근 이벤트 수다. 무기한 라이브 실행에서 QUEUE_FULL 등이
+// 끝없이 쌓여 메모리가 늘던 것을 막는다(history 035). 종류별 개수(Counts)는 전체를 센다.
+const SupervisorEventsKept = 256
+
 // SupervisorSnapshot은 관측 스냅샷이다(UI/집계/테스트용). 버스를 2차 소비하지 않고
 // Supervisor가 처리한 이벤트를 여기서 노출한다(GD-041: 단일 소비자).
+// Events는 최근 SupervisorEventsKept개(오래된 것부터), Counts는 처음부터의 전체 개수다.
 type SupervisorSnapshot struct {
 	Events            []SystemEvent
 	Counts            map[SystemEventKind]int
@@ -114,6 +119,11 @@ func (s *Supervisor) Drain(bus *SystemBus) {
 // shutdown 호출은 락 밖에서(재진입/데드락 회피).
 func (s *Supervisor) observe(e SystemEvent) {
 	s.mu.Lock()
+	if len(s.events) >= SupervisorEventsKept {
+		// 앞을 버리고 당겨 쓴다(백킹 배열을 재사용해 무한히 커지지 않게).
+		n := copy(s.events, s.events[len(s.events)-SupervisorEventsKept+1:])
+		s.events = s.events[:n]
+	}
 	s.events = append(s.events, e)
 	s.counts[e.Kind]++
 	trigger := s.cfg.Decide(e) == ActionShutdown && !s.triggered

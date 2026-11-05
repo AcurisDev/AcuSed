@@ -104,8 +104,10 @@ func Run(parent context.Context, opts Options) Result {
 	// 시 cancel을 1회 호출해 graceful shutdown을 트리거한다(강제 종료 없음, GD-042).
 	sup := rt.NewSupervisor(rt.DefaultSupervisorConfig(), cancel)
 
+	// 이벤트 집계는 **개수만** 센다. 예전에는 모든 메시지(yamnet_scores는 프레임마다)를 쌓았다가 끝날 때
+	// 셌는데, 무기한 라이브 실행에서 메모리가 계속 늘었다(CCTV 보드 80MB → 수 시간에 300MB, history 035).
 	var mu sync.Mutex
-	var events []msg.Message
+	var tally eventTally
 
 	// ASR 트리거 카테고리의 활성 여부 추적기(GD-072). EnableAsr일 때만 만든다 — nil이면
 	// TriggerActive를 주입하지 않아 오늘과 동일하게 동작한다(Python도 None이면 동일).
@@ -118,7 +120,7 @@ func Run(parent context.Context, opts Options) Result {
 	collectEvent := func(m msg.Message) {
 		mu.Lock()
 		defer mu.Unlock()
-		events = append(events, m)
+		tally.add(m)
 		if triggerActive != nil {
 			triggerActive.observe(m) // 관찰만 — 이벤트 흐름/스키마 불변
 		}
@@ -363,18 +365,34 @@ func Run(parent context.Context, opts Options) Result {
 		SegmentCmds:       segNotifier.Count(),
 		AsrResults:        asrResults,
 	}
-	for _, m := range events {
-		switch v := m.(type) {
-		case msg.ClassEvent:
-			res.ClassEvents++
-		case msg.SeverityChange:
-			res.SeverityChanges++
-			res.FinalSeverity = v.NewLevel
-		case msg.SeverityStatus:
-			res.SeverityStatuses++
-		case msg.YamnetScores:
-			res.YamnetScores++
-		}
+	mu.Lock()
+	res.ClassEvents = tally.classEvents
+	res.SeverityChanges = tally.severityChanges
+	res.SeverityStatuses = tally.severityStatuses
+	res.YamnetScores = tally.yamnetScores
+	if tally.finalSeverity != "" {
+		res.FinalSeverity = tally.finalSeverity
 	}
+	mu.Unlock()
 	return res
+}
+
+// eventTally는 Result용 이벤트 개수다(메시지를 보관하지 않는다 — 메모리 일정).
+type eventTally struct {
+	classEvents, severityChanges, severityStatuses, yamnetScores int
+	finalSeverity                                                string
+}
+
+func (t *eventTally) add(m msg.Message) {
+	switch v := m.(type) {
+	case msg.ClassEvent:
+		t.classEvents++
+	case msg.SeverityChange:
+		t.severityChanges++
+		t.finalSeverity = v.NewLevel
+	case msg.SeverityStatus:
+		t.severityStatuses++
+	case msg.YamnetScores:
+		t.yamnetScores++
+	}
 }
