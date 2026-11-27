@@ -107,6 +107,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-097 | **설정**(036): 엔진 규칙 `configs/engine/` 4파일 + 플랫폼 `config.yaml`, 플래그 최소화 | Accepted |
 | GD-098 | **저장소·모듈 경로 변경**(038, GD-094 (A) 일부 대체): 원격 `AcurisDev/AcuSed`(SSH 별칭 `github.com-acurisdev`), 모듈 **`github.com/acurisdev/acused`** | Accepted |
 | GD-099 | **CPRO 플러그인 SDK(Compass) 연동**(039): cgo 한 바이너리(`-tags compass`, C 호출부만 얇게, 청크 처리는 순수 Go) · 위치 `platforms/ambarella/compass/`(헤더 git, `libcompass.so.1`은 assets) · 입력 `compass_audio` PCM **16 kHz** mono mix · 빠진 청크는 seq 기준 무음 채움(최대 3초) · generation 변경은 무음 없이 리셋 · REFUSED면 캡처 속도로 다시 열기 · 제품 보드 기본값 전환은 보드 확인 뒤 | Accepted (기본값 전환 Pending) |
+| GD-100 | **CCTV 플러그인 패키지**(041): 이름 `acuris_sed`·APPNAME `acused`·첫 버전 0.1.0 · SDK `default_plugin` 틀 복사(설치·부팅 스크립트는 그대로, `startapp.sh`는 `--config`·8090 방화벽만 추가) · 모델·설정·규칙은 `bin/`, lib은 `lib/` · 로그는 앱이 `output.log_file`(5MB 회전) · 서명은 SDK `enc2_sign.sh`를 제자리에서 · 8090 모니터는 시험 동안 켬 | Accepted |
 
 ---
 
@@ -1041,4 +1042,13 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
   - **연결 대기**: NOT_CONNECTED·SUSPENDED·TIMEOUT은 라이브러리가 스스로 재연결하므로 기다린다. 첫 청크가 5초 안에 없거나, 오다가 3초 끊기면 `Err()` → RunInput 재시도 경로(AUDIO_ERROR·backoff·Start 재호출). VERSION·INVAL은 즉시 `Err()`(펌웨어·SDK 불일치).
   - **핸들 수명**: 루프 goroutine이 열고 닫는다(close한 핸들 재호출 금지 규칙) — Stop은 신호만, 루프가 acquire 대기(200 ms) 안에 닫는다.
 - **(D) 아직 안 정한 것(다음 슬라이스)**: 결과 출력(`compass_event` user event 단위 — 16개 번호를 모든 플러그인이 나눠 씀), 플러그인 웹 메뉴 탭, `.enc` 패키징(`plugin.conf`·`info.dat`·`startapp.sh`), 제품 보드 기본값 전환.
+
+## GD-100 — CCTV 플러그인 패키지: acuris_sed, SDK 틀 복사, 로그는 앱이 직접
+- **Accepted.** 2026-11-27 사용자 결정(이름·버전·8090). [history/041](history/041_plugin_packaging.md). GD-099(Compass 연동)의 다음 단계.
+- **(A) 이름·버전**: `PLUGIN_NAME=acuris_sed`(카메라 `/mnt/plugin/acuris_sed/`, 웹 메뉴 이름 — 설치 후 바꾸기 어려움), `APPNAME=acused`, 첫 버전 `0.1.0`(`web/info.dat`).
+- **(B) 틀**: SDK v1.3.0 `install/default_plugin`을 `platforms/ambarella/plugin/`에 복사해 git으로 관리(SDK가 바뀌면 diff). 펌웨어가 부르는 `setup.sh`·`pre/post_startup.sh`·`script/uninstall·logbackup·factory_reset.sh`는 **그대로**. 고친 것은 `plugin.conf`·`web/info.dat`(웹 메뉴 `showingmenu no`, `<userevent>` 없음 — 이벤트 단위 결정 전)·`web/pluginlang.json`·`script/startapp.sh`(`ARGS="--config bin/config.yaml"` + 시작할 때 웹 포트 방화벽 ACCEPT — 카메라 iptables는 메모리에만 있음).
+- **(C) 구성**: 카메라 `setup.sh`가 `pre/post_startup.sh·bin·lib·libs·script·web`만 복사하므로 실행 파일·`config.yaml`(= `config-plugin.yaml`)·`rules/`·`models/`·`BUILD_INFO`·`MANIFEST.md5`는 `bin/`(SDK 예제도 모델을 bin/에), `libcompass.so.1`·`libonnxruntime.so.1.25.1`은 `lib/`(rpath `$ORIGIN/../lib`).
+- **(D) 로그**: `start-stop-daemon --background`가 표준 출력을 버린다 → 앱이 `output.log_file`(`../logs/acused.log`)에 직접 쓰고 `log_max_mb`(기본 5) 넘으면 `.1`로 회전(디스크 최대 약 2배). `startapp.sh` 리다이렉트 방식은 원본 수정이 커지고 회전이 안 돼 기각. 설정이 없으면 예전처럼 표준 에러.
+- **(E) 빌드·서명**: `make_plugin.sh` = `build.sh`(cv72 gcc, `-s -w`) → `dist/plugin/_stage/<이름>/` → 치환 → `tar czf plugin-<이름>-V<버전>-<날짜>.bin` → SDK `install/enc2_sign.sh`(SDK 폴더에서, `protect/`는 SDK·펌웨어와 짝이라 복사 안 함) → `enc2_verify`. 키는 `ENC2_KEY_DIR`(git 밖). passphrase는 사람이 입력.
+- **(F) 8090 모니터**: 시험 동안 켬(`output.web.addr ":8090"`, 인증 없음 — LAN 전제). 제품 배포 전에 끈다(설정 `""` + `startapp.sh WEB_PORT=`).
 

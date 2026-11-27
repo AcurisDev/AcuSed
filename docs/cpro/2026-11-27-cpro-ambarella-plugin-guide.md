@@ -1,7 +1,7 @@
 # CPRO Ambarella CCTV SED 플러그인 — 구현·빌드·패키징 정리
 
-- 작성일: 2026-11-27
-- 상태: active (진행 중 — 오디오 입력까지 구현, 보드 미검증, 패키징 미착수)
+- 작성일: 2026-11-27 (같은 날 041 패키징 반영)
+- 상태: active (진행 중 — 오디오 입력·패키징 스크립트 구현, 실제 서명 패키지·보드 미검증)
 - 범위: CPRO CCTV 카메라(Ambarella CV72)에 AcuSed를 **카메라 플러그인**으로 올리는 일
 - 관련: [GD-093](../decisions.md)(ipnc 8k 입력) · [GD-099](../decisions.md)(Compass SDK 연동) · history [033](../history/033_cctv_board_bundle.md)·[034](../history/034_cctv_ipnc_audio.md)·[035](../history/035_live_memory_leak.md)·[039](../history/039_compass_audio_source.md) · 보드 조사 [2026-11-02](2026-11-02-cpro-board-system-survey.md) · 시험 보고 [acuris-sed-test-report](acuris-sed-test-report.md)
 
@@ -20,7 +20,7 @@
 | 서명 인증서(vendor ID 1001) | ✅ 수령·체인 검증 |
 | 보드에서 실제 오디오 수신 | ⬜ 미검증(제품 보드 펌웨어의 Compass 1.3 audio 지원 여부 미확인) |
 | 결과 출력(카메라 이벤트 `compass_event`) | ⬜ 미착수(이벤트 단위 결정 필요) |
-| 플러그인 패키징(`.enc`) | ⬜ 미착수(이름·버전·8090 모니터 결정 필요) |
+| 플러그인 패키징(`.enc`) | 🔨 틀·`make_plugin.sh` 구현(041, GD-100), 가짜 자산으로 서명 전 `.bin`까지 확인. 실제 모델·ORT 자산과 passphrase로 서명하는 것은 남음 |
 
 ## 2. 개발 환경
 
@@ -131,7 +131,7 @@ TOOLCHAIN=/home/dev/project/cpro/toolchains/cortex-a76-2025.02-gcc14.2-linux5.15
 # 기본 태그 'onnx live zmq compass'. compass 없이: TAGS='onnx live zmq'
 ```
 
-- 결과물: ELF aarch64, 13.5 MB. 의존(NEEDED)은 `libcompass.so.1`·`libresolv.so.2`·`libm.so.6`·`libc.so.6`이고, 요구 glibc는 2.34 이하다.
+- 결과물: ELF aarch64, 9.0 MB(041부터 `-s -w`, 그 전 13.5 MB). 의존(NEEDED)은 `libcompass.so.1`·`libresolv.so.2`·`libm.so.6`·`libc.so.6`이고, 요구 glibc는 2.34 이하다.
 - rpath는 `$ORIGIN/lib:$ORIGIN/assets/lib:$ORIGIN/../lib`이다. 지금의 묶음(`assets/lib`)과 플러그인 패키지(`bin/` → `../lib`) 둘 다에서 라이브러리를 찾는다.
 - ORT(`libonnxruntime.so.1.25.1`)는 링크하지 않는다. 실행할 때 `backend.ort_library` 경로로 연다.
 - 게이트: 태그 없는 `go build/vet/test ./...`는 CGO 없이 통과한다. arm64 태그 빌드는 cv72 gcc로 `go vet -tags 'onnx live zmq compass'`가 통과한다.
@@ -186,9 +186,11 @@ audio:
 - **확인**: `install/protect/enc2_verify -r protect/root.crt _package/<file>.enc`를 실행해 `OK vendor 1001 (acuris)`가 나와야 한다.
 - 카메라에 올렸다가 "decode" 단계에서 실패하면 `vendor_kit/README.md` §5의 표를 본다(인증서·서명·seal key 불일치 등).
 
-### 5.4 AcuSed 패키지 계획 (미착수 — 결정 후 구현)
+### 5.4 AcuSed 패키지 (041에서 구현, GD-100)
 
-SDK 예제의 `make_plugin.sh`는 CMake 빌드와 묶여 있다. 그래서 **빌드는 `build.sh`가 하고, 폴더 구성·tar·서명만 SDK 방식을 따른다**.
+결정(2026-11-27 사용자): 이름 **`acuris_sed`**, 첫 버전 **0.1.0**, 8090 웹 모니터 **켬**(시험용).
+
+SDK 예제의 `make_plugin.sh`는 CMake 빌드와 묶여 있다. 그래서 **빌드는 `build.sh`가 하고, 폴더 구성·tar·서명만 SDK 방식을 따른다** → `platforms/ambarella/make_plugin.sh`.
 
 ```
 /mnt/plugin/<PLUGIN_NAME>/
@@ -197,22 +199,27 @@ SDK 예제의 `make_plugin.sh`는 CMake 빌드와 묶여 있다. 그래서 **빌
 ├── bin/rules/*.yaml        판정 규칙 4개
 ├── bin/models/…            모델 5개 (~17 MB) — 모델은 bin/에 둔다(SDK 예제 관례, 복사 목록 안)
 ├── lib/libcompass.so.1, lib/libonnxruntime.so.1.25.1 (~18 MB)
-├── script/startapp.sh      --config 전달, 출력은 logs/acused.log(크기 제한)
+├── script/startapp.sh      --config 전달 + 8090 방화벽 열기(나머지는 SDK 원본)
 ├── script/uninstall.sh · logbackup.sh · factory_reset.sh
 ├── web/info.dat · pluginlang.json (· www/ 상태 탭은 나중에)
 └── pre_startup.sh · post_startup.sh · setup.sh
 ```
 
-- 새로 만들 것:
-  - `platforms/ambarella/plugin/`: SDK `default_plugin` 틀을 복사하고 이름과 인자를 바꾼다.
-  - `platforms/ambarella/make_plugin.sh`: `build.sh` → 위 구성대로 `_stage/`에 모음 → `@PLUGIN_NAME@` 치환 → `tar czf …bin` → `enc2_sign.sh` → `enc2_verify`.
-- 크기는 압축 후 약 25~30 MB로 예상한다. 카메라 업로드 크기 제한은 문서에 없어 보드에서 확인해야 한다.
+- 만든 것:
+  - `platforms/ambarella/plugin/`: SDK `default_plugin` 틀 복사. **그대로** `setup.sh`·`pre/post_startup.sh`·`script/uninstall·logbackup·factory_reset.sh`. **고침** `plugin.conf`·`web/info.dat`(버전·설명, 웹 메뉴·이벤트 없음)·`web/pluginlang.json`·`script/startapp.sh`(`ARGS="--config bin/config.yaml"` + `open_web_port`).
+  - `platforms/ambarella/config-plugin.yaml` → 패키지 `bin/config.yaml`(source compass, 경로는 bin/ 기준, `log_file: ../logs/acused.log`).
+  - `platforms/ambarella/make_plugin.sh`: `build.sh` → `_stage/<이름>/`에 모음 → `@PLUGIN_NAME@`·`@APPNAME@` 치환 → `tar czf …bin` → SDK `enc2_sign.sh` → `enc2_verify`. `NOSIGN=1`이면 `.bin`까지.
+  - 로그: 앱이 `output.log_file`로 직접 쓴다(5MB 넘으면 `.1`로 회전) — `start-stop-daemon --background`가 표준 출력을 버리기 때문. 그래서 `startapp.sh`는 원본에 가깝게 유지.
+  - 결과 위치: `platforms/ambarella/dist/plugin/`(git 제외). `_stage/acuris_sed/`가 카메라에 설치될 모습.
+- 크기: 실행 파일 9.0 MB(`-s -w`), 모델 약 17 MB, ORT 18 MB → 압축 후 약 25 MB로 예상한다. 카메라 업로드 크기 제한은 문서에 없어 보드에서 확인해야 한다.
+- `info.dat`에서 웹 메뉴(`showingmenu no`)와 `<userevent>`를 뺐다. 카메라가 이런 info.dat를 문제없이 받는지는 보드에서 확인해야 한다(미검증).
+- 시험 전 주의: 예전 `run.sh` 설치본(`/mnt/plugin/acuris/acused`)이 돌고 있으면 먼저 멈춘다. 같은 실행 파일 이름(`pidof acused`)과 같은 포트(8090)를 쓴다.
 - 패키지를 만들려면 모델과 ORT 자산이 이 PC의 `platforms/ambarella/assets/`에 있어야 한다. 지금은 맥에만 있다(ASSETS.md).
 
 ## 6. 남은 일 · 정할 것
 
 1. **보드 확인(우선)**: 제품 보드에서 `--source compass`로 청크가 오는지, 카메라 캡처 속도·입력 종류·GAP이 어떤지 본다. 되면 `config.yaml` 기본값을 compass로 바꾸고 GD-093을 Superseded 처리한다. 16k PCM 인식률도 다시 재고 8k와 비교한다.
-2. **패키징**: 플러그인 이름(`acused` / `acuris_sed` …), 첫 버전(예: 0.1.0), 8090 웹 모니터를 켤지(방화벽을 여는 방식이라 기본은 끄는 쪽을 권장) 정해야 한다.
+2. **실제 패키지 만들기**: 맥의 모델·ORT 자산을 이 PC `platforms/ambarella/assets/`로 복사 → `make_plugin.sh` 실행(passphrase 입력) → 카메라에 올려 설치·시작·로그·8090 모니터 확인. 제품 배포 전에는 8090을 끈다(`output.web.addr: ""`, `startapp.sh` `WEB_PORT=`).
 3. **결과 출력**: `compass_event` 단위를 정해야 한다. 제안은 위험 종류별 5~6개(비명·총성·유리 깨짐·사이렌/경보·차량 사고)에 "all"을 더하는 것이고, 대안은 위험 등급별이다. 상태 JSON을 만들어 플러그인 웹 탭이 보게 한다.
 4. 선택: `compass_osd`로 영상에 감지 문구 표시, `compass_meta` ONVIF 메타데이터.
 5. NPU(CVflow)는 다음 문제다(사용자 결정, GD-087).
