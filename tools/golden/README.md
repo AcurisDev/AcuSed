@@ -19,7 +19,7 @@ detect 로직은 순수 float64 파이썬(수치에 numpy 미사용)이라 머�
 ## 출력 구조
 
 ```
-go_port/testdata/detect/
+testdata/detect/
   manifest.json                    시나리오 목록/프레임 수
   <scenario>/
     config.json                    EventDetectionConfig (frozen dataclass → dict). Go가 동일 파라미터로 재현
@@ -79,7 +79,7 @@ conda activate py310 && python3 tools/golden/gen_sed_onnx_golden.py
 - 입력은 **seed 고정 합성 신호**(리샘플/실오디오 비결정성 회피; scipy 불필요).
 - 모델 가중치는 gitignore 로컬 아티팩트라, 사용한 **모델 파일명 + sha256**을 `config.json`에 기록한다(재현자가 동일 파일 사용).
 
-출력: `go_port/testdata/sed_onnx/<scenario>/{config.json, input.jsonl, expected.jsonl}` + `manifest.json`.
+출력: `testdata/sed_onnx/<scenario>/{config.json, input.jsonl, expected.jsonl}` + `manifest.json`.
 `input.jsonl`=`{frame, sample_rate_hz, pcm[]}`, `expected.jsonl`=`{frame, class_scores{}}`(521 클래스).
 
 ### Go 대조

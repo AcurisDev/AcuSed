@@ -1,6 +1,6 @@
 # 테스트 계획 (Test Plan)
 
-Go 포팅(`go_port/`)의 테스트 전략. 이 프로젝트는 일반 앱이 아니라 **포팅**이므로 최우선 목표는 "새 코드가 잘 도는가"가 아니라 **"Python 원본과 동등한가(parity)"** 이다.
+Go 포팅(저장소 루트 모듈, 예전 `go_port/` — GD-094)의 테스트 전략. 이 프로젝트는 일반 앱이 아니라 **포팅**이므로 최우선 목표는 "새 코드가 잘 도는가"가 아니라 **"Python 원본과 동등한가(parity)"** 이다.
 
 - 설계 근거: [go_porting_plan.md](go_porting_plan.md) (§5 parity 전략을 확장)
 - 실제 구현 계약: [python_dev_status.md](python_dev_status.md)
@@ -28,7 +28,7 @@ Go 포팅(`go_port/`)의 테스트 전략. 이 프로젝트는 일반 앱이 아
 - Go 표준 `testing` + 테이블 테스트. 서드파티 assert 라이브러리는 지양(표준으로 충분).
 
 ### L2. Parity 테스트 (골든 fixture 대조) — 최우선
-- Python 결정적 실행 결과(메시지 시퀀스 JSON)를 `go_port/testdata/`에 fixture로 저장.
+- Python 결정적 실행 결과(메시지 시퀀스 JSON)를 `testdata/`에 fixture로 저장.
 - Go 결과와 대조. **판정 기준**: (1) FSM 상태전이 시퀀스·프레임 동등, (2) 수치 허용오차 `score ±1e-4`.
 - 담당: `parity-verifier` 에이전트.
 
@@ -75,7 +75,7 @@ Go 포팅(`go_port/`)의 테스트 전략. 이 프로젝트는 일반 앱이 아
 
 1. **입력 고정**: 결정적 시나리오(합성 score 시퀀스, 또는 지정 wav 파일). 랜덤/실시간 요소 배제.
 2. **생성기 실행 (detect, 구현됨)**: `python3 tools/golden/gen_detect_golden.py` — Python 원본을 **import만** 하여(원본 불변) `EventDetector.process_scores`를 프레임별로 돌려 덤프. smoke_phase4 시나리오에서 착안했으나 smoke 스크립트 자체는 assert/print라 골든 덤퍼가 아니다. Python 3.10 + numpy 면 어디서든 동일 재현(로컬은 conda `py310` 권장). 상세: [../tools/golden/README.md](../tools/golden/README.md).
-3. **저장**: `go_port/testdata/detect/<scenario>/{config.json, input.jsonl, expected.jsonl}` + `manifest.json`. `expected.jsonl` 한 줄 = 한 프레임(class_transitions + severity_transition + snapshot).
+3. **저장**: `testdata/detect/<scenario>/{config.json, input.jsonl, expected.jsonl}` + `manifest.json`. `expected.jsonl` 한 줄 = 한 프레임(class_transitions + severity_transition + snapshot).
 4. **Go 대조**: 동일 입력을 Go에 넣어 출력 → 상태전이 시퀀스·프레임 일치 + 수치 허용오차(±1e-4) 검사. `snapshot.aggregate_score`가 주 신호.
 5. **SED+ONNX 골든(M6, 이후)**: `smoke_phase3_file_sed_onnx.py`(wav+모델)용 별도 생성기를 M6에서 추가.
 5. **회귀 고정**: fixture는 커밋해 회귀 방지. Python이 바뀌면(원칙상 안 바뀜) 재생성.

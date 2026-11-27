@@ -14,6 +14,7 @@ REPO="$(cd "$HERE/../.." && pwd)"
 OUT="${OUT:-$HERE/dist/bin/acused}"
 mkdir -p "$(dirname "$OUT")"
 
+# GOWORK=off: 빌드 머신(Ubuntu + SDK)에는 상위 SED go.work가 없다 — 이 모듈만 단독으로 빌드한다.
 export GOWORK=off CGO_ENABLED=1 GOOS=linux GOARCH=arm64
 if [ "${ZIG:-0}" = "1" ]; then
   command -v zig >/dev/null || { echo "error: zig 없음 — brew install zig" >&2; exit 1; }

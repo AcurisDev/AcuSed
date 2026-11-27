@@ -6,5 +6,6 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 mkdir -p "$HERE/dist"
+# GOWORK=off: 상위 SED go.work 유무와 상관없이 이 모듈만 단독으로 빌드한다(워크스페이스 밖 clone에서도 같은 결과).
 ( cd "$REPO" && GOWORK=off CGO_ENABLED=1 go build -tags 'onnx live zmq' -o "$HERE/dist/acused" ./platforms/mac )
 ls -l "$HERE/dist/acused"

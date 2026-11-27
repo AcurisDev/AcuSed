@@ -36,7 +36,7 @@
 ## Go 개발 환경
 
 - Go 모듈은 저장소 루트(`github.com/milesgo/acused`). 도메인 그룹형 패키지.
-- 상위 SED 워크스페이스 `go.work`가 이 모듈의 예전 경로(`PyToGo/go_port`)를 가리키는 동안에는 Go 명령에 `GOWORK=off`를 붙인다(루트 총괄이 갱신하기 전까지).
+- 상위 SED 워크스페이스(`Acuris/SED/go.work`)가 이 모듈(`./AcuSed`)을 포함하므로 워크스페이스 안에서는 그냥 `go build/vet/test`를 쓴다(루트 SD-012). `GOWORK=off`는 **워크스페이스 밖에서 단독으로 빌드할 때만**(보드·Ubuntu 빌드 머신에 clone한 경우 등) — `platforms/*/build.sh`는 그런 환경을 위해 이미 붙인다.
 - 빌드 태그: `onnx`(ORT, CGO) · `live`(오디오 장치, CGO) · `zmq`. 태그 없는 `go build/vet/test ./...`는 CGO 없이 통과해야 한다.
 - **go.mod 지시어 `go 1.25.0`**(GD-092, GD-004 대체) — SIREN `go.work`의 Go 모듈 전부를 가장 높은 버전에 맞춘다. 개발 툴체인은 최신이어도 되고, 오프라인·펌웨어 빌드 머신은 Go 1.25 이상을 둔다. (이전에는 Linux 배포판 범용성 때문에 1.23으로 낮게 유지했다.)
 - 개발 머신 버전 ≠ 타깃. 크로스 컴파일로 배포: `GOOS=linux GOARCH=amd64|arm64 go build ./...`.

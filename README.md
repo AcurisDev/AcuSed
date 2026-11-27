@@ -77,7 +77,7 @@ ORT_DYLIB_PATH=<libonnxruntime> go test -tags 'onnx live zmq' ./...
 | Ambarella | Ubuntu + SDK `CC`로 `platforms/ambarella/build.sh` → `make_bundle.sh` | [platforms/ambarella/README.md](platforms/ambarella/README.md) |
 | Rockchip | 예정 | [platforms/rockchip/README.md](platforms/rockchip/README.md) |
 
-상위 SED 워크스페이스(`go.work`)가 다른 경로를 가리키는 동안에는 `GOWORK=off`를 붙인다(플랫폼 스크립트는 이미 붙인다).
+상위 SED 워크스페이스(`Acuris/SED/go.work`) 안에서는 그대로 빌드한다(워크스페이스가 이 모듈을 포함). `GOWORK=off`는 워크스페이스 밖에서 단독으로 빌드할 때만 필요하다(플랫폼 스크립트는 이미 붙인다).
 
 ## 핵심 계약
 

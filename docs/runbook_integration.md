@@ -1,5 +1,7 @@
 # 실기 통합 검증 런북 (CPU 기준선)
 
+> **주의(2026-11-27, 036 재구성 이후)**: 아래 명령은 재구성 이전 형식이다 — `go_port/` 폴더는 저장소 루트로 옮겨졌고(`cd go_port` 불필요), 생산 러너 `cmd/acu-sed`와 그 플래그는 플랫폼 실행 파일 `platforms/<p>`의 `acused --config config.yaml`로 바뀌었다(스모크는 `cmd/acused-smoke`). 단계(V0~V6)와 판정 기준은 그대로 유효하다. 현재 빌드·실행은 [README](../README.md)와 `platforms/<p>/README.md`를 따른다.
+
 CPU 기준선(mac/Linux)이 기능적으로 완성된 시점에서, **각 슬라이스의 골든/합성 검증을 넘어 실제 바이너리·실제 오디오·마이크로 end-to-end를 확인**하기 위한 단계별 절차다. 크로스컴파일/배포 착수 전에 한 번 통과시켜 두는 것을 권장.
 
 - 대상 러너: `cmd/acu-sed`(생산, unbounded, 시그널 graceful) · `cmd/acu-sed-smoke`(bounded, 파일 리플레이 결정적)

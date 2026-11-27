@@ -1,8 +1,8 @@
 # 파이프라인 개요: 마이크 입력 → SED → ASR
 
-PyToGo(Go 포팅)의 실시간 오디오 파이프라인 전체 흐름을 한 장으로 이해하기 위한 참조 문서다. 마이크(또는 WAV) 입력이 어떻게 SED(사운드 이벤트 감지)·Event Detection·Speech 분기(FSM→세그먼트→ZeroMQ)·ASR까지 흐르는지, 각 스테이지가 어떤 큐/정책으로 연결되는지 정리한다.
+AcuSed(구 PyToGo, Go 포팅)의 실시간 오디오 파이프라인 전체 흐름을 한 장으로 이해하기 위한 참조 문서다. 마이크(또는 WAV) 입력이 어떻게 SED(사운드 이벤트 감지)·Event Detection·Speech 분기(FSM→세그먼트→ZeroMQ)·ASR까지 흐르는지, 각 스테이지가 어떤 큐/정책으로 연결되는지 정리한다.
 
-- 조립부는 `internal/app.Run`(생산 러너 `cmd/acu-sed`, 스모크 `cmd/acu-sed-smoke`가 공유).
+- 조립부는 `internal/app.Run`(공개 API `acused.Run` → 플랫폼 실행 파일 `platforms/<p>`의 `acused`, 개발 도구 `cmd/acused-smoke`·`cmd/acused-eval`가 공유 — 036).
 - 모든 스테이지는 **goroutine**이고 서로 **직접 호출하지 않는다** — 채널(큐)과 RingBuffer로만 연결.
 - **오디오 데이터는 큐로 흐르지 않는다.** 오직 RingBuffer로만 공유(overwrite 허용). 큐에는 점수·이벤트·명령 같은 제어 메시지만.
 
@@ -100,7 +100,7 @@ Speech FSM/ASR가 켜지면 `sed_score`를 detect와 speech 두 소비자가 **�
 ### 9. Supervisor — `internal/rt`
 `system_event` 버스의 **유일 소비자**. 이벤트 정책(`Decide`)으로 `AUDIO_FATAL`·코어 스테이지 `THREAD_DIED`는 **graceful shutdown**(주입받은 `cancel` 1회 호출, os.Exit 금지), `QUEUE_FULL`·`AUDIO_ERROR`·사이드브랜치 사망은 관측만(GD-038~042). Speech/Segment 사망이 메인 파이프라인을 내리지 않음(PRD §8).
 
-### 10. 러너 / 수명주기 — `cmd/acu-sed`, `internal/app`
+### 10. 러너 / 수명주기 — `platforms/<p>`(`internal/platform` 실행기), `internal/app`
 생산 러너는 `signal.NotifyContext(SIGINT/SIGTERM)`로 root context를 만들고, 종료 트리거 3소스(**OS 시그널 · Supervisor 치명 · 작업 완료**)가 모두 **하나의 context cancel로 수렴**한다. 모든 스테이지는 `ctx.Done()`으로 정리·합류(강제 종료 없음). exit code: 정상/시그널 0, 치명 shutdown 1, setup 오류 2. 예외는 crash 대신 `THREAD_DIED` system event로 승격(`Runner`).
 
 ---

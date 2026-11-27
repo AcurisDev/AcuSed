@@ -10,13 +10,13 @@ model: sonnet
 ## 기준
 - 완전 비트 일치가 아니라 (1) FSM 상태전이 시퀀스 동등 + (2) 수치 허용오차(예: score ±1e-4).
 - 전이 타이밍(어느 프레임에서 ONSET/ACTIVE/severity 변화)은 **정확히 일치**해야 한다.
-- **detect 골든**(구현됨): 생성기 `tools/golden/gen_detect_golden.py`(원본 import만) → fixture `go_port/testdata/detect/<scenario>/{config,input,expected}.jsonl`. 상세 `tools/golden/README.md`, 대조 기준 `docs/test_plan.md` §2 L2.
+- **detect 골든**(구현됨): 생성기 `tools/golden/gen_detect_golden.py`(원본 import만) → fixture `testdata/detect/<scenario>/{config,input,expected}.jsonl`. 상세 `tools/golden/README.md`, 대조 기준 `docs/test_plan.md` §2 L2.
 - **SED+ONNX 골든**(M6, 이후): `smoke_phase3_file_sed_onnx.py`(wav+모델) 기반 별도 생성기.
 - 실행 환경: Python 3.10 + numpy(로컬은 conda `py310` 권장). detect 로직은 순수 float64라 머신 무관 재현.
 
 ## 절차
 1. 검증 대상 계약을 `docs/python_dev_status.md`/코드에서 확정.
-2. detect 골든이 없으면 `python3 tools/golden/gen_detect_golden.py`로 생성(`go_port/testdata/detect/`).
+2. detect 골든이 없으면 `python3 tools/golden/gen_detect_golden.py`로 생성(`testdata/detect/`).
 3. Go 결과와 대조: 상태전이 순서·프레임·수치 허용오차.
 4. `go test ./...`로 단위 parity 테스트 실행.
 

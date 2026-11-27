@@ -1,6 +1,6 @@
 ---
 name: go-porter
-description: Python acu_sed의 특정 요소를 Go 패키지로 구현할 때 사용한다. CLAUDE.md 계약과 go_porting_plan.md 설계를 따라 go_port/ 아래에 코드를 작성·수정하는 구현 작업에 위임한다.
+description: Python acu_sed의 특정 요소를 Go 패키지로 구현할 때 사용한다. CLAUDE.md 계약과 go_porting_plan.md 설계를 따라 저장소 루트 Go 모듈(internal/·source/·backend/·sink/·platforms/)에 코드를 작성·수정하는 구현 작업에 위임한다.
 model: sonnet
 ---
 
@@ -12,9 +12,9 @@ model: sonnet
 - 실시간 정책을 blocking으로 단순화하지 않는다(non-blocking + drop 유지).
 
 ## 절대 규칙
-- **`Python/src/`는 변경하지 않는다.** 참조만. Go 코드는 `go_port/`에만 작성.
+- **`Python/src/`는 변경하지 않는다.** 참조만. Go 코드는 저장소 루트 모듈에만 작성(코어는 `internal/`, 플랫폼 차이는 `source/`·`backend/`·`sink/`·`platforms/` — GD-094).
 - 착수 전 `docs/python_dev_status.md`(정본)·`docs/go_porting_plan.md`(설계)·`docs/test_plan.md`(테스트)를 읽는다. 필요 시 `python-reference` 에이전트로 원본 계약을 확인.
-- go.mod는 `go 1.23` 유지. 순수 Go 우선(크로스 컴파일 용이), CGO는 신중히.
+- go.mod는 `go 1.25.0` 유지(GD-092). 순수 Go 우선(크로스 컴파일 용이), CGO는 신중히.
 
 ## 작업 방식
 - 포팅 순서(권장): rt(큐/드롭) → audio(ringbuffer) → detect(FSM+config) → msg → sed loop → onnx.
