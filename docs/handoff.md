@@ -10,7 +10,10 @@ Python 실시간 오디오 SED(Sound Event Detection) 엔진 `acu_sed`(`Python/s
 
 **절대 규칙**: `Python/src/`는 참조 전용(SSoT), **절대 수정 금지**. 대용량 자산(onnx/rknn/npz/wav/rfft)은 리포 미추적(gitignore).
 
-## 현재 상태 (2026-11-27 — 마지막 작업 history 039(CPRO 플러그인 SDK compass_audio 입력) · GD-099)
+## 현재 상태 (2026-11-27 — 마지막 작업 history 040(CPRO 플러그인 정리 문서) · GD-099)
+
+> **★040 CPRO Ambarella 플러그인 정리 문서★** Ambarella CCTV 플러그인 작업의 **단일 진입 문서**: [docs/cpro/2026-11-27-cpro-ambarella-plugin-guide.md](cpro/2026-11-27-cpro-ambarella-plugin-guide.md) — 경과·빌드 머신 폴더 지도·Compass SDK 규칙·구현(039)·**패키징 규칙**(setup.sh 복사 목록 `pre/post_startup.sh·bin·lib·libs·script·web`, `<status>running`일 때만 부팅 자동 시작, startapp = start-stop-daemon·SIGTERM, 서명 `enc2_sign.sh`·검증 `enc2_verify`)·패키지 구성안·남은 결정(플러그인 이름·첫 버전·8090 on/off·이벤트 단위). 이 작업을 이어받으면 이 문서부터. 상세 [history/040](history/040_cpro_plugin_guide_doc.md).
+
 
 > **★039 CPRO 플러그인 SDK(Compass) 연동 1단계(GD-099)★** CPRO가 플러그인 SDK v1.3.0(`cpro/plugin/plugin-sdk-example_v1.3.0_20261117/`, libcompass 1.3)과 서명 인증서(`cpro/certs/vendor.crt`, vendor ID 1001)를 줬다 — **이 프로젝트의 Ambarella 목표는 펌웨어 빌드가 아니라 "플러그인 정책대로 오디오를 받고 SED를 플러그인(.enc)으로 올리는 것"**(사용자). `compass_audio`가 마이크를 **PCM 16 kHz** 100 ms 청크로 줘서 034의 품질 요청(8k G.711 대체)이 충족된다. **`platforms/ambarella/compass/`**에 cgo 한 바이너리로 붙였다(`-tags compass`, C 호출은 `client_cgo.go`뿐, 청크 처리·재시도는 순수 Go로 가짜 client 시험) — 설정 `audio.source: compass` + `audio.compass{rate 16000, mono mix, queue}`. `build.sh`는 cv72 gcc 14.2(`TOOLCHAIN`, 기본 SDK 표준 위치)로 `assets/lib/libcompass.so.1`을 링크한다(rpath `$ORIGIN/lib:$ORIGIN/assets/lib:$ORIGIN/../lib`). 이 WSL 빌드 머신(`/home/dev/project/cpro`, Go 1.27.4)에서 크로스 빌드 확인. **보드 미검증 → `config.yaml` 기본값은 아직 ipnc**. 다음: 보드 수신 확인 → `compass_event` 출력(user event 단위 결정) → 플러그인 패키징(.enc, `ENC2_KEY_DIR=cpro/plugin/vendor_kit/enc2_keys`). 상세 [history/039](history/039_compass_audio_source.md).
 
