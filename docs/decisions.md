@@ -988,3 +988,28 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(E) 방향(2026-11-04 사용자 결정)**: 우리 엔진은 카메라 입장에서 플러그인이다 → 오디오 드라이버·믹싱 공유(ALSA file 탭 등)는 시스템 변경이 커서 하지 않는다. **CPRO에 플러그인 오디오 스트림 품질 상향(캡처 16k 이상·플러그인용 무압축 PCM16·헤더 형식 명시·코덱 변경 시 끊김 수정)을 요청**하고 계속 60001을 받는다. 엔진은 헤더의 샘플레이트를 따르므로 속도 변경엔 수정이 필요 없고, PCM16은 형식 확정 후 추가.
 - **(D) 실행**: `run.sh`가 `pidof ipnc`로 제품 보드를 알아보고 `--source ipnc`를 쓴다. 믹서(DMIC Gain)·`/etc/asound.conf`는 건드리지 않는다(카메라 웹 Audio Volume이 정한다). 웹 포트 8090(8080은 vca_core_app), 시작할 때마다 iptables ACCEPT(재부팅 시 사라짐). 설치 위치 `/mnt/plugin/acuris/siren`.
 
+
+## GD-094 — 프로젝트 재구성: AcuSed (공통 엔진 + 플랫폼별 폴더)
+- **Accepted.** 2026-11-27 사용자 결정. [history/036](history/036_restructure_acused.md). GD-004·GD-092의 go_port 위치 서술을 대체(지시어 1.25.0은 유지).
+- **(A) 이름**: 프로젝트·저장소 **AcuSed**(GitHub `Milesgo/AcuSed`, 비공개). Go 모듈 경로 **`github.com/milesgo/acused`**(Go 관례대로 소문자), 공개 패키지 이름 `acused`, 실행 파일 `acused`. Python 참조 원본 `acu_sed`는 그대로. 제품·시스템 표기는 SEIREN(루트 규칙). "PyToGo"는 포팅 때 붙인 이름이라 더 쓰지 않는다.
+- **(B) 위치**: `go.mod`를 `go_port/`에서 **저장소 루트**로 옮긴다(그래야 `github.com/milesgo/acused`로 import된다). `go_port/{cmd,internal,configs,testdata}` → 루트.
+- **(C) 역할**: SEIREN(멀티센싱 상황 판단, Go)이 이 모듈을 **import**해서 쓴다. 종합 판단은 SEIREN 몫이고 AcuSed는 소리 인식 결과(이벤트)를 낸다 → 루트 공개 API 패키지 `acused`(Run·Options·Config·입력/출력/백엔드 인터페이스). 엔진 코어는 `internal/`에 둔다.
+- **(D) 플랫폼**: `platforms/<mac|ambarella|rockchip>/`에 플랫폼마다 **자기 main**·설정·실행/패키징 스크립트를 둔다. 맥 + Ambarella를 먼저 만들고 Rockchip은 자리만 둔다.
+- **(E) 입력**: 맥 = 오디오 장치(XVF3800 USB 포함), Rockchip = 오디오 장치(XVF3800 I2S 예정), Ambarella CCTV = 플러그인 오디오(현재 ipnc TCP 60001, 향후 CPRO C SDK). 입력 구현은 `source/`에 두고 플랫폼 설정으로 고른다.
+
+## GD-095 — 추론 백엔드: 공통 ONNX, 플랫폼 전용은 나중에 추가
+- **Accepted.** 2026-11-27 사용자 결정. GD-032(CPU 먼저 → RKNN 후속)와 같은 방향.
+- 공통 개발·기본 백엔드는 **ONNX Runtime(CPU)** — `backend/onnx`. 엔진은 `sed.Model`(공개 이름 `acused.Model`) 인터페이스만 본다.
+- RKNN(Rockchip NPU)·CVflow(Ambarella) 등 플랫폼 전용 백엔드는 **나중에** 해당 플랫폼 폴더에 아티팩트(모델·라이브러리)와 함께 추가한다.
+
+## GD-096 — 자산은 플랫폼 폴더에 복사·git 제외, 빌드는 각 플랫폼 환경에서
+- **Accepted.** 2026-11-27 사용자 결정.
+- **(A) 자산**: 모델(.onnx 등)·ORT 라이브러리·SDK 라이브러리는 `platforms/<p>/assets/`에 **복사해 두고 git에서 제외**한다. 추적하는 것은 목록·출처·해시(`platforms/<p>/ASSETS.md`)뿐.
+- **(B) 빌드**: 크로스 툴체인을 만들지 않는다. 소스는 GitHub로 공유하고 **각 플랫폼 환경에서 빌드**한다 — 맥은 맥에서, Rockchip·Ambarella는 Ubuntu에서 각 SDK 툴체인으로(`CC`·`CGO_*` 환경변수를 SDK가 준다). 지금 맥에서 쓰는 zig arm64 빌드는 개발 편의로만 남긴다.
+- **(C) 빌드 태그**: CGO가 필요한 것만 태그로 격리 — `onnx`(ORT), `live`(malgo 오디오 장치), `zmq`. 태그 없는 `go build/vet/test ./...`는 CGO 없이 통과해야 한다(기존 게이트 유지).
+
+## GD-097 — 설정: 엔진 규칙 + 플랫폼 설정, 플래그 최소화
+- **Accepted.** 2026-11-27.
+- **(A) 엔진 규칙**(`configs/engine/`): 판정 규칙을 성격별 파일로 나눈다 — `detect.yaml`(Python event_detection과 같은 스키마, parity), `speech.yaml`, `asr.yaml`, `composite.yaml`. 로더는 디렉터리면 4개 파일을, 파일이면 예전처럼 한 파일의 섹션을 읽는다(평가 도구 호환).
+- **(B) 플랫폼 설정**(`platforms/<p>/config.yaml`): 입력(source·장치·속도·채널·게인·주소), 백엔드(모델·클래스맵·헤드·ORT 라이브러리), 검출기 on/off(정규화·사이렌·순간음·복합), 음성 구간·ASR, 출력(웹·콘솔·JSONL·ZMQ), 엔진(링 버퍼). 경로는 설정 파일 기준 상대 경로.
+- **(C) 플래그**: `--config` 하나와 시험용 덮어쓰기 몇 개(`--wav`·`--web`·`--name`·`--timeout`·`--capture-dump`·`--log-verbose`·`--print-config`)만. 시작할 때 최종 적용 설정을 로그로 남긴다. 39개 플래그를 스크립트가 들고 다니던 방식(acu-run.sh·run.sh)을 대체.
