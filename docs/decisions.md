@@ -100,13 +100,13 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-090 | **조건부 정규화**(030): `internal/normalize`(`--normalize`) — 창 RMS가 최근 30초 바닥(하위 10%)보다 6dB↑일 때만 **모델에 넘기는 사본**을 목표 −20dBFS로(최대 +20dB, 피크 0.9) 키운다. 가장 안쪽 래퍼라 사이렌·순간음·위험 가중치 음량은 원본. 입력 게인을 올리면 잡음까지 커져 "차량" 오인(DMIC 255) → 소리가 있을 때만. 총성 −10dB 긴급 25→47%. 대가 폭죽·문 총성 오판 0→2. 보드·맥 실행 스크립트 기본 켬(보드 비교에서 켠 쪽이 좋음) | Accepted |
 | GD-091 | **Ambarella 오디오 기준선 갱신 + 데모 실행**(030, GD-087 (C) 대체): 캡처 **48kHz**(16k는 ALSA plug 변환으로 총성이 헤어드라이어로 들림 → 엔진 리샘플러), **DMIC Gain 210(+25.1dB) 고정**(실행마다 재설정·확인, `DMIC=` 제거), 컨트롤 없으면 `arecord -D dmic_gain`으로 생성. 보드 총성은 음향 경로로 고음 −4~7dB·상승 19.5ms → **소프트웨어 EQ 보정은 적용 안 함**, 스피커 배치로 해결. `./run.sh` = 정리·믹서·백그라운드·웹 확인 | Accepted |
 | GD-092 | **go.mod 지시어 `go 1.25.0`**(031, GD-004 대체): SIREN 워크스페이스(`go.work`)의 Go 모듈 4개를 가장 높은 버전(`Motion_Sensor`의 1.25.0)에 맞춤 — PyToGo가 통합 메인으로 Motion_Sensor 패키지를 쓰게 되므로. 루트 결정 SD-008 | Accepted |
-| GD-093 | **CCTV 제품 보드 오디오 = ipnc 플러그인 포트**(034, `--source ipnc`): 127.0.0.1:60001, G.711 µ-law 8k, 믹서는 카메라 설정 | Accepted |
+| GD-093 | **CCTV 제품 보드 오디오 = ipnc 플러그인 포트**(034, `--source ipnc`): 127.0.0.1:60001, G.711 µ-law 8k, 믹서는 카메라 설정 | Superseded → GD-099 (2026-11-27, 입력은 대체 경로로 남김) |
 | GD-094 | **AcuSed 재구성**(036): 이름·go.mod 루트·SEIREN이 import하는 공개 API `acused`·플랫폼 폴더·입력은 `source/`. **(A)의 저장소·모듈 경로는 GD-098로 대체** | Accepted (A 일부 Superseded → GD-098) |
 | GD-095 | **추론 백엔드**(036): 공통 ONNX(CPU) `backend/onnx`, 플랫폼 전용(RKNN·CVflow)은 나중에 플랫폼 폴더에 | Accepted |
 | GD-096 | **자산·빌드**(036): 자산은 `platforms/<p>/assets/`(git 제외, ASSETS.md), 빌드는 각 플랫폼 환경, CGO만 태그 격리 | Accepted |
 | GD-097 | **설정**(036): 엔진 규칙 `configs/engine/` 4파일 + 플랫폼 `config.yaml`, 플래그 최소화 | Accepted |
 | GD-098 | **저장소·모듈 경로 변경**(038, GD-094 (A) 일부 대체): 원격 `AcurisDev/AcuSed`(SSH 별칭 `github.com-acurisdev`), 모듈 **`github.com/acurisdev/acused`** | Accepted |
-| GD-099 | **CPRO 플러그인 SDK(Compass) 연동**(039): cgo 한 바이너리(`-tags compass`, C 호출부만 얇게, 청크 처리는 순수 Go) · 위치 `platforms/ambarella/compass/`(헤더 git, `libcompass.so.1`은 assets) · 입력 `compass_audio` PCM **16 kHz** mono mix · 빠진 청크는 seq 기준 무음 채움(최대 3초) · generation 변경은 무음 없이 리셋 · REFUSED면 캡처 속도로 다시 열기 · 제품 보드 기본값 전환은 보드 확인 뒤 | Accepted (기본값 전환 Pending) |
+| GD-099 | **CPRO 플러그인 SDK(Compass) 연동**(039, 041에서 보드 확인 → GD-093 대체): cgo 한 바이너리(`-tags compass`, C 호출부만 얇게, 청크 처리는 순수 Go) · 위치 `platforms/ambarella/compass/`(헤더 git, `libcompass.so.1`은 assets) · 입력 `compass_audio` PCM **16 kHz** mono mix · 빠진 청크는 seq 기준 무음 채움(최대 3초) · generation 변경은 무음 없이 리셋 · REFUSED면 캡처 속도로 다시 열기 · 제품 보드 기본값 = compass(보드 확인 2026-11-27) | Accepted |
 | GD-100 | **CCTV 플러그인 패키지**(041): 이름 `acuris_sed`·APPNAME `acused`·첫 버전 0.1.0 · SDK `default_plugin` 틀 복사(설치·부팅 스크립트는 그대로, `startapp.sh`는 `--config`·8090 방화벽만 추가) · 모델·설정·규칙은 `bin/`, lib은 `lib/` · 로그는 앱이 `output.log_file`(5MB 회전) · 서명은 SDK `enc2_sign.sh`를 제자리에서 · 8090 모니터는 시험 동안 켬 | Accepted |
 
 ---
@@ -989,6 +989,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - 대가: 1.25 미만 툴체인(구형 배포판 패키지 Go)으로는 빌드 불가. 타깃 배포는 원래 크로스 컴파일 바이너리라 런타임 영향은 없다. 오프라인 빌드 머신은 Go 1.25 이상을 둔다.
 
 ## GD-093 — CCTV 제품 보드 오디오 입력 = ipnc 플러그인 포트(`--source ipnc`)
+- **Superseded → [GD-099](#gd-099--cpro-플러그인-sdkcompass-연동-cgo-한-바이너리-compass_audio-16-khz-입력)**(2026-11-27): 제품 보드 기본 입력은 Compass `compass_audio` 16 kHz PCM. 플러그인 `acuris_sed` 0.1.0으로 보드 동작·인식 품질 향상을 사용자가 확인([history/041](history/041_plugin_packaging.md)). `--source ipnc`는 지우지 않고 대체 경로로 남긴다(Compass 없는 펌웨어용). 아래 본문은 당시 결정 그대로.
 - **Accepted.** 신규 설계. [history/034](history/034_cctv_ipnc_audio.md). GD-091은 개발보드 기준으로 유지(이 결정은 ipnc가 있는 제품 보드에만 적용).
 - **(A) 문제**: 제품 보드에서는 카메라 앱 ipnc가 마이크(hw:0,2)를 혼자 연다. 재생·캡처를 `snd_pcm_link`로 묶고 자동 리샘플도 끈다. 그래서 엔진이 같은 장치를 열 수 없고, dsnoop 공유도 link 미지원(ENOSYS)이라 ipnc가 실패한다(실측 후 원복). ipnc는 CPRO 코드라 고칠 수 없다.
 - **(B) 결정**: ipnc가 플러그인에 주는 `127.0.0.1:60001`(port.conf AUDIO)을 읽는다. 64바이트 헤더(실측)를 읽고 G.711 µ-law를 풀어, LiveSource와 같은 `captureCore`로 16k mono·stream_ts(GD-026/028)를 만든다. 형식 불일치(AAC)·3초 무음 멈춤·끊김은 `Err()` → RunInput 재시도. 순수 Go(태그 없음).
@@ -1031,7 +1032,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(D) 바깥에서 받을 때**: `GOPRIVATE=github.com/acurisdev/*` + `git config --global url."git@github.com-acurisdev:AcurisDev/".insteadOf "https://github.com/acurisdev/"`.
 
 ## GD-099 — CPRO 플러그인 SDK(Compass) 연동: cgo 한 바이너리, compass_audio 16 kHz 입력
-- **Accepted.** 2026-11-27 사용자 결정(cgo 방식 확정, "platforms/ambarella에서 작업"). [history/039](history/039_compass_audio_source.md). GD-093(제품 보드 = ipnc TCP G.711 8k)을 **대체할 예정** — 보드에서 Compass 1.3 audio 동작을 확인한 뒤 `config.yaml` 기본값을 `compass`로 바꾸고 그때 GD-093을 Superseded 처리한다(지금은 둘 다 유효, 기본값은 ipnc).
+- **Accepted.** 2026-11-27 사용자 결정(cgo 방식 확정, "platforms/ambarella에서 작업"). [history/039](history/039_compass_audio_source.md). **GD-093을 대체**: 같은 날 플러그인 `acuris_sed` 0.1.0(입력 compass)을 CCTV 제품 보드에 설치해 동작과 8090 모니터에서 인식 품질 향상을 사용자가 확인([history/041](history/041_plugin_packaging.md)) → 제품 보드 기본 입력은 compass, `config.yaml` 기본값도 compass. ipnc 입력은 대체 경로로 남긴다.
 - **배경**: CPRO가 플러그인 SDK v1.3.0(2026-11-17, libcompass 1.3)을 줬다. `compass_audio`가 마이크를 **PCM 8/16/48 kHz S16LE 100 ms 청크**로 준다(리샘플은 ipnc가, 플러그인은 올려 받지 못함). 034에서 CPRO에 요청한 "캡처 16k 이상·무압축 PCM16·형식 명시"가 이것으로 충족된다. 서명용 vendor 인증서도 받았다(vendor ID 1001, 체인 검증 OK).
 - **(A) 연결 방식 — cgo 한 바이너리**: Go 실행 파일이 libcompass를 직접 링크한다. C 중계 프로세스(+소켓) 대안은 프로세스 2개·통신 규약·재시작 순서·C 코드 유지보수가 늘어 기각. 근거: compass API는 pull 방식(acquire/release)이라 C→Go 콜백이 없고, 라이브러리 스레드가 모든 시그널을 막아(compass.h) Go 런타임의 SIGTERM 처리와 부딪히지 않으며, 청크는 100 ms마다 3.2 KB를 복사하고 바로 release하면 된다.
 - **(B) 위치·빌드**: `platforms/ambarella/compass/`(플랫폼 전용 → GD-095 원칙대로 플랫폼 폴더). C 호출은 `client_cgo.go`(`//go:build compass && cgo`)뿐, 나머지(`stream.go`·`source.go`)는 순수 Go라 가짜 client로 시험한다. 태그 없는 빌드는 `client_stub.go`로 CGO 없이 통과(GD-096 (C) 유지). 헤더 `compass/include/`는 SDK 원본을 git에, `libcompass.so.1`은 `assets/lib/`(git 제외, GD-096 (A)). 실행 파일 rpath `$ORIGIN/lib:$ORIGIN/assets/lib:$ORIGIN/../lib`(지금 묶음·플러그인 패키지 둘 다). 툴체인은 SDK의 cv72 gcc 14.2(`build.sh` `TOOLCHAIN`/`CC`).

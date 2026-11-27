@@ -47,6 +47,8 @@ build.sh(-s -w) → 9.0 MB, NEEDED·RPATH 그대로
   사용자: "플러그인 등록 성공. 동작 잘함". 서명·info.dat(웹 메뉴·userevent 없음)·업로드 크기(26 MB)·startapp 기동이 카메라에서 통과했다는 뜻.
   화면의 Information > Description 칸은 비어 보였다(info.dat `<description>` 여러 줄 형식 탓인지 미확인 — 다음 버전에서 한 줄로 시험).
   로그(`logs/acused.log`)의 compass 첫 청크 줄(카메라 캡처 속도·입력)·재부팅 자동 시작은 아직 기록하지 않았다.
+- (같은 날 추가) **인식 품질(사용자 확인)**: 8090 모니터로 보니 "확실히 퀄리티가 좋아졌다" — 034의 8k G.711 저하가 compass 16 kHz PCM으로 해결됨(정성 확인, 수치 비교는 아직).
+  → **GD-093 Superseded → GD-099**, 묶음 `config.yaml` 기본 `source`를 ipnc → **compass**로(ipnc는 대체 경로로 남김), README 입력 표 갱신.
 
 ## 결정
 

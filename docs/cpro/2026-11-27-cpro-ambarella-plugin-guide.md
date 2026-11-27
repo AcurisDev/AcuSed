@@ -18,7 +18,7 @@
 |---|---|
 | Compass 오디오 입력(`platforms/ambarella/compass/`) | ✅ 구현·단위 시험·cv72 크로스 빌드 |
 | 서명 인증서(vendor ID 1001) | ✅ 수령·체인 검증 |
-| 보드에서 실제 오디오 수신 | 🔨 플러그인으로 동작 중(사용자 확인). 로그의 첫 청크 줄(캡처 속도·입력)·16k 인식 품질 비교는 기록 전 |
+| 보드에서 실제 오디오 수신 | ✅ 플러그인으로 동작, 8090에서 **8k G.711보다 인식 품질이 확실히 좋음**(사용자 확인) → GD-093 Superseded. 로그 첫 청크 줄(캡처 속도·입력)·수치 비교는 기록 전 |
 | 결과 출력(카메라 이벤트 `compass_event`) | ⬜ 미착수(이벤트 단위 결정 필요) |
 | 플러그인 패키징(`.enc`) | ✅ `plugin-acuris_sed-V0.1.0-20261127.enc`(26 MB) 서명·검증 → **CCTV 제품 보드에 설치, `running`(사용자 확인 "동작 잘함")** |
 
@@ -140,7 +140,7 @@ TOOLCHAIN=/home/dev/project/cpro/toolchains/cortex-a76-2025.02-gcc14.2-linux5.15
 
 ```yaml
 audio:
-  source: ipnc          # 보드 확인 후 compass로 전환 예정
+  source: compass       # 제품 보드 기본(2026-11-27 확인). ipnc(8k)는 대체 경로
   compass:
     rate: 16000         # 16000 | 8000 | 48000 | 0(카메라 캡처 속도)
     mono: mix           # mix | left | off
@@ -218,7 +218,7 @@ SDK 예제의 `make_plugin.sh`는 CMake 빌드와 묶여 있다. 그래서 **빌
 
 ## 6. 남은 일 · 정할 것
 
-1. **보드 확인(우선)**: 제품 보드에서 `--source compass`로 청크가 오는지, 카메라 캡처 속도·입력 종류·GAP이 어떤지 본다. 되면 `config.yaml` 기본값을 compass로 바꾸고 GD-093을 Superseded 처리한다. 16k PCM 인식률도 다시 재고 8k와 비교한다.
+1. ~~보드 확인~~ 완료(2026-11-27, 플러그인 동작·품질 향상 확인, GD-093 Superseded, 기본값 compass). 남은 것: 로그 첫 청크 줄 기록, 16k vs 8k 수치 비교, 재부팅 자동 시작, 장시간 메모리.
 2. **실제 패키지 만들기**: 맥의 모델·ORT 자산을 이 PC `platforms/ambarella/assets/`로 복사 → `make_plugin.sh` 실행(passphrase 입력) → 카메라에 올려 설치·시작·로그·8090 모니터 확인. 제품 배포 전에는 8090을 끈다(`output.web.addr: ""`, `startapp.sh` `WEB_PORT=`).
 3. **결과 출력**: `compass_event` 단위를 정해야 한다. 제안은 위험 종류별 5~6개(비명·총성·유리 깨짐·사이렌/경보·차량 사고)에 "all"을 더하는 것이고, 대안은 위험 등급별이다. 상태 JSON을 만들어 플러그인 웹 탭이 보게 한다.
 4. 선택: `compass_osd`로 영상에 감지 문구 표시, `compass_meta` ONVIF 메타데이터.
