@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/milesgo/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/msg"
 )
 
 // TypeSysStats는 엔진 자원 사용량 메시지다(모니터 머리글의 "CPU · 메모리" 표시).

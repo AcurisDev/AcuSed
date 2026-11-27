@@ -12,14 +12,14 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/backend/onnx"
-	"github.com/milesgo/acused/internal/asr"
-	"github.com/milesgo/acused/internal/sed"
-	"github.com/milesgo/acused/sink"
-	"github.com/milesgo/acused/sink/web"
-	"github.com/milesgo/acused/sink/zmq"
-	"github.com/milesgo/acused/source"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/backend/onnx"
+	"github.com/acurisdev/acused/internal/asr"
+	"github.com/acurisdev/acused/internal/sed"
+	"github.com/acurisdev/acused/sink"
+	"github.com/acurisdev/acused/sink/web"
+	"github.com/acurisdev/acused/sink/zmq"
+	"github.com/acurisdev/acused/source"
 )
 
 // SourceFactory는 플랫폼이 허용하는 입력을 설정에서 만든다. 지원하지 않는 audio.source면 오류.

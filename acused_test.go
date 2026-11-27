@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/internal/sed"
-	"github.com/milesgo/acused/source"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/internal/sed"
+	"github.com/acurisdev/acused/source"
 )
 
 // SEIREN이 쓰는 형태 그대로: 규칙 → 입력 → 모델 → Run → OnEvent.

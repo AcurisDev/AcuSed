@@ -6,8 +6,8 @@ package zmq
 import (
 	"context"
 
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/internal/segment"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/internal/segment"
 )
 
 // Available은 이 빌드에 ZeroMQ가 들어 있는지다.

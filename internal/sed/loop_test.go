@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/milesgo/acused/internal/audio"
-	"github.com/milesgo/acused/internal/msg"
-	"github.com/milesgo/acused/internal/rt"
+	"github.com/acurisdev/acused/internal/audio"
+	"github.com/acurisdev/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/rt"
 )
 
 func constPCM(n int, v float32) []float32 {

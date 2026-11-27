@@ -10,10 +10,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/milesgo/acused/internal/asr"
-	"github.com/milesgo/acused/internal/composite"
-	"github.com/milesgo/acused/internal/detect"
-	"github.com/milesgo/acused/internal/speech"
+	"github.com/acurisdev/acused/internal/asr"
+	"github.com/acurisdev/acused/internal/composite"
+	"github.com/acurisdev/acused/internal/detect"
+	"github.com/acurisdev/acused/internal/speech"
 )
 
 // 디렉터리 형식의 파일 이름.

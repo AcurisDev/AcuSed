@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/milesgo/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/msg"
 )
 
 func get(t *testing.T, url string) (int, string) {

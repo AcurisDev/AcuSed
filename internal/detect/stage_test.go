@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/milesgo/acused/internal/msg"
-	"github.com/milesgo/acused/internal/rt"
+	"github.com/acurisdev/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/rt"
 )
 
 func stageTestConfig() EventDetectionConfig {

@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/milesgo/acused/internal/audio"
-	"github.com/milesgo/acused/internal/msg"
-	"github.com/milesgo/acused/internal/rt"
+	"github.com/acurisdev/acused/internal/audio"
+	"github.com/acurisdev/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/rt"
 )
 
 // StageParams는 ASR 스테이지 파라미터다. 대응: run_asr_thread 인자.

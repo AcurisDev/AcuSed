@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/internal/asr"
-	sedonnx "github.com/milesgo/acused/internal/sed/onnx"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/internal/asr"
+	sedonnx "github.com/acurisdev/acused/internal/sed/onnx"
 )
 
 // Available은 이 빌드에 ONNX 백엔드가 들어 있는지다.

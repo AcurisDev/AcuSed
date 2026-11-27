@@ -3,10 +3,10 @@ package platform
 import (
 	"fmt"
 
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/backend/onnx"
-	"github.com/milesgo/acused/internal/asr"
-	"github.com/milesgo/acused/internal/sed"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/backend/onnx"
+	"github.com/acurisdev/acused/internal/asr"
+	"github.com/acurisdev/acused/internal/sed"
 )
 
 // DevModel은 개발 도구(acused-eval·acused-smoke)의 --backend 플래그 값으로 SED 모델을 만든다.

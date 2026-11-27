@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/milesgo/acused/internal/audio"
-	"github.com/milesgo/acused/internal/config"
-	"github.com/milesgo/acused/internal/detect"
-	sedonnx "github.com/milesgo/acused/internal/sed/onnx"
+	"github.com/acurisdev/acused/internal/audio"
+	"github.com/acurisdev/acused/internal/config"
+	"github.com/acurisdev/acused/internal/detect"
+	sedonnx "github.com/acurisdev/acused/internal/sed/onnx"
 )
 
 func TestPipelineOnnxEndToEnd(t *testing.T) {

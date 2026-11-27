@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/milesgo/acused/internal/detect"
-	"github.com/milesgo/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/detect"
+	"github.com/acurisdev/acused/internal/msg"
 )
 
 func intp(v int) *int         { return &v }

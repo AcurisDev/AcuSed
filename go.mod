@@ -1,4 +1,4 @@
-module github.com/milesgo/acused
+module github.com/acurisdev/acused
 
 go 1.25.0
 

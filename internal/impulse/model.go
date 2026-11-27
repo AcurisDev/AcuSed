@@ -4,7 +4,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/milesgo/acused/internal/sed"
+	"github.com/acurisdev/acused/internal/sed"
 )
 
 // Label은 class_scores에 주입하는 합성 클래스다. composite_events의 성분으로도 쓴다(총성 사건).

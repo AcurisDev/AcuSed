@@ -5,8 +5,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/milesgo/acused/internal/audio"
-	"github.com/milesgo/acused/internal/sed"
+	"github.com/acurisdev/acused/internal/audio"
+	"github.com/acurisdev/acused/internal/sed"
 )
 
 // ScoreCollector는 클래스별 raw 점수 분포를 모은다(Review_Improve P6 흡수).

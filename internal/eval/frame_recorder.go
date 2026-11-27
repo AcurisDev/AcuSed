@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/milesgo/acused/internal/audio"
-	"github.com/milesgo/acused/internal/sed"
+	"github.com/acurisdev/acused/internal/audio"
+	"github.com/acurisdev/acused/internal/sed"
 )
 
 // FrameRecorder는 한 리플레이의 프레임 관측을 누적한다.

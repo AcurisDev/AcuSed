@@ -14,15 +14,15 @@ import (
 	"os"
 	"time"
 
-	"github.com/milesgo/acused/internal/app"
-	"github.com/milesgo/acused/internal/asr"
-	"github.com/milesgo/acused/internal/audio"
-	"github.com/milesgo/acused/internal/config"
-	"github.com/milesgo/acused/internal/msg"
-	"github.com/milesgo/acused/internal/platform"
-	"github.com/milesgo/acused/internal/rules"
-	"github.com/milesgo/acused/internal/segment"
-	srcpkg "github.com/milesgo/acused/source"
+	"github.com/acurisdev/acused/internal/app"
+	"github.com/acurisdev/acused/internal/asr"
+	"github.com/acurisdev/acused/internal/audio"
+	"github.com/acurisdev/acused/internal/config"
+	"github.com/acurisdev/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/platform"
+	"github.com/acurisdev/acused/internal/rules"
+	"github.com/acurisdev/acused/internal/segment"
+	srcpkg "github.com/acurisdev/acused/source"
 )
 
 func main() {

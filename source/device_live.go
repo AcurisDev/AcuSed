@@ -3,8 +3,8 @@
 package source
 
 import (
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/internal/audio"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/internal/audio"
 )
 
 // Device는 OS 오디오 장치 입력이다(malgo/miniaudio, CGO). 실행 중 장치가 빠지면 Err()로 알리고 엔진이 다시 연다.

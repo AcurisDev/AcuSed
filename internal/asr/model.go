@@ -3,7 +3,7 @@ package asr
 import (
 	"fmt"
 
-	"github.com/milesgo/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/msg"
 )
 
 // AsrModel은 ASR 모델 인터페이스다. 대응: Python AsrModel Protocol.

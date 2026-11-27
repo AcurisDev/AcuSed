@@ -11,8 +11,8 @@ package source
 import (
 	"io"
 
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/internal/audio"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/internal/audio"
 )
 
 // File은 WAV 파일을 읽어 블록 단위로 넘기는 입력이다(속도 조절 없이 즉시). 16k가 아니면 16k로 바꾼다.

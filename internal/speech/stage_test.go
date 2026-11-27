@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/milesgo/acused/internal/msg"
-	"github.com/milesgo/acused/internal/rt"
+	"github.com/acurisdev/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/rt"
 )
 
 // stageTestConfig는 alpha=1.0(EMA 지연 없음)·hold/hangover=0으로 lifecycle을 최소 프레임(4개:

@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/milesgo/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/msg"
 )
 
 const (

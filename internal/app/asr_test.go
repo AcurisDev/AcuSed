@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/milesgo/acused/internal/asr"
-	"github.com/milesgo/acused/internal/audio"
-	"github.com/milesgo/acused/internal/detect"
-	"github.com/milesgo/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/asr"
+	"github.com/acurisdev/acused/internal/audio"
+	"github.com/acurisdev/acused/internal/detect"
+	"github.com/acurisdev/acused/internal/msg"
 )
 
 // human_speech 카테고리 detect 설정 — asr_trigger forward 대상. (smokeDetectConfig의 category만 human_speech로.)

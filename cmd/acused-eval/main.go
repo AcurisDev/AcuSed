@@ -27,15 +27,15 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/milesgo/acused/internal/app"
-	"github.com/milesgo/acused/internal/audio"
-	"github.com/milesgo/acused/internal/config"
-	"github.com/milesgo/acused/internal/detect"
-	"github.com/milesgo/acused/internal/eval"
-	"github.com/milesgo/acused/internal/platform"
-	"github.com/milesgo/acused/internal/rules"
-	"github.com/milesgo/acused/internal/sed"
-	"github.com/milesgo/acused/internal/speech"
+	"github.com/acurisdev/acused/internal/app"
+	"github.com/acurisdev/acused/internal/audio"
+	"github.com/acurisdev/acused/internal/config"
+	"github.com/acurisdev/acused/internal/detect"
+	"github.com/acurisdev/acused/internal/eval"
+	"github.com/acurisdev/acused/internal/platform"
+	"github.com/acurisdev/acused/internal/rules"
+	"github.com/acurisdev/acused/internal/sed"
+	"github.com/acurisdev/acused/internal/speech"
 )
 
 func main() {

@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/milesgo/acused/internal/detect"
+	"github.com/acurisdev/acused/internal/detect"
 )
 
 // SweepParam은 스윕 대상 필드다.

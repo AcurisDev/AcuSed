@@ -9,8 +9,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/milesgo/acused"
-	iweb "github.com/milesgo/acused/internal/web"
+	"github.com/acurisdev/acused"
+	iweb "github.com/acurisdev/acused/internal/web"
 )
 
 // Config는 모니터 설정이다.

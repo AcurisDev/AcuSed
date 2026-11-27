@@ -3,8 +3,8 @@ package rt
 import (
 	"testing"
 
-	"github.com/milesgo/acused/internal/config"
-	"github.com/milesgo/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/config"
+	"github.com/acurisdev/acused/internal/msg"
 )
 
 func TestBuildResources(t *testing.T) {

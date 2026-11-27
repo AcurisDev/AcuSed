@@ -5,7 +5,7 @@ package onnx
 import (
 	"errors"
 
-	"github.com/milesgo/acused"
+	"github.com/acurisdev/acused"
 )
 
 // Available은 이 빌드에 ONNX 백엔드가 들어 있는지다.

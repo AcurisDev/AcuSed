@@ -14,9 +14,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/internal/platform"
-	"github.com/milesgo/acused/source"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/internal/platform"
+	"github.com/acurisdev/acused/source"
 )
 
 func main() { platform.Main("ambarella", newSource) }

@@ -6,8 +6,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/milesgo/acused/internal/msg"
-	"github.com/milesgo/acused/internal/rt"
+	"github.com/acurisdev/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/rt"
 )
 
 // statusRank는 severity_status의 active_categories 재계산용 상태 순위다(IDLE0·ONSET1·DECAY2·ACTIVE3).

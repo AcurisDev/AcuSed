@@ -12,7 +12,7 @@ import (
 
 	ort "github.com/yalue/onnxruntime_go"
 
-	"github.com/milesgo/acused/internal/sed"
+	"github.com/acurisdev/acused/internal/sed"
 )
 
 var (

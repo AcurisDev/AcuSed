@@ -5,7 +5,7 @@ package source
 import (
 	"errors"
 
-	"github.com/milesgo/acused"
+	"github.com/acurisdev/acused"
 )
 
 // Device(태그 없음): 오디오 장치 입력은 -tags live(CGO, malgo)로 빌드해야 들어간다.

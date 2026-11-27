@@ -15,8 +15,8 @@ import (
 	"log"
 	"os"
 
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/internal/app"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/internal/app"
 )
 
 // Fanout은 여러 출력 함수를 하나로 묶는다(nil은 건너뛴다). 전부 nil이면 nil.

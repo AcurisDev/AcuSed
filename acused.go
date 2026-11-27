@@ -5,8 +5,8 @@
 // 위험 등급을 낸다.
 //
 //	rules, err := acused.LoadRules("configs/engine")
-//	model, err := onnx.NewSED(onnx.SEDConfig{...})          // github.com/milesgo/acused/backend/onnx
-//	src, err := source.Device(source.DeviceConfig{...})      // github.com/milesgo/acused/source
+//	model, err := onnx.NewSED(onnx.SEDConfig{...})          // github.com/acurisdev/acused/backend/onnx
+//	src, err := source.Device(source.DeviceConfig{...})      // github.com/acurisdev/acused/source
 //	res, err := acused.Run(ctx, acused.Options{
 //		Rules: rules, Features: acused.DefaultFeatures(),
 //		Source: src, Model: model,
@@ -25,18 +25,18 @@ import (
 	"errors"
 	"time"
 
-	"github.com/milesgo/acused/internal/app"
-	"github.com/milesgo/acused/internal/asr"
-	"github.com/milesgo/acused/internal/audio"
-	"github.com/milesgo/acused/internal/composite"
-	"github.com/milesgo/acused/internal/config"
-	"github.com/milesgo/acused/internal/impulse"
-	"github.com/milesgo/acused/internal/msg"
-	"github.com/milesgo/acused/internal/normalize"
-	"github.com/milesgo/acused/internal/rules"
-	"github.com/milesgo/acused/internal/sed"
-	"github.com/milesgo/acused/internal/segment"
-	"github.com/milesgo/acused/internal/siren"
+	"github.com/acurisdev/acused/internal/app"
+	"github.com/acurisdev/acused/internal/asr"
+	"github.com/acurisdev/acused/internal/audio"
+	"github.com/acurisdev/acused/internal/composite"
+	"github.com/acurisdev/acused/internal/config"
+	"github.com/acurisdev/acused/internal/impulse"
+	"github.com/acurisdev/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/normalize"
+	"github.com/acurisdev/acused/internal/rules"
+	"github.com/acurisdev/acused/internal/sed"
+	"github.com/acurisdev/acused/internal/segment"
+	"github.com/acurisdev/acused/internal/siren"
 )
 
 // SampleRate는 엔진 고정 입력 샘플레이트(Hz)다.

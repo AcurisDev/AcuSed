@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/internal/audio"
-	"github.com/milesgo/acused/source"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/internal/audio"
+	"github.com/acurisdev/acused/source"
 )
 
 // 시험용 플랫폼: file 입력만 허용.

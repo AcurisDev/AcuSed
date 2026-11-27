@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/milesgo/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/msg"
 )
 
 // AggregatePoint는 한 프레임의 aggregate 궤적 표본이다(P5 판단 근거 덤프용).

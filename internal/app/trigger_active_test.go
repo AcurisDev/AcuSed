@@ -3,7 +3,7 @@ package app
 import (
 	"testing"
 
-	"github.com/milesgo/acused/internal/msg"
+	"github.com/acurisdev/acused/internal/msg"
 )
 
 func ce(label, category, state string) msg.ClassEvent {

@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/milesgo/acused"
+	"github.com/acurisdev/acused"
 )
 
 // Available은 이 빌드에 ZeroMQ가 들어 있는지다.
