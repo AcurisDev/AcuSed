@@ -1,7 +1,7 @@
 # CPRO Ambarella CCTV SED 플러그인 — 구현·빌드·패키징 정리
 
 - 작성일: 2026-11-27 (같은 날 041 패키징 반영)
-- 상태: active (진행 중 — 오디오 입력·패키징 스크립트 구현, 실제 서명 패키지·보드 미검증)
+- 상태: active (acuris_sed 0.1.0 카메라 설치·동작 — 결과 출력(compass_event)·장시간 확인 남음)
 - 범위: CPRO CCTV 카메라(Ambarella CV72)에 AcuSed를 **카메라 플러그인**으로 올리는 일
 - 관련: [GD-093](../decisions.md)(ipnc 8k 입력) · [GD-099](../decisions.md)(Compass SDK 연동) · history [033](../history/033_cctv_board_bundle.md)·[034](../history/034_cctv_ipnc_audio.md)·[035](../history/035_live_memory_leak.md)·[039](../history/039_compass_audio_source.md) · 보드 조사 [2026-11-02](2026-11-02-cpro-board-system-survey.md) · 시험 보고 [acuris-sed-test-report](acuris-sed-test-report.md)
 
@@ -18,9 +18,9 @@
 |---|---|
 | Compass 오디오 입력(`platforms/ambarella/compass/`) | ✅ 구현·단위 시험·cv72 크로스 빌드 |
 | 서명 인증서(vendor ID 1001) | ✅ 수령·체인 검증 |
-| 보드에서 실제 오디오 수신 | ⬜ 미검증(제품 보드 펌웨어의 Compass 1.3 audio 지원 여부 미확인) |
+| 보드에서 실제 오디오 수신 | 🔨 플러그인으로 동작 중(사용자 확인). 로그의 첫 청크 줄(캡처 속도·입력)·16k 인식 품질 비교는 기록 전 |
 | 결과 출력(카메라 이벤트 `compass_event`) | ⬜ 미착수(이벤트 단위 결정 필요) |
-| 플러그인 패키징(`.enc`) | 🔨 틀·`make_plugin.sh` 구현(041, GD-100), 가짜 자산으로 서명 전 `.bin`까지 확인. 실제 모델·ORT 자산과 passphrase로 서명하는 것은 남음 |
+| 플러그인 패키징(`.enc`) | ✅ `plugin-acuris_sed-V0.1.0-20261127.enc`(26 MB) 서명·검증 → **CCTV 제품 보드에 설치, `running`(사용자 확인 "동작 잘함")** |
 
 ## 2. 개발 환경
 

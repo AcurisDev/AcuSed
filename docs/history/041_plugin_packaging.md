@@ -42,6 +42,11 @@ build.sh(-s -w) → 9.0 MB, NEEDED·RPATH 그대로
   **`plugin-acuris_sed-V0.1.0-20261127.enc`(26,862,646 B, md5 `0653701aab7a7d74a1e3a7d95539f5e1`)**,
   `enc2_verify` → `OK vendor 1001 (acuris)` · `manifest {"name":"acuris_sed","version":"0.1.0","chipset":"cv72","build_date":"20261127"}`(독립 재검증도 OK).
   카메라 업로드·설치는 아직.
+- (같은 날 추가) **카메라 설치 성공(사용자 확인, 2026-11-27)**: CCTV 제품 보드(192.168.100.187) 웹 Setup > System > PLUG-IN에서
+  `.enc` 업로드 → 플러그인 목록 `acuris_sed 0.1.0 running`(옆에 기존 `VCAedge-AI 1.2.17 running`), 저장소 사용 35%.
+  사용자: "플러그인 등록 성공. 동작 잘함". 서명·info.dat(웹 메뉴·userevent 없음)·업로드 크기(26 MB)·startapp 기동이 카메라에서 통과했다는 뜻.
+  화면의 Information > Description 칸은 비어 보였다(info.dat `<description>` 여러 줄 형식 탓인지 미확인 — 다음 버전에서 한 줄로 시험).
+  로그(`logs/acused.log`)의 compass 첫 청크 줄(카메라 캡처 속도·입력)·재부팅 자동 시작은 아직 기록하지 않았다.
 
 ## 결정
 
@@ -57,5 +62,5 @@ build.sh(-s -w) → 9.0 MB, NEEDED·RPATH 그대로
 ## 다음 할 일
 
 1. ~~자산 복사 → 서명 패키지~~ 완료(위 검증).
-2. 카메라에 업로드·설치 → 웹에서 시작 → `/mnt/plugin/acuris_sed/logs/acused.log`에서 compass 첫 청크 로그 확인 → 8090 모니터로 인식 확인 → 재부팅 자동 시작 확인.
+2. ~~카메라 업로드·설치·시작~~ 완료(running). 남은 확인: `/mnt/plugin/acuris_sed/logs/acused.log`의 compass 첫 청크 줄 기록, 8090 모니터 인식 품질(16k PCM vs 예전 8k G.711), 재부팅 자동 시작, 장시간 메모리.
 3. `compass_event` 출력(이벤트 단위 결정 후 `info.dat <userevent>`에 선언).
