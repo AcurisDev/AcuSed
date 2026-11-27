@@ -1,0 +1,44 @@
+# AcuSed — Ambarella CV72 개발보드 설정(ipnc 없음 — 마이크를 ALSA로 직접, GD-091). 상대 경로는 이 파일 기준.
+# 설치 묶음 안에서는 rules가 rules/로 바뀐다(make_bundle.sh).
+platform: ambarella
+rules: ../../configs/engine
+
+audio:
+  source: device                       # ALSA dmic_gain(/etc/asound.conf, CPRO SW팀) — PulseAudio가 돌아 alsa 지정 필요
+  gain: 1.0                            # 하드웨어 게인은 run.sh가 DMIC Gain 210으로 고정
+  device:
+    backend: alsa
+    rate: 48000                        # 16k로 받으면 ALSA plug가 고음을 접는다(GD-091)
+    channels: 2
+
+backend:
+  type: onnx
+  model: assets/models/model_fixed_b1_15360.onnx
+  class_map: assets/models/yamnet_class_map.csv
+  scream_head: assets/models/scream_head_v1.onnx
+  ort_library: assets/lib/libonnxruntime.so.1.25.1
+
+features:
+  normalize: true
+  siren_dsp: true
+  gun_impulse: true
+  composite: true
+
+speech:
+  enabled: true
+  segment_dir: /tmp/siren_segs
+
+asr:
+  enabled: true
+  backend: onnx
+  model: assets/models/iitp_model.onnx
+  labels: assets/models/iitp_model.labels.json
+
+engine:
+  ring_buffer_seconds: 13
+
+output:
+  log_events: true
+  web:
+    addr: ":8090"                      # 8080은 카메라 VCA 플러그인이 쓴다
+    name: "CV72 데모 보드"

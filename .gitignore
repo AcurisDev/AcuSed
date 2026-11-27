@@ -7,7 +7,7 @@
 *.out
 /bin/
 /dist/
-/cmd/acu-sed-smoke/acu-sed-smoke
+/cmd/acused-smoke/acused-smoke
 
 # Python (참조 전용, conda py310 외부 환경)
 __pycache__/
@@ -55,3 +55,9 @@ testdata/eval/clips/
 
 # Ambarella 보드 설치본 보관(바이너리·모델·ORT .so, 약 55MB) — 미추적
 /ambarella/
+
+# 플랫폼 자산(모델·ORT·SDK 라이브러리) — 플랫폼 폴더에 복사해 두고 git 제외, 목록·해시만 ASSETS.md로 추적(GD-096)
+/platforms/*/assets/
+# 플랫폼 빌드 결과물
+/platforms/*/acused
+/platforms/*/dist/

@@ -26,8 +26,8 @@
 #     --model ../Python/src/models/model_fixed_b1_15360.onnx \
 #     --class-map ../Python/src/models/yamnet_class_map.csv
 #
-# 실측 환경: ORT 1.22.2 / waveform ONNX(model_fixed_b1_15360.onnx) / configs/event_detection.yaml
-config: configs/event_detection.yaml
+# 실측 환경: ORT 1.22.2 / waveform ONNX(model_fixed_b1_15360.onnx) / configs/engine
+config: configs/engine
 clips:
     - wav: testdata/eval/clips/speech_single.wav
       note: "발화 1회 → 세그먼트 1개. Speech FSM 정상 경로의 기준."

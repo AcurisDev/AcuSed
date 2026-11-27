@@ -35,7 +35,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 GO_PORT = REPO  # 2026-11-27: go.mod가 저장소 루트로 이동(GD-094)
-BASE_CFG = GO_PORT / "configs" / "event_detection.yaml"
+ENGINE_RULES = GO_PORT / "configs" / "engine"  # 4개 파일(GD-097) — 이어 붙여 한 파일 형식으로 쓴다
 MODEL = REPO / "Python" / "src" / "models" / "model_fixed_b1_15360.onnx"
 CLASS_MAP = REPO / "Python" / "src" / "models" / "yamnet_class_map.csv"
 
@@ -106,7 +106,7 @@ def main() -> int:
     if not MODEL.exists():
         print(f"모델 없음: {MODEL}", file=sys.stderr)
         return 1
-    base = BASE_CFG.read_text()
+    base = "\n".join((ENGINE_RULES / f).read_text() for f in ("detect.yaml", "speech.yaml", "asr.yaml", "composite.yaml"))
 
     keys = list(GRID)
     combos = list(itertools.product(*(GRID[k] for k in keys)))

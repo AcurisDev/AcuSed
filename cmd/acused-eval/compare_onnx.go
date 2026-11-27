@@ -21,6 +21,7 @@ import (
 	"github.com/milesgo/acused/internal/config"
 	"github.com/milesgo/acused/internal/detect"
 	"github.com/milesgo/acused/internal/eval"
+	"github.com/milesgo/acused/internal/rules"
 	"github.com/milesgo/acused/internal/sed"
 	"github.com/milesgo/acused/internal/sed/onnx"
 )
@@ -28,7 +29,7 @@ import (
 func runCompare(args []string) error {
 	fs := flag.NewFlagSet("compare", flag.ExitOnError)
 	manifest := fs.String("manifest", "", "클립 매니페스트 YAML (positive/negative는 must_include/must_not_trigger로 판정)")
-	cfgPath := fs.String("config", "", "event_detection.yaml (positive 카테고리의 YAMNet 라벨 목록에 필요)")
+	cfgPath := fs.String("config", "", "판정 규칙(configs/engine 또는 한 파일) — positive 카테고리의 YAMNet 라벨 목록에 필요")
 	modelPath := fs.String("model", "", "YAMNet ONNX 경로 (필수)")
 	classMap := fs.String("class-map", "", "class map CSV")
 	headPath := fs.String("head", "", "전이학습 헤드 ONNX 경로 (필수)")
@@ -72,12 +73,11 @@ func runCompare(args []string) error {
 	if cp == "" {
 		cp = mf.ConfigPath
 	}
-	cfg := detect.DefaultConfig()
-	if cp != "" {
-		if cfg, err = detect.LoadConfigFromYAML(cp); err != nil {
-			return fmt.Errorf("config 로드(%s): %w", cp, err)
-		}
+	rs, err := rules.Load(cp) // configs/engine 디렉터리 또는 한 파일(GD-097)
+	if err != nil {
+		return fmt.Errorf("config 로드(%s): %w", cp, err)
 	}
+	cfg := rs.Detect
 
 	// positive 카테고리의 **YAMNet 라벨**(합성 __ 제외) — YAMNet 단독 기준선 계산용.
 	yamLabels := yamnetLabelsForCategory(cfg, *posCat)

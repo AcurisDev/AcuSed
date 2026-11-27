@@ -15,6 +15,7 @@ import (
 	"github.com/milesgo/acused/internal/audio"
 	"github.com/milesgo/acused/internal/config"
 	"github.com/milesgo/acused/internal/detect"
+	sedonnx "github.com/milesgo/acused/internal/sed/onnx"
 )
 
 func TestPipelineOnnxEndToEnd(t *testing.T) {
@@ -28,14 +29,13 @@ func TestPipelineOnnxEndToEnd(t *testing.T) {
 	}
 
 	s := config.Default() // 16kHz, window 0.96s(15360), hop 0.48s(7680)
-	model, err := NewModel(ModelSpec{
-		Backend: "onnx", ModelPath: modelPath,
-		ClassMapPath:       filepath.Join(modelsDir, "yamnet_class_map.csv"),
+	model, err := sedonnx.New(sedonnx.OnnxYamnetConfig{
+		ModelPath: modelPath, ClassMapPath: filepath.Join(modelsDir, "yamnet_class_map.csv"),
+		Providers: []string{"CPUExecutionProvider"}, ExpectedSampleRateHz: s.AudioSampleRateHz,
 		ExpectedNumSamples: 15360, ForceBatchDim: true, Aggregation: "max",
-		SampleRateHz: s.AudioSampleRateHz,
 	})
 	if err != nil {
-		t.Fatalf("NewModel(onnx): %v", err)
+		t.Fatalf("sedonnx.New: %v", err)
 	}
 
 	// 2 window 확보용 합성 16k mono(15360 + 7680 = 23040), 진폭 톤.

@@ -1,0 +1,42 @@
+# AcuSed — Ambarella CV72 CCTV 제품 보드 설정 (GD-093, GD-097). 상대 경로는 이 파일 기준.
+# 설치 묶음 안에서는 rules가 rules/로 바뀐다(make_bundle.sh).
+platform: ambarella
+rules: ../../configs/engine
+
+audio:
+  source: ipnc                         # 카메라 앱 플러그인 오디오(G.711 µ-law 8 kHz). 마이크 직접 사용 불가(history 034)
+  gain: 1.0                            # 입력 크기는 카메라 웹 설정 Audio Volume이 정한다
+  ipnc:
+    addr: ""                           # 빈 값 = /tmp/plugin/port.conf의 AUDIO(기본 127.0.0.1:60001)
+
+backend:
+  type: onnx
+  model: assets/models/model_fixed_b1_15360.onnx
+  class_map: assets/models/yamnet_class_map.csv
+  scream_head: assets/models/scream_head_v1.onnx
+  ort_library: assets/lib/libonnxruntime.so.1.25.1
+
+features:
+  normalize: true
+  siren_dsp: true
+  gun_impulse: true
+  composite: true
+
+speech:
+  enabled: true
+  segment_dir: /tmp/siren_segs
+
+asr:
+  enabled: true
+  backend: onnx
+  model: assets/models/iitp_model.onnx
+  labels: assets/models/iitp_model.labels.json
+
+engine:
+  ring_buffer_seconds: 13
+
+output:
+  log_events: true
+  web:
+    addr: ":8090"                      # 8080은 카메라 VCA 플러그인이 쓴다
+    name: "CV72 데모 보드"

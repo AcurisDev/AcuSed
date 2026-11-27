@@ -7,7 +7,7 @@ min_score / min_components / required 변형을 한 번에 비교해 설정값�
 (엔진은 521개 점수 전체를 보므로, 실제 값은 이 탐침과 같거나 약간 높게 나온다.)
 
 예:
-  python3 tools/eval/composite_probe.py --config configs/event_detection.yaml --event vehicle_crash \
+  python3 tools/eval/composite_probe.py --config configs/engine/composite.yaml --event vehicle_crash \
     --seg 사고음=sample_data/crash_live_2026-10-21.jsonl \
     --seg 사고2=sample_data/confuser_live_2026-10-21.jsonl@0-45 \
     --seg 주방=sample_data/confuser_live_2026-10-21.jsonl@196-9999

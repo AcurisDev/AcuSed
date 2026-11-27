@@ -23,8 +23,8 @@
 #     --model ../Python/src/models/model_fixed_b1_15360.onnx \
 #     --class-map ../Python/src/models/yamnet_class_map.csv --coactivity
 #
-# 실측 환경: ORT 1.22.2 / waveform ONNX(model_fixed_b1_15360.onnx) / configs/event_detection.yaml
-config: configs/event_detection.yaml
+# 실측 환경: ORT 1.22.2 / waveform ONNX(model_fixed_b1_15360.onnx) / configs/engine
+config: configs/engine
 clips:
     - wav: ../Python/src/sample_sound/Explosion_1.wav
       note: "TODO(tuning): music_instrument·vehicle_transport·nature_weather 동반 — 폭발음 오분류. 그룹 영향 없음(4.488 유지)"

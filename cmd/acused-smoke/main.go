@@ -18,10 +18,11 @@ import (
 	"github.com/milesgo/acused/internal/asr"
 	"github.com/milesgo/acused/internal/audio"
 	"github.com/milesgo/acused/internal/config"
-	"github.com/milesgo/acused/internal/detect"
 	"github.com/milesgo/acused/internal/msg"
+	"github.com/milesgo/acused/internal/platform"
+	"github.com/milesgo/acused/internal/rules"
 	"github.com/milesgo/acused/internal/segment"
-	"github.com/milesgo/acused/internal/speech"
+	srcpkg "github.com/milesgo/acused/source"
 )
 
 func main() {
@@ -35,7 +36,7 @@ func main() {
 	modelPath := flag.String("model", "", "ONNX model path (backend=onnx: waveform / logmel-onnx: CNN-only)")
 	classMap := flag.String("class-map", "", "class map CSV path (backend=onnx)")
 	screamHead := flag.String("scream-head", "", "scream head ONNX path (backend=onnx; YAMNet emb→head→__scream_head__ 합성 스코어 가산. 미지정=off, GD-076)")
-	cfgPath := flag.String("config", "", "event_detection.yaml path (empty = default, no categories)")
+	cfgPath := flag.String("config", "", "판정 규칙 — configs/engine 디렉터리 또는 한 파일 (empty = default, no categories)")
 	numSamples := flag.Int("expected-num-samples", 15360, "ONNX fixed input length (backend=onnx)")
 	forceBatch := flag.Bool("force-batch-dim", true, "feed ONNX as (1,N) (backend=onnx)")
 	aggregation := flag.String("aggregation", "max", "ONNX time-axis aggregation: max | mean")
@@ -59,80 +60,49 @@ func main() {
 		settings.RingBufferSeconds = *ringSeconds
 	}
 
-	model, err := app.NewModel(app.ModelSpec{
-		Backend:            *backend,
-		ModelPath:          *modelPath,
-		ClassMapPath:       *classMap,
-		ExpectedNumSamples: *numSamples,
-		ForceBatchDim:      *forceBatch,
-		Aggregation:        *aggregation,
-		HopSeconds:         settings.SedHopSeconds,
-		SampleRateHz:       settings.AudioSampleRateHz,
-		ScreamHeadPath:     *screamHead,
-	})
+	model, err := platform.DevModel(*backend, *modelPath, *classMap, *screamHead, *numSamples, *forceBatch, *aggregation)
 	if err != nil {
-		log.Fatalf("acu-sed-smoke: backend: %v", err)
+		log.Fatalf("acused-smoke: backend: %v", err)
 	}
 
-	// --config 하나로 detect + speech_fsm + asr을 모두 로드한다(GD-071). detect는 parity
-	// 경로의 로더가, Go 확장 섹션은 각 소비자 패키지의 로더가 읽는다. 섹션이 없으면 기본값.
-	detectCfg := detect.DefaultConfig()
-	speechCfg := speech.DefaultConfig()
-	asrCfg, asrPrepCfg := asr.DefaultConfig(), asr.DefaultPreprocessConfig()
-	if *cfgPath != "" {
-		detectCfg, err = detect.LoadConfigFromYAML(*cfgPath)
-		if err != nil {
-			log.Fatalf("acu-sed-smoke: load config: %v", err)
-		}
-		speechCfg, err = speech.LoadFromYAML(*cfgPath)
-		if err != nil {
-			log.Fatalf("acu-sed-smoke: load speech config: %v", err)
-		}
-		asrCfg, asrPrepCfg, err = asr.LoadFromYAML(*cfgPath)
-		if err != nil {
-			log.Fatalf("acu-sed-smoke: load asr config: %v", err)
-		}
+	// 판정 규칙: configs/engine 디렉터리(4개 파일) 또는 예전 한 파일(GD-097).
+	rs, err := rules.Load(*cfgPath)
+	if err != nil {
+		log.Fatalf("acused-smoke: load config: %v", err)
 	}
+	detectCfg, speechCfg, asrCfg, asrPrepCfg := rs.Detect, rs.Speech, rs.Asr, rs.AsrPreprocess
 
 	// ASR 모델(tag 팩토리, GD-064): 기본 dummy(nil → app이 DummyAsrModel). --asr-backend onnx면
 	// OnnxNemoAsrModel(=-tags onnx 필요). enable-asr가 아니면 구성하지 않는다.
 	var asrModel asr.AsrModel
 	if *enableAsr && *asrBackend != "" && *asrBackend != "dummy" {
-		asrModel, err = app.NewAsrModel(app.AsrModelSpec{
-			Backend:      *asrBackend,
-			ModelPath:    *asrModelPath,
-			LabelsPath:   *asrLabels,
-			SampleRateHz: settings.AudioSampleRateHz,
-		})
+		asrModel, err = platform.DevAsrModel(*asrBackend, *asrModelPath, *asrLabels)
 		if err != nil {
-			log.Fatalf("acu-sed-smoke: asr backend: %v", err)
+			log.Fatalf("acused-smoke: asr backend: %v", err)
 		}
 	}
 
 	// 입력 소스 선택: file(WAV 리플레이) 또는 live(mic 캡처, -tags live).
 	var src audio.Source
 	if *source == "live" {
-		src, err = app.NewLiveSource(app.CaptureSpec{
-			Device: *device, CaptureRateHz: *captureRate, Channels: *captureChannels,
-			Dtype: *captureDtype, BlockSize: *blockSize,
-		})
+		src, err = srcpkg.Device(srcpkg.DeviceConfig{Name: *device, Rate: *captureRate, Channels: *captureChannels, Dtype: *captureDtype, Block: *blockSize})
 		if err != nil {
-			log.Fatalf("acu-sed-smoke: live source: %v", err)
+			log.Fatalf("acused-smoke: live source: %v", err)
 		}
-		log.Printf("acu-sed-smoke: live capture rate=%d ch=%d dtype=%s → 16k mono (실시간 캡처 타이밍이 구동)",
+		log.Printf("acused-smoke: live capture rate=%d ch=%d dtype=%s → 16k mono (실시간 캡처 타이밍이 구동)",
 			*captureRate, *captureChannels, *captureDtype)
 	} else {
 		if *wavPath == "" {
-			log.Fatal("acu-sed-smoke: -wav is required for source=file")
+			log.Fatal("acused-smoke: -wav is required for source=file")
 		}
 		fsrc, ferr := audio.NewFileSourceFromWAV(*wavPath, settings.AudioSampleRateHz, *blockSize)
 		if ferr != nil {
-			log.Fatalf("acu-sed-smoke: %v", ferr)
+			log.Fatalf("acused-smoke: %v", ferr)
 		}
 		// 파일 리플레이는 realtime 페이싱이 없어 즉시 링을 채운다 → ring < 파일길이면 오버플로로
 		// 초반 오디오가 유실되고 SED가 resync·윈도우 스킵을 한다. 경고로 surface(강제 종료 아님).
 		if dur := fsrc.DurationSeconds(); settings.RingBufferSeconds < dur {
-			log.Printf("acu-sed-smoke: WARNING ring-buffer-seconds=%.1f < wav duration=%.1f — 초반 오디오 유실/윈도우 스킵 가능. --ring-buffer-seconds를 %.0f 이상으로.",
+			log.Printf("acused-smoke: WARNING ring-buffer-seconds=%.1f < wav duration=%.1f — 초반 오디오 유실/윈도우 스킵 가능. --ring-buffer-seconds를 %.0f 이상으로.",
 				settings.RingBufferSeconds, dur, dur+1)
 		}
 		src = fsrc
@@ -144,7 +114,7 @@ func main() {
 	if *outPath != "" {
 		f, ferr := os.Create(*outPath)
 		if ferr != nil {
-			log.Fatalf("acu-sed-smoke: open out: %v", ferr)
+			log.Fatalf("acused-smoke: open out: %v", ferr)
 		}
 		defer f.Close()
 		bw := bufio.NewWriter(f)

@@ -32,6 +32,8 @@ import (
 	"github.com/milesgo/acused/internal/config"
 	"github.com/milesgo/acused/internal/detect"
 	"github.com/milesgo/acused/internal/eval"
+	"github.com/milesgo/acused/internal/platform"
+	"github.com/milesgo/acused/internal/rules"
 	"github.com/milesgo/acused/internal/sed"
 	"github.com/milesgo/acused/internal/speech"
 )
@@ -100,7 +102,7 @@ type commonFlags struct {
 
 func (c *commonFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.manifest, "manifest", "", "클립 매니페스트 YAML 경로 (필수)")
-	fs.StringVar(&c.config, "config", "", "event_detection.yaml 경로 (비우면 매니페스트의 config, 그것도 없으면 DefaultConfig)")
+	fs.StringVar(&c.config, "config", "", "판정 규칙 경로 — configs/engine 디렉터리 또는 한 파일 (비우면 매니페스트의 config, 그것도 없으면 기본값)")
 	fs.StringVar(&c.backend, "backend", "onnx", "SED 백엔드: dummy | onnx | logmel-onnx (onnx 계열은 -tags onnx 필요)")
 	fs.StringVar(&c.modelPath, "model", "", "ONNX 모델 경로")
 	fs.StringVar(&c.classMap, "class-map", "", "class map CSV 경로 (backend=onnx)")
@@ -129,30 +131,14 @@ func (c *commonFlags) setup() (eval.Manifest, detect.EventDetectionConfig, sed.M
 	if cfgPath == "" {
 		cfgPath = mf.ConfigPath
 	}
-	cfg := detect.DefaultConfig()
-	if cfgPath != "" {
-		cfg, err = detect.LoadConfigFromYAML(cfgPath)
-		if err != nil {
-			return mf, zero, nil, settings, speechCfg, fmt.Errorf("config 로드(%s): %w", cfgPath, err)
-		}
-		// 같은 파일의 Go 확장 섹션 `speech_fsm:`도 읽는다(GD-071). 섹션이 없으면 기본값.
-		speechCfg, err = speech.LoadFromYAML(cfgPath)
-		if err != nil {
-			return mf, zero, nil, settings, speechCfg, fmt.Errorf("speech config 로드(%s): %w", cfgPath, err)
-		}
+	// 규칙: configs/engine 디렉터리(4개 파일) 또는 예전 한 파일(GD-097). 비우면 기본값.
+	rs, err := rules.Load(cfgPath)
+	if err != nil {
+		return mf, zero, nil, settings, speechCfg, fmt.Errorf("config 로드(%s): %w", cfgPath, err)
 	}
+	cfg, speechCfg := rs.Detect, rs.Speech
 
-	model, err := app.NewModel(app.ModelSpec{
-		Backend:            c.backend,
-		ModelPath:          c.modelPath,
-		ClassMapPath:       c.classMap,
-		ExpectedNumSamples: c.numSamples,
-		ForceBatchDim:      c.forceBatch,
-		Aggregation:        c.aggregation,
-		HopSeconds:         settings.SedHopSeconds,
-		SampleRateHz:       settings.AudioSampleRateHz,
-		ScreamHeadPath:     c.screamHead,
-	})
+	model, err := platform.DevModel(c.backend, c.modelPath, c.classMap, c.screamHead, c.numSamples, c.forceBatch, c.aggregation)
 	if err != nil {
 		return mf, zero, nil, settings, speechCfg, fmt.Errorf("백엔드(%s): %w", c.backend, err)
 	}

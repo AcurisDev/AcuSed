@@ -1,0 +1,47 @@
+# AcuSed — 맥 개발 설정 (GD-097). 상대 경로는 이 파일 기준.
+# 시험용 덮어쓰기: ./acused --wav x.wav (파일 입력) · --web :8090 · --log-verbose · --print-config
+platform: mac
+rules: ../../configs/engine            # 판정 규칙(detect·speech·asr·composite)
+
+audio:
+  source: device                       # device(마이크·USB·XVF3800) | file
+  gain: 1.0                            # 16k 변환 뒤 소프트웨어 게인
+  device:
+    name: ""                           # 빈 값 = 기본 입력 장치. XVF3800 쓰려면 장치 이름 일부(예: "XVF3800")
+    backend: ""                        # 자동(CoreAudio)
+    rate: 48000
+    channels: 1
+  file:
+    path: ""                           # source: file일 때
+
+backend:
+  type: onnx                           # 공통 백엔드(GD-095)
+  model: assets/models/model_fixed_b1_15360.onnx
+  class_map: assets/models/yamnet_class_map.csv
+  scream_head: assets/models/scream_head_v1.onnx
+  ort_library: assets/lib/libonnxruntime.dylib   # 비우면 환경변수 ORT_DYLIB_PATH
+
+features:
+  normalize: true                      # 소리가 있을 때만 모델 입력을 목표 음량으로(GD-090)
+  siren_dsp: true
+  gun_impulse: true
+  composite: true
+
+speech:
+  enabled: true
+  segment_dir: /tmp/acu_segs
+
+asr:
+  enabled: true
+  backend: onnx
+  model: assets/models/iitp_model.onnx
+  labels: assets/models/iitp_model.labels.json
+
+engine:
+  ring_buffer_seconds: 13
+
+output:
+  log_events: true
+  web:
+    addr: ":8080"
+    name: "AcuSed 맥 개발"

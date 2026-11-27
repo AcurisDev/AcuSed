@@ -16,7 +16,7 @@ func f64p(v float64) *float64 { return &v }
 
 func TestParseManifestOK(t *testing.T) {
 	m, err := ParseManifest([]byte(`
-config: configs/event_detection.yaml
+config: configs/engine
 clips:
   - wav: Python/src/sample_sound/scream_1.wav
     note: "TODO(tuning): 도메인 기대는 EMERGENCY"
@@ -30,7 +30,7 @@ clips:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ConfigPath != "configs/event_detection.yaml" {
+	if m.ConfigPath != "configs/engine" {
 		t.Fatalf("config = %q", m.ConfigPath)
 	}
 	if len(m.Clips) != 1 {
@@ -397,7 +397,7 @@ func TestReportSummaryAndFormat(t *testing.T) {
 // 매니페스트 왕복(기준선 생성 → 재파싱)이 안정적인지.
 func TestManifestRoundTrip(t *testing.T) {
 	m := Manifest{
-		ConfigPath: "configs/event_detection.yaml",
+		ConfigPath: "configs/engine",
 		Clips: []Clip{{
 			Wav:  "x.wav",
 			Note: "기준선",

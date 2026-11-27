@@ -32,7 +32,7 @@
 #   neg_fight_1/2/3 — 유튜브 한국어 말싸움/예능 30초(16kHz mono, 서로 다른 구간·sha256 상이). 각 61프레임,
 #                     **게이트 차단 0**(전 구간 큰 소리)이라 loud-speech 오탐 검증에 순도 높음.
 #                     head_max 0.891~0.988인데 yamnet_scream_max ≤0.048 → 024가 밝힌 loud-speech 오탐의 정순 표본.
-config: configs/event_detection.yaml
+config: configs/engine
 clips:
     - wav: ../sample_data/sample_4.wav
       note: "싸우는 듯한 목소리(격앙 말소리+침묵). 비명 오탐 없어야 함. 022/023/024 분석 대상."

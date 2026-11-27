@@ -17,8 +17,8 @@
 #   non-scream 6클립: 전부 불변(head max ≤0.321 < onset) — 시드셋엔 YAMNet 오탐-비명이 없어
 #   FA 감소는 여기서 측정 불가(020 연속오디오/네거 데이터 관문).
 #
-# 실측 환경: ORT 1.22.2 / model_fixed_b1_15360.onnx / scream_head_v1.onnx / configs/event_detection.yaml
-config: configs/event_detection.yaml
+# 실측 환경: ORT 1.22.2 / model_fixed_b1_15360.onnx / scream_head_v1.onnx / configs/engine
+config: configs/engine
 clips:
     - wav: ../Python/src/sample_sound/Explosion_1.wav
       note: "헤드 영향 없음(비명 아님, __scream_head__ IDLE). 4.488 유지"
