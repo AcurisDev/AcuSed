@@ -100,6 +100,12 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-090 | **조건부 정규화**(030): `internal/normalize`(`--normalize`) — 창 RMS가 최근 30초 바닥(하위 10%)보다 6dB↑일 때만 **모델에 넘기는 사본**을 목표 −20dBFS로(최대 +20dB, 피크 0.9) 키운다. 가장 안쪽 래퍼라 사이렌·순간음·위험 가중치 음량은 원본. 입력 게인을 올리면 잡음까지 커져 "차량" 오인(DMIC 255) → 소리가 있을 때만. 총성 −10dB 긴급 25→47%. 대가 폭죽·문 총성 오판 0→2. 보드·맥 실행 스크립트 기본 켬(보드 비교에서 켠 쪽이 좋음) | Accepted |
 | GD-091 | **Ambarella 오디오 기준선 갱신 + 데모 실행**(030, GD-087 (C) 대체): 캡처 **48kHz**(16k는 ALSA plug 변환으로 총성이 헤어드라이어로 들림 → 엔진 리샘플러), **DMIC Gain 210(+25.1dB) 고정**(실행마다 재설정·확인, `DMIC=` 제거), 컨트롤 없으면 `arecord -D dmic_gain`으로 생성. 보드 총성은 음향 경로로 고음 −4~7dB·상승 19.5ms → **소프트웨어 EQ 보정은 적용 안 함**, 스피커 배치로 해결. `./run.sh` = 정리·믹서·백그라운드·웹 확인 | Accepted |
 | GD-092 | **go.mod 지시어 `go 1.25.0`**(031, GD-004 대체): SIREN 워크스페이스(`go.work`)의 Go 모듈 4개를 가장 높은 버전(`Motion_Sensor`의 1.25.0)에 맞춤 — PyToGo가 통합 메인으로 Motion_Sensor 패키지를 쓰게 되므로. 루트 결정 SD-008 | Accepted |
+| GD-093 | **CCTV 제품 보드 오디오 = ipnc 플러그인 포트**(034, `--source ipnc`): 127.0.0.1:60001, G.711 µ-law 8k, 믹서는 카메라 설정 | Accepted |
+| GD-094 | **AcuSed 재구성**(036): 이름·go.mod 루트·SEIREN이 import하는 공개 API `acused`·플랫폼 폴더·입력은 `source/`. **(A)의 저장소·모듈 경로는 GD-098로 대체** | Accepted (A 일부 Superseded → GD-098) |
+| GD-095 | **추론 백엔드**(036): 공통 ONNX(CPU) `backend/onnx`, 플랫폼 전용(RKNN·CVflow)은 나중에 플랫폼 폴더에 | Accepted |
+| GD-096 | **자산·빌드**(036): 자산은 `platforms/<p>/assets/`(git 제외, ASSETS.md), 빌드는 각 플랫폼 환경, CGO만 태그 격리 | Accepted |
+| GD-097 | **설정**(036): 엔진 규칙 `configs/engine/` 4파일 + 플랫폼 `config.yaml`, 플래그 최소화 | Accepted |
+| GD-098 | **저장소·모듈 경로 변경**(038, GD-094 (A) 일부 대체): 원격 `AcurisDev/AcuSed`(SSH 별칭 `github.com-acurisdev`), 모듈 **`github.com/acurisdev/acused`** | Accepted |
 
 ---
 
@@ -991,6 +997,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 
 ## GD-094 — 프로젝트 재구성: AcuSed (공통 엔진 + 플랫폼별 폴더)
 - **Accepted.** 2026-11-27 사용자 결정. [history/036](history/036_restructure_acused.md). GD-004·GD-092의 go_port 위치 서술을 대체(지시어 1.25.0은 유지).
+- **(A)의 저장소(`Milesgo/AcuSed`)·모듈 경로(`github.com/milesgo/acused`)는 GD-098(이 문서 끝)로 Superseded**(2026-11-27). 나머지(이름·위치·역할·플랫폼·입력)는 유효.
 - **(A) 이름**: 프로젝트·저장소 **AcuSed**(GitHub `Milesgo/AcuSed`, 비공개). Go 모듈 경로 **`github.com/milesgo/acused`**(Go 관례대로 소문자), 공개 패키지 이름 `acused`, 실행 파일 `acused`. Python 참조 원본 `acu_sed`는 그대로. 제품·시스템 표기는 SEIREN(루트 규칙). "PyToGo"는 포팅 때 붙인 이름이라 더 쓰지 않는다.
 - **(B) 위치**: `go.mod`를 `go_port/`에서 **저장소 루트**로 옮긴다(그래야 `github.com/milesgo/acused`로 import된다). `go_port/{cmd,internal,configs,testdata}` → 루트.
 - **(C) 역할**: SEIREN(멀티센싱 상황 판단, Go)이 이 모듈을 **import**해서 쓴다. 종합 판단은 SEIREN 몫이고 AcuSed는 소리 인식 결과(이벤트)를 낸다 → 루트 공개 API 패키지 `acused`(Run·Options·Config·입력/출력/백엔드 인터페이스). 엔진 코어는 `internal/`에 둔다.
@@ -1013,3 +1020,10 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(A) 엔진 규칙**(`configs/engine/`): 판정 규칙을 성격별 파일로 나눈다 — `detect.yaml`(Python event_detection과 같은 스키마, parity), `speech.yaml`, `asr.yaml`, `composite.yaml`. 로더는 디렉터리면 4개 파일을, 파일이면 예전처럼 한 파일의 섹션을 읽는다(평가 도구 호환).
 - **(B) 플랫폼 설정**(`platforms/<p>/config.yaml`): 입력(source·장치·속도·채널·게인·주소), 백엔드(모델·클래스맵·헤드·ORT 라이브러리), 검출기 on/off(정규화·사이렌·순간음·복합), 음성 구간·ASR, 출력(웹·콘솔·JSONL·ZMQ), 엔진(링 버퍼). 경로는 설정 파일 기준 상대 경로.
 - **(C) 플래그**: `--config` 하나와 시험용 덮어쓰기 몇 개(`--wav`·`--web`·`--name`·`--timeout`·`--capture-dump`·`--log-verbose`·`--print-config`)만. 시작할 때 최종 적용 설정을 로그로 남긴다. 39개 플래그를 스크립트가 들고 다니던 방식(acu-run.sh·run.sh)을 대체.
+
+## GD-098 — 저장소·모듈 경로 변경: AcurisDev/AcuSed
+- **Accepted.** 2026-11-27 사용자 결정. [history/038](history/038_repo_module_path.md). GD-094 (A)의 저장소·모듈 경로 부분을 대체.
+- **(A) 원격**: `origin = git@github.com-acurisdev:AcurisDev/AcuSed.git`(GitHub `AcurisDev/AcuSed`, SSH 별칭 `github.com-acurisdev` → 키 `~/.ssh/git_acuris`). 앞으로 계속 쓸 주소. 이전 `Milesgo/AcuSed`는 잘못 올린 원격이라 더 쓰지 않는다(GitHub 쪽 정리는 사용자 몫).
+- **(B) 모듈 경로**: **`github.com/acurisdev/acused`**(Go 관례대로 소문자 — GitHub는 대소문자를 구분하지 않아 `go get`이 `AcurisDev/AcuSed`로 간다). 원격과 모듈 경로가 어긋나면 SEIREN이 워크스페이스 밖에서 `go get`할 때 경로 불일치가 나므로 함께 바꾼다.
+- **(C) 시점 근거**: SEIREN 저장소가 아직 없어 이 모듈을 import하는 바깥 코드가 없다 → 지금 바꾸는 비용이 가장 작다. 같은 워크스페이스 안은 `go.work`(디렉터리 `./AcuSed`)로 연결돼 영향 없음.
+- **(D) 바깥에서 받을 때**: `GOPRIVATE=github.com/acurisdev/*` + `git config --global url."git@github.com-acurisdev:AcurisDev/".insteadOf "https://github.com/acurisdev/"`.

@@ -16,7 +16,7 @@ CPRO CCTV 제품 보드에 플러그인으로 올리는 플랫폼이다. 개발�
 ## 빌드 (Ubuntu, Ambarella SDK — GD-096)
 
 ```bash
-git clone git@github.com:Milesgo/AcuSed.git && cd AcuSed
+git clone git@github.com:AcurisDev/AcuSed.git && cd AcuSed
 # 자산을 platforms/ambarella/assets/에 둔다 — ASSETS.md(git에 없음)
 export CC=<Ambarella SDK>/.../aarch64-linux-gnu-gcc   # SDK가 주는 C 컴파일러
 platforms/ambarella/build.sh                          # → dist/bin/acused

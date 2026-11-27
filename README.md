@@ -5,7 +5,7 @@
 
 Python으로 프로토타이핑한 엔진(`acu_sed`, `Python/src/` — 참조 전용)을 Go로 옮긴 것이다. 옮긴 것은 문법이 아니라 계약과 상태 전이의 동등성이며, parity 골든 테스트로 지킨다.
 
-- 저장소: `git@github.com:Milesgo/AcuSed.git`(비공개) · Go 모듈 `github.com/milesgo/acused` · Go 1.25 이상
+- 저장소: `git@github.com:AcurisDev/AcuSed.git`(비공개) · Go 모듈 `github.com/acurisdev/acused` · Go 1.25 이상
 - 결정 기록: [GD-094~097](docs/decisions.md)(2026-11-27 재구성)
 
 ## 구조
@@ -35,9 +35,9 @@ AcuSed/
 
 ```go
 import (
-	"github.com/milesgo/acused"
-	"github.com/milesgo/acused/backend/onnx"
-	"github.com/milesgo/acused/source"
+	"github.com/acurisdev/acused"
+	"github.com/acurisdev/acused/backend/onnx"
+	"github.com/acurisdev/acused/source"
 )
 
 rules, _ := acused.LoadRules("configs/engine")
@@ -58,7 +58,7 @@ res, err := acused.Run(ctx, acused.Options{
 })
 ```
 
-비공개 저장소라 SEIREN 쪽에서 `GOPRIVATE=github.com/milesgo/*`와 SSH 별칭 매핑이 필요하다([platforms/rockchip/README.md](platforms/rockchip/README.md)). 같은 워크스페이스에서는 `go.work`로 바로 쓴다.
+비공개 저장소라 SEIREN 쪽에서 `GOPRIVATE=github.com/acurisdev/*`와 SSH 별칭 매핑이 필요하다([platforms/rockchip/README.md](platforms/rockchip/README.md)). 같은 워크스페이스에서는 `go.work`로 바로 쓴다.
 
 ## 빌드 · 검증
 
