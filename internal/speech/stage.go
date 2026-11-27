@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/acuris/pytogo/internal/msg"
-	"github.com/acuris/pytogo/internal/rt"
+	"github.com/milesgo/acused/internal/msg"
+	"github.com/milesgo/acused/internal/rt"
 )
 
 // StageParams는 speech 스테이지 파라미터다.

@@ -2,11 +2,11 @@
   {
     "scenario": "exact_15360",
     "frames": 1,
-    "dir": "go_port/testdata/sed_onnx/exact_15360"
+    "dir": "testdata/sed_onnx/exact_15360"
   },
   {
     "scenario": "pad_8000",
     "frames": 1,
-    "dir": "go_port/testdata/sed_onnx/pad_8000"
+    "dir": "testdata/sed_onnx/pad_8000"
   }
 ]

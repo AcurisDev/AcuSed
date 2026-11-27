@@ -5,7 +5,7 @@ package app
 import (
 	"context"
 
-	"github.com/acuris/pytogo/internal/segment"
+	"github.com/milesgo/acused/internal/segment"
 )
 
 // NewNotifier(tag zmq): endpoint가 지정되면 ZeroMQ PUSH notifier를, 비어 있으면 CollectorNotifier를 만든다(GD-045).

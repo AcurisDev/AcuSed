@@ -2,7 +2,7 @@
 
 package app
 
-import "github.com/acuris/pytogo/internal/audio"
+import "github.com/milesgo/acused/internal/audio"
 
 // NewLiveSource(tag live): miniaudio 캡처 소스를 만든다(디바이스 포맷 → 16k mono float32 적응).
 func NewLiveSource(spec CaptureSpec) (audio.Source, error) {

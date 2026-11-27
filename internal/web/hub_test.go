@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/acuris/pytogo/internal/msg"
-	"github.com/acuris/pytogo/internal/segment"
+	"github.com/milesgo/acused/internal/msg"
+	"github.com/milesgo/acused/internal/segment"
 )
 
 func decodeArray(t *testing.T, b []byte) []map[string]any {

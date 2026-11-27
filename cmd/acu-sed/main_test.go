@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/acuris/pytogo/internal/app"
-	"github.com/acuris/pytogo/internal/audio"
+	"github.com/milesgo/acused/internal/app"
+	"github.com/milesgo/acused/internal/audio"
 )
 
 // exitCode 매핑(GD-044): 치명 shutdown=1, 그 외=0.

@@ -2,61 +2,61 @@
   {
     "scenario": "siren_gunshot_ramp",
     "frames": 13,
-    "dir": "go_port/testdata/detect/siren_gunshot_ramp"
+    "dir": "testdata/detect/siren_gunshot_ramp"
   },
   {
     "scenario": "emergency_confirm",
     "frames": 5,
-    "dir": "go_port/testdata/detect/emergency_confirm"
+    "dir": "testdata/detect/emergency_confirm"
   },
   {
     "scenario": "preset_siren_ramp",
     "frames": 14,
-    "dir": "go_port/testdata/detect/preset_siren_ramp"
+    "dir": "testdata/detect/preset_siren_ramp"
   },
   {
     "scenario": "subpattern_additive",
     "frames": 5,
-    "dir": "go_port/testdata/detect/subpattern_additive"
+    "dir": "testdata/detect/subpattern_additive"
   },
   {
     "scenario": "subpattern_multiplicative",
     "frames": 4,
-    "dir": "go_port/testdata/detect/subpattern_multiplicative"
+    "dir": "testdata/detect/subpattern_multiplicative"
   },
   {
     "scenario": "cooccur_latch",
     "frames": 7,
-    "dir": "go_port/testdata/detect/cooccur_latch"
+    "dir": "testdata/detect/cooccur_latch"
   },
   {
     "scenario": "repeat_latch",
     "frames": 6,
-    "dir": "go_port/testdata/detect/repeat_latch"
+    "dir": "testdata/detect/repeat_latch"
   },
   {
     "scenario": "level_gate",
     "frames": 6,
-    "dir": "go_port/testdata/detect/level_gate"
+    "dir": "testdata/detect/level_gate"
   },
   {
     "scenario": "level_residual",
     "frames": 4,
-    "dir": "go_port/testdata/detect/level_residual"
+    "dir": "testdata/detect/level_residual"
   },
   {
     "scenario": "sustained_escalation",
     "frames": 6,
-    "dir": "go_port/testdata/detect/sustained_escalation"
+    "dir": "testdata/detect/sustained_escalation"
   },
   {
     "scenario": "soft_policy_cap",
     "frames": 3,
-    "dir": "go_port/testdata/detect/soft_policy_cap"
+    "dir": "testdata/detect/soft_policy_cap"
   },
   {
     "scenario": "score_influence",
     "frames": 4,
-    "dir": "go_port/testdata/detect/score_influence"
+    "dir": "testdata/detect/score_influence"
   }
 ]

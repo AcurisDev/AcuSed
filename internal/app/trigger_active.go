@@ -3,7 +3,7 @@ package app
 import (
 	"sync"
 
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 // triggerActiveTracker는 ASR 트리거 카테고리의 ClassFSM 활성 여부를 추적한다(GD-072).

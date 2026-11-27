@@ -4,7 +4,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/acuris/pytogo/internal/sed"
+	"github.com/milesgo/acused/internal/sed"
 )
 
 // Label은 class_scores에 주입하는 합성 클래스 이름이다(__scream_head__·__loud_unknown__과 같은 관례).

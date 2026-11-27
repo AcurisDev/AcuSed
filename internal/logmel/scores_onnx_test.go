@@ -37,7 +37,7 @@ func TestLogMelToClassScoresParity(t *testing.T) {
 	if os.Getenv("ORT_DYLIB_PATH") == "" {
 		t.Skip("ORT_DYLIB_PATH not set")
 	}
-	cnnPath := "../../../Python/src/models/model_logmel_in_96x64.onnx"
+	cnnPath := "../../Python/src/models/model_logmel_in_96x64.onnx"
 	if _, err := os.Stat(cnnPath); err != nil {
 		t.Skipf("CNN model not found (gitignore local artifact): %s", cnnPath)
 	}

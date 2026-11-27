@@ -34,7 +34,7 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-GO_PORT = REPO / "go_port"
+GO_PORT = REPO  # 2026-11-27: go.mod가 저장소 루트로 이동(GD-094)
 BASE_CFG = GO_PORT / "configs" / "event_detection.yaml"
 MODEL = REPO / "Python" / "src" / "models" / "model_fixed_b1_15360.onnx"
 CLASS_MAP = REPO / "Python" / "src" / "models" / "yamnet_class_map.csv"

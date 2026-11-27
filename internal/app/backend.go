@@ -3,7 +3,7 @@ package app
 import (
 	"fmt"
 
-	"github.com/acuris/pytogo/internal/sed"
+	"github.com/milesgo/acused/internal/sed"
 )
 
 // ModelSpec은 backend factory 입력이다.

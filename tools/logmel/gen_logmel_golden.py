@@ -3,7 +3,7 @@
 결정적 합성 16k mono 윈도우 → Python 프론트엔드 log-mel(fft/matmul) + CNN-only 모델 class_scores 참조.
 Go 대조용. 상수는 model.onnx initializer(= 커밋 자산 npz와 bit-identical 확인됨) 사용.
 
-출력: go_port/testdata/logmel/<scenario>/
+출력: testdata/logmel/<scenario>/
   config.json      : 파라미터 + 모델 파일명/sha256(GD-021)
   input.jsonl      : {frame, pcm[]}  (mono float32 윈도우)
   expected_fft.jsonl / expected_matmul.jsonl : {frame, log_mel[96*64]}  (row-major)
@@ -31,7 +31,7 @@ from acu_sed.logmel_frontend import yamnet_log_mel_from_waveform  # noqa: E402
 MODELS = _PY_SRC / "models"
 WAVE_MODEL = MODELS / "model.onnx"           # 상수 로딩용(waveform)
 CNN_MODEL = MODELS / "model_logmel_in_96x64.onnx"  # log-mel 입력 CNN
-OUT_ROOT = _REPO / "go_port" / "testdata" / "logmel"
+OUT_ROOT = _REPO / "testdata" / "logmel"
 
 
 def _sha256(p: Path) -> str:

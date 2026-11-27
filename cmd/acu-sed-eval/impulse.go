@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/impulse"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/impulse"
 )
 
 // runImpulse는 총성 순간음 검출기(029)를 WAV에 돌려 순간음 목록·점수 분포와 0.48초 창 발화율을 낸다(모델 불필요).

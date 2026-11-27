@@ -4,7 +4,7 @@
 Go sed.Run과 동일하게 연속 윈도우(window 0.96s / hop 0.48s)를 스트리머로 통과 →
 프레임별 {waveform window → expected class_scores} 덤프. Go(logmel→CNN)와 ±1e-4 대조.
 
-출력: go_port/testdata/sed_logmel/<scenario>/{config.json,input.jsonl,expected.jsonl}+manifest.
+출력: testdata/sed_logmel/<scenario>/{config.json,input.jsonl,expected.jsonl}+manifest.
 모델(fp32)/상수는 gitignore 로컬 아티팩트 — 파일명+sha256 기록(GD-021).
 
 실행: conda activate py310 && python3 tools/logmel/gen_logmel_onnx_golden.py
@@ -33,7 +33,7 @@ CLASS_MAP = MODELS / "yamnet_class_map.csv"
 SR = 16000
 WINDOW = 15360  # 0.96s
 HOP = 7680      # 0.48s
-OUT_ROOT = _REPO / "go_port" / "testdata" / "sed_logmel"
+OUT_ROOT = _REPO / "testdata" / "sed_logmel"
 
 
 def _sha256(p: Path) -> str:

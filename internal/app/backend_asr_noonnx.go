@@ -5,7 +5,7 @@ package app
 import (
 	"errors"
 
-	"github.com/acuris/pytogo/internal/asr"
+	"github.com/milesgo/acused/internal/asr"
 )
 
 // newOnnxAsrModel(tag 없음): onnx ASR 백엔드는 CGO 빌드가 필요하다.

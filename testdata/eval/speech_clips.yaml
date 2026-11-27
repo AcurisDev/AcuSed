@@ -19,7 +19,7 @@
 #   기준인데(Python parity) 파일 리플레이는 즉시 끝나므로 재현성이 없다.
 #
 # 실행:
-#   cd go_port
+#   (저장소 루트에서)
 #   python3 ../tools/eval/gen_speech_clips.py          # 클립 생성(1회)
 #   ORT_DYLIB_PATH=<libonnxruntime.dylib> CGO_ENABLED=1 go run -tags onnx ./cmd/acu-sed-eval evaluate \
 #     --manifest testdata/eval/speech_clips.yaml \

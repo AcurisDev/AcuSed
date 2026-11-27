@@ -3,7 +3,7 @@ package app
 import (
 	"testing"
 
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 func ce(label, category, state string) msg.ClassEvent {

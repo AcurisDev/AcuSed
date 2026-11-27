@@ -3,8 +3,8 @@
 package app
 
 import (
-	"github.com/acuris/pytogo/internal/sed"
-	"github.com/acuris/pytogo/internal/sed/onnx"
+	"github.com/milesgo/acused/internal/sed"
+	"github.com/milesgo/acused/internal/sed/onnx"
 )
 
 // newOnnxModel(tag onnx): waveform-input ONNX 백엔드를 만든다.

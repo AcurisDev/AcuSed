@@ -1,7 +1,7 @@
 #!/bin/sh
 # Ambarella CV72 보드에서 SIREN 엔진 + 웹 모니터 실행 (028 보드 실측 기준 설정).
 # 설치 위치: /mnt/data/siren (루트 파티션은 여유 22MB뿐이라 쓰지 않는다)
-#   acu-sed (go_port/bin/acu-sed-linux-arm64-full 복사본) · models/ · configs/event_detection.yaml
+#   acu-sed (bin/acu-sed-linux-arm64-full 복사본) · models/ · configs/event_detection.yaml
 #   lib/libonnxruntime.so.1.25.1 · etc/asound.conf (설치 묶음 — tools/board/make_ambarella_bundle.sh)
 # ORT: 묶음의 lib/ 것을 쓴다. 없으면 개발보드의 Python 가상환경 것(onnxruntime 1.25.1)을 쓴다.
 #   엔진(onnxruntime_go v1.22)은 C API 22를 요청 → 1.25가 하위호환으로 제공. 필요 glibc 2.27·libstdc++.

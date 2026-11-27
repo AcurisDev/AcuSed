@@ -12,7 +12,7 @@ import (
 
 	ort "github.com/yalue/onnxruntime_go"
 
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 var (

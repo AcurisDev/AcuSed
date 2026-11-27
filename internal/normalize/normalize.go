@@ -13,7 +13,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/acuris/pytogo/internal/sed"
+	"github.com/milesgo/acused/internal/sed"
 )
 
 // Config는 정규화 설정이다. 0값은 기본값.

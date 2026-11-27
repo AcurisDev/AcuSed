@@ -3,7 +3,7 @@
 package app
 
 import (
-	"github.com/acuris/pytogo/internal/asr"
+	"github.com/milesgo/acused/internal/asr"
 )
 
 // newOnnxAsrModel(tag onnx): OnnxNemoAsrModel(mel→ONNX→softmax→top-K 라벨)을 만든다(GD-064).

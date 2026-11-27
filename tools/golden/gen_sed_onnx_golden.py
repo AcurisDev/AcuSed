@@ -34,7 +34,7 @@ EXPECTED_NUM_SAMPLES = 15360
 FORCE_BATCH_DIM = True
 AGGREGATION = "max"
 
-OUT_ROOT = _REPO_ROOT / "go_port" / "testdata" / "sed_onnx"
+OUT_ROOT = _REPO_ROOT / "testdata" / "sed_onnx"
 
 
 def _sha256(path: Path) -> str:

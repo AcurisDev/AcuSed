@@ -14,15 +14,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/acuris/pytogo/internal/asr"
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/config"
-	"github.com/acuris/pytogo/internal/detect"
-	"github.com/acuris/pytogo/internal/msg"
-	"github.com/acuris/pytogo/internal/rt"
-	"github.com/acuris/pytogo/internal/sed"
-	"github.com/acuris/pytogo/internal/segment"
-	"github.com/acuris/pytogo/internal/speech"
+	"github.com/milesgo/acused/internal/asr"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/config"
+	"github.com/milesgo/acused/internal/detect"
+	"github.com/milesgo/acused/internal/msg"
+	"github.com/milesgo/acused/internal/rt"
+	"github.com/milesgo/acused/internal/sed"
+	"github.com/milesgo/acused/internal/segment"
+	"github.com/milesgo/acused/internal/speech"
 )
 
 // Options는 Run 입력이다(src/model/notifier는 주입 → 테스트에서 stub 사용, CGO-free).

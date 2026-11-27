@@ -42,7 +42,7 @@ LABELS_FILE = "iitp_model.labels.json"
 SAMPLE_RATE = 16000
 TOP_K = 3
 
-OUT_ROOT = _REPO_ROOT / "go_port" / "testdata" / "asr_onnx"
+OUT_ROOT = _REPO_ROOT / "testdata" / "asr_onnx"
 
 
 def _b64(arr: np.ndarray) -> str:

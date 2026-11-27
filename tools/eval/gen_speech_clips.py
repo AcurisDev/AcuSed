@@ -23,7 +23,7 @@
 원본은 **읽기만** 한다(CLAUDE.md 절대 규칙).
 
 사용법:
-    python3 tools/eval/gen_speech_clips.py [--out go_port/testdata/eval/clips]
+    python3 tools/eval/gen_speech_clips.py [--out testdata/eval/clips]
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SRC_DIR = REPO / "Python" / "src" / "temp_record"
-DEFAULT_OUT = REPO / "go_port" / "testdata" / "eval" / "clips"
+DEFAULT_OUT = REPO / "testdata" / "eval" / "clips"
 
 SAMPLE_RATE = 16000
 

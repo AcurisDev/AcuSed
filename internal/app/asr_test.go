@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/acuris/pytogo/internal/asr"
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/detect"
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/asr"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/detect"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 // human_speech 카테고리 detect 설정 — asr_trigger forward 대상. (smokeDetectConfig의 category만 human_speech로.)

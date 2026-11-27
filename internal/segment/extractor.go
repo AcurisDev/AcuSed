@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 // ErrNoAudioAvailable은 요청 구간이 링에 (더 이상) 없어 세그먼트를 저장하지 못했음을 뜻한다.

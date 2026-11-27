@@ -33,7 +33,7 @@ func asrModelPath() string {
 	if p := os.Getenv("ASR_ONNX_MODEL"); p != "" {
 		return p
 	}
-	return "../../../Python/src/models/iitp_model.onnx"
+	return "../../Python/src/models/iitp_model.onnx"
 }
 
 type asrConfigJSON struct {

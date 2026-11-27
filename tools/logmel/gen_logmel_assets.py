@@ -3,7 +3,7 @@
 npz(yamnet_frontend_constants_16k_15600_96x64.npz)에서 커밋용 소형 자산을 뽑는다:
 - window.bin     : float32[400]      (periodic Hann, exact)
 - mel_weights.bin: float32[257*64]   (row-major, exact)
-두 파일(≈67KB)만 go_port/internal/logmel/assets/ 에 커밋한다.
+두 파일(≈67KB)만 internal/logmel/assets/ 에 커밋한다.
 provenance(소스 npz sha256 + 각 자산 sha256)는 assets/PROVENANCE.txt 에 기록(GD-021 방식).
 
 matmul(참조/ONNX-exact) backend용 rfft_const_t(2*512*257≈1MB)는 **로컬 전용**(리포 미커밋):
@@ -22,7 +22,7 @@ import numpy as np
 
 _REPO = Path(__file__).resolve().parents[2]
 _NPZ = _REPO / "Python" / "src" / "models" / "yamnet_frontend_constants_16k_15600_96x64.npz"
-_ASSETS = _REPO / "go_port" / "internal" / "logmel" / "assets"
+_ASSETS = _REPO / "internal" / "logmel" / "assets"
 
 
 def _sha256(b: bytes) -> str:

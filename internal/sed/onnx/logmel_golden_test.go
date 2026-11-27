@@ -14,7 +14,7 @@ import (
 )
 
 const logmelGoldenDir = "../../../testdata/sed_logmel"
-const logmelModelsDir = "../../../../Python/src/models"
+const logmelModelsDir = "../../../Python/src/models"
 
 type lmManifest struct {
 	Scenario string `json:"scenario"`

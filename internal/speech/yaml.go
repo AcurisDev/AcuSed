@@ -11,7 +11,7 @@ import (
 //
 // **왜 detect 로더와 분리했는가**: `internal/detect/yaml.go`는 Python 원본과의 parity 경로라
 // 손대지 않는다(골든이 잠그고 있다). 같은 파일을 읽되 **다른 섹션만** 보는 별도 로더를 둔다.
-// Python 원본 YAML에는 이 섹션이 없으므로 Go 정본(`go_port/configs/`)에서만 의미가 있고,
+// Python 원본 YAML에는 이 섹션이 없으므로 Go 정본(`configs/`)에서만 의미가 있고,
 // 섹션이 없으면 DefaultConfig()가 그대로 나온다 — 하위호환.
 //
 // **왜 `internal/config`가 아니라 여기인가**: `speech`와 `asr`가 **이미 `internal/config`를

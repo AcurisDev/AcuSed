@@ -10,8 +10,8 @@ package web
 import (
 	"path/filepath"
 
-	"github.com/acuris/pytogo/internal/msg"
-	"github.com/acuris/pytogo/internal/segment"
+	"github.com/milesgo/acused/internal/msg"
+	"github.com/milesgo/acused/internal/segment"
 )
 
 // 모니터 전용 메시지 타입. 엔진 메시지와 같은 공통 필드(type/schema_version/stream_ts)를 쓴다.

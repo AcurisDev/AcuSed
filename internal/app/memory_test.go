@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 // cycleModel은 X 점수를 [0.5×4, 0×12]로 끝없이 반복한다 → 상승·하강 전이가 계속 나와

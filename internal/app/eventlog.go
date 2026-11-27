@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 // eventlog.go — 러너 콘솔 출력용 이벤트 포매터(순수 함수, tag-free). 관측성 전용(GD-066):

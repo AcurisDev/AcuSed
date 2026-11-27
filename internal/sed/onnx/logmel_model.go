@@ -7,8 +7,8 @@ import (
 
 	ort "github.com/yalue/onnxruntime_go"
 
-	"github.com/acuris/pytogo/internal/logmel"
-	"github.com/acuris/pytogo/internal/sed"
+	"github.com/milesgo/acused/internal/logmel"
+	"github.com/milesgo/acused/internal/sed"
 )
 
 // LogMelOnnxModel은 CNN-only(log-mel 입력) ONNX 백엔드다(sed.Model 구현).

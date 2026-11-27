@@ -27,13 +27,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/acuris/pytogo/internal/app"
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/config"
-	"github.com/acuris/pytogo/internal/detect"
-	"github.com/acuris/pytogo/internal/eval"
-	"github.com/acuris/pytogo/internal/sed"
-	"github.com/acuris/pytogo/internal/speech"
+	"github.com/milesgo/acused/internal/app"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/config"
+	"github.com/milesgo/acused/internal/detect"
+	"github.com/milesgo/acused/internal/eval"
+	"github.com/milesgo/acused/internal/sed"
+	"github.com/milesgo/acused/internal/speech"
 )
 
 func main() {

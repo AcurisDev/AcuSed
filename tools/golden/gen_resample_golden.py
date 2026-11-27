@@ -27,7 +27,7 @@ torchaudio `resample`은 **Hann 창 sinc 보간**(`sinc_interp_hann`, `lowpass_f
 
 ## 출력 구조
 
-    go_port/testdata/resample/
+    testdata/resample/
       manifest.json            시나리오 목록 + 판정 파라미터
       stopband.json            torchaudio 앨리어싱 감쇠 실측(rate → freq → dB)
       <scenario>/
@@ -45,7 +45,7 @@ import torch
 import torchaudio
 
 OUT_ROOT = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "..", "go_port", "testdata", "resample"
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "testdata", "resample"
 )
 TARGET = 16000
 

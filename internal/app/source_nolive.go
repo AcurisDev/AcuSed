@@ -5,7 +5,7 @@ package app
 import (
 	"errors"
 
-	"github.com/acuris/pytogo/internal/audio"
+	"github.com/milesgo/acused/internal/audio"
 )
 
 // NewLiveSource(tag 없음): LiveSource는 CGO 캡처 라이브러리가 필요하다.

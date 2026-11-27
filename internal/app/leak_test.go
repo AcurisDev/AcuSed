@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/speech"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/speech"
 )
 
 // 반복 구동 후 goroutine 수가 기준선으로 복귀하는지(누수 없음) 확인.

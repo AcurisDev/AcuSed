@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/config"
-	"github.com/acuris/pytogo/internal/detect"
-	"github.com/acuris/pytogo/internal/msg"
-	"github.com/acuris/pytogo/internal/rt"
-	"github.com/acuris/pytogo/internal/segment"
-	"github.com/acuris/pytogo/internal/speech"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/config"
+	"github.com/milesgo/acused/internal/detect"
+	"github.com/milesgo/acused/internal/msg"
+	"github.com/milesgo/acused/internal/rt"
+	"github.com/milesgo/acused/internal/segment"
+	"github.com/milesgo/acused/internal/speech"
 )
 
 // rampModel은 프레임마다 지정 라벨 점수를 시퀀스대로 반환하는 stub Model.

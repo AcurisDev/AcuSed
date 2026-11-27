@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/acuris/pytogo/internal/detect"
+	"github.com/milesgo/acused/internal/detect"
 )
 
 // SweepParam은 스윕 대상 필드다.

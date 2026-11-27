@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/acuris/pytogo/internal/detect"
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/detect"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 func intp(v int) *int         { return &v }
@@ -16,7 +16,7 @@ func f64p(v float64) *float64 { return &v }
 
 func TestParseManifestOK(t *testing.T) {
 	m, err := ParseManifest([]byte(`
-config: go_port/configs/event_detection.yaml
+config: configs/event_detection.yaml
 clips:
   - wav: Python/src/sample_sound/scream_1.wav
     note: "TODO(tuning): 도메인 기대는 EMERGENCY"
@@ -30,7 +30,7 @@ clips:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ConfigPath != "go_port/configs/event_detection.yaml" {
+	if m.ConfigPath != "configs/event_detection.yaml" {
 		t.Fatalf("config = %q", m.ConfigPath)
 	}
 	if len(m.Clips) != 1 {

@@ -1,9 +1,9 @@
 package rt
 
 import (
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/config"
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/config"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 // Wiring은 공유 런타임 리소스 묶음이다(대응: runtime_wiring.py RuntimeWiring).

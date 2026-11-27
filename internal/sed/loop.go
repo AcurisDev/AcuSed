@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/msg"
-	"github.com/acuris/pytogo/internal/rt"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/msg"
+	"github.com/milesgo/acused/internal/rt"
 )
 
 // ScoreTimestamp 모드.

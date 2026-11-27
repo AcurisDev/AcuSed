@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/acuris/pytogo/internal/segment"
+	"github.com/milesgo/acused/internal/segment"
 )
 
 // NewNotifier(tag 없음): ZeroMQ PUSH는 -tags zmq에서만 링크된다. endpoint가 지정되면 에러로 안내하고,

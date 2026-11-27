@@ -16,7 +16,7 @@ import (
 
 const (
 	goldenDir = "../../../testdata/sed_onnx"
-	modelsDir = "../../../../Python/src/models"
+	modelsDir = "../../../Python/src/models"
 	parityEps = 1e-4
 )
 

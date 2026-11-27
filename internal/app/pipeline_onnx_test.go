@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/config"
-	"github.com/acuris/pytogo/internal/detect"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/config"
+	"github.com/milesgo/acused/internal/detect"
 )
 
 func TestPipelineOnnxEndToEnd(t *testing.T) {
 	if os.Getenv("ORT_DYLIB_PATH") == "" {
 		t.Skip("ORT_DYLIB_PATH not set")
 	}
-	modelsDir := "../../../Python/src/models"
+	modelsDir := "../../Python/src/models"
 	modelPath := filepath.Join(modelsDir, "model_fixed_b1_15360.onnx")
 	if _, err := os.Stat(modelPath); err != nil {
 		t.Skipf("model not found (gitignore local artifact): %s", modelPath)

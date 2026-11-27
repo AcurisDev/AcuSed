@@ -4,7 +4,7 @@ Python 원본(acu_sed)을 **import만** 하여(원본 불변) 결정적 시나�
 EventDetector.process_scores 에 통과시키고, 프레임별 결과를 JSONL 골든으로 덤프한다.
 
 - 원본은 수정하지 않는다. 이 스크립트는 Python/src 밖(tools/golden/)에 있다.
-- 출력: go_port/testdata/detect/<scenario>/{config.json, input.jsonl, expected.jsonl}
+- 출력: testdata/detect/<scenario>/{config.json, input.jsonl, expected.jsonl}
 - detect 로직은 순수 float64 파이썬(수치에 numpy 미사용)이라 머신 무관하게 재현된다.
 
 실행:
@@ -42,7 +42,7 @@ from acu_sed.event_detection_config import (  # noqa: E402
     default_emergency_categories,
 )
 
-OUT_ROOT = _REPO_ROOT / "go_port" / "testdata" / "detect"
+OUT_ROOT = _REPO_ROOT / "testdata" / "detect"
 
 
 # ── 결정적 테스트용 클래스/aggregate 기본값 ──────────────────────────────

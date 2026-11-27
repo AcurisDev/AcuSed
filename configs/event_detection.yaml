@@ -1,4 +1,4 @@
-# Event Detection 설정 파일 — **Go 런타임용**(go_port 전용, GD-067)
+# Event Detection 설정 파일 — **Go 런타임용**(Go 엔진 전용, GD-067)
 #
 # 원본: Python/src/configs/event_detection.yaml (참조 전용 SSoT, 수정 금지).
 # Go 배포는 런타임에 Python 트리를 참조하지 않으므로 이 사본을 정본으로 쓴다.

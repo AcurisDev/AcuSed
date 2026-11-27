@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/siren"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/siren"
 )
 
 // runSiren은 사이렌 검출기(027)를 WAV에 돌려 SED와 같은 0.48초 hop마다 점수를 낸다.

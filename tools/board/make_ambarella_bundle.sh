@@ -15,7 +15,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_ROOT="${OUT_ROOT:-$REPO/ambarella}"
 ORT_DIR="${ORT_DIR:-$OUT_ROOT/ort}"
 STAGE="$OUT_ROOT/bundle/siren"
-BIN="$REPO/go_port/bin/acu-sed-linux-arm64-full"
+BIN="$REPO/bin/acu-sed-linux-arm64-full"
 MODELS="$REPO/Python/src/models"
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -25,13 +25,13 @@ for f in "$ORT_DIR/libonnxruntime.so.1.25.1" "$MODELS/model_fixed_b1_15360.onnx"
   [ -e "$f" ] || die "파일 없음 — $f"
 done
 
-# 어떤 소스로 만들었는지 남긴다. 묶음에 들어가는 쪽(go_port·tools/board)에 커밋 안 된 변경이 있으면 -dirty.
+# 어떤 소스로 만들었는지 남긴다. 묶음에 들어가는 쪽(Go 소스·tools/board)에 커밋 안 된 변경이 있으면 -dirty.
 commit="$(git -C "$REPO" rev-parse --short HEAD)"
 dirty=""
-[ -n "$(git -C "$REPO" status --porcelain -- go_port tools/board)" ] && dirty="-dirty"
+[ -n "$(git -C "$REPO" status --porcelain -- cmd internal configs go.mod go.sum tools/board)" ] && dirty="-dirty"
 
 echo "크로스 빌드(linux/arm64, onnx live zmq) — $commit$dirty"
-( cd "$REPO/go_port" && CGO_ENABLED=1 GOOS=linux GOARCH=arm64 \
+( cd "$REPO" && GOWORK=off CGO_ENABLED=1 GOOS=linux GOARCH=arm64 \
     CC="zig cc -target aarch64-linux-gnu.2.27" CXX="zig c++ -target aarch64-linux-gnu.2.27" \
     go build -tags 'onnx live zmq' -o "$BIN" ./cmd/acu-sed )
 
@@ -40,7 +40,7 @@ mkdir -p "$STAGE"/{configs,models,lib,etc}
 cp "$BIN" "$STAGE/acu-sed"
 cp "$REPO/tools/board/run_ambarella.sh" "$STAGE/run.sh"
 cp "$REPO/tools/board/asound.conf" "$STAGE/etc/asound.conf"
-cp "$REPO/go_port/configs/event_detection.yaml" "$STAGE/configs/"
+cp "$REPO/configs/event_detection.yaml" "$STAGE/configs/"
 cp "$MODELS/model_fixed_b1_15360.onnx" "$MODELS/yamnet_class_map.csv" \
    "$MODELS/iitp_model.onnx" "$MODELS/iitp_model.labels.json" "$STAGE/models/"
 cp "$REPO/tl_model/deploy/models/scream_head_v1.onnx" "$STAGE/models/"

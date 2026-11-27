@@ -5,7 +5,7 @@ package app
 import (
 	"errors"
 
-	"github.com/acuris/pytogo/internal/sed"
+	"github.com/milesgo/acused/internal/sed"
 )
 
 // newOnnxModel(tag 없음): onnx 백엔드는 CGO 빌드가 필요하다.

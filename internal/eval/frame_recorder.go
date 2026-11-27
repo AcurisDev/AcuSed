@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/sed"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/sed"
 )
 
 // FrameRecorder는 한 리플레이의 프레임 관측을 누적한다.

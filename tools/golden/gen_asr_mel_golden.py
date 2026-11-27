@@ -43,8 +43,8 @@ from acu_sed.asr_model import (  # noqa: E402
     _WIN_LENGTH,
 )
 
-ASSETS_DIR = _REPO_ROOT / "go_port" / "internal" / "asr" / "assets"
-OUT_ROOT = _REPO_ROOT / "go_port" / "testdata" / "asr_mel"
+ASSETS_DIR = _REPO_ROOT / "internal" / "asr" / "assets"
+OUT_ROOT = _REPO_ROOT / "testdata" / "asr_mel"
 
 N_FFT = _next_pow2(_WIN_LENGTH)  # 512
 RFFT_BINS = N_FFT // 2 + 1       # 257

@@ -16,13 +16,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/acuris/pytogo/internal/app"
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/config"
-	"github.com/acuris/pytogo/internal/detect"
-	"github.com/acuris/pytogo/internal/eval"
-	"github.com/acuris/pytogo/internal/sed"
-	"github.com/acuris/pytogo/internal/sed/onnx"
+	"github.com/milesgo/acused/internal/app"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/config"
+	"github.com/milesgo/acused/internal/detect"
+	"github.com/milesgo/acused/internal/eval"
+	"github.com/milesgo/acused/internal/sed"
+	"github.com/milesgo/acused/internal/sed/onnx"
 )
 
 func runCompare(args []string) error {

@@ -1,4 +1,4 @@
-module github.com/acuris/pytogo
+module github.com/milesgo/acused
 
 go 1.25.0
 

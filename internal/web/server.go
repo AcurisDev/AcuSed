@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/acuris/pytogo/internal/segment"
+	"github.com/milesgo/acused/internal/segment"
 )
 
 //go:embed static/index.html

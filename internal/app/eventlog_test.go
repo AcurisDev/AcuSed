@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 // eventlog_test.go — 포매터 단위 테스트(tag-free, -race). GD-066.

@@ -4,7 +4,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/acuris/pytogo/internal/sed"
+	"github.com/milesgo/acused/internal/sed"
 )
 
 // Model은 SED 모델을 감싸 매 창마다 복합 사건 점수를 각 사건의 Label로 더한다. 모델 점수는 바꾸지 않는다.

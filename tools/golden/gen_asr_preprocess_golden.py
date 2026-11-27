@@ -31,7 +31,7 @@ if str(_PY_SRC) not in sys.path:
 from acu_sed.asr_config import AsrPreprocessConfig  # noqa: E402
 from acu_sed.asr_preprocess import preprocess_for_asr  # noqa: E402
 
-OUT_ROOT = _REPO_ROOT / "go_port" / "testdata" / "asr_preprocess"
+OUT_ROOT = _REPO_ROOT / "testdata" / "asr_preprocess"
 
 
 def _b64(pcm: np.ndarray) -> str:

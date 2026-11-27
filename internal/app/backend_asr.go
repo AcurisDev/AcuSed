@@ -3,7 +3,7 @@ package app
 import (
 	"fmt"
 
-	"github.com/acuris/pytogo/internal/asr"
+	"github.com/milesgo/acused/internal/asr"
 )
 
 // backend_asr.go — ASR 모델 tag 팩토리(sed backend와 동형, GD-064). 기본은 DummyAsrModel(CGO-free),

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/acuris/pytogo/internal/audio"
-	"github.com/acuris/pytogo/internal/msg"
+	"github.com/milesgo/acused/internal/audio"
+	"github.com/milesgo/acused/internal/msg"
 )
 
 const testSR = 16000
