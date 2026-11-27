@@ -1,6 +1,16 @@
 # CLAUDE.md
 
-**PyToGo** — Python으로 프로토타이핑한 실시간 오디오 SED(Sound Event Detection) 엔진(`acu_sed`)을 **Go로 포팅**하는 프로젝트.
+**AcuSed**(구 PyToGo) — Python으로 프로토타이핑한 실시간 오디오 SED(Sound Event Detection) 엔진(`acu_sed`)을 **Go로 포팅**한 음향 이벤트 인식 엔진.
+멀티센싱 상황 판단 시스템 **SEIREN**의 소리 모듈이다 — SEIREN(Go)이 이 모듈을 import하고 종합 판단은 SEIREN이 한다(GD-094).
+저장소 `git@github.com:Milesgo/AcuSed.git`(비공개, SSH 별칭 `github.com-milesgo`) · Go 모듈 `github.com/milesgo/acused`.
+
+## 구조 (GD-094~097, 2026-11-27)
+
+- `acused.go`(루트, package `acused`): **공개 API** — SEIREN이 쓰는 Run·Options·Features·LoadRules·메시지 타입. 바꾸면 SEIREN이 깨진다.
+- `source/`(입력) · `backend/onnx/`(공통 추론, -tags onnx) · `sink/`(출력: console·jsonl·web·zmq).
+- `internal/`: 엔진 코어(CGO 없음). `internal/platform`은 플랫폼 main 공통 실행기(설정 파일 + 플래그 최소).
+- `configs/engine/`: 판정 규칙 4개 파일(detect·speech·asr·composite). `platforms/<mac|ambarella|rockchip>/`: 플랫폼별 main·`config.yaml`·빌드/실행 스크립트·`assets/`(git 제외, `ASSETS.md`).
+- 백엔드는 공통 ONNX, 플랫폼 전용(RKNN·CVflow)은 나중에 그 플랫폼 폴더에(GD-095). 빌드는 각 플랫폼 환경에서 — Ubuntu + 플랫폼 SDK `CC`(GD-096).
 
 ## 목표
 
@@ -11,7 +21,7 @@
 ## 절대 규칙
 
 - **Python 원본(`Python/src/`)은 변경하지 않는다.** 참조 전용(SSoT).
-- Go 코드는 `go_port/`에 신규 작성한다.
+- Go 코드는 저장소 루트 모듈에 둔다(코어는 `internal/`, 플랫폼 차이는 `source/`·`backend/`·`sink/`·`platforms/`로 — 코어에 플랫폼 분기를 넣지 않는다).
 - 현재 Python이 실제로 무엇을 구현했는지는 **먼저 [docs/python_dev_status.md](docs/python_dev_status.md)를 참조**한다. (`Python/src/docs/`는 코드와 어긋나는 부분이 있어 코드/이 문서를 정본으로 본다.)
 
 ## 보존해야 할 핵심 계약
@@ -25,7 +35,9 @@
 
 ## Go 개발 환경
 
-- Go 코드는 `go_port/`(module `github.com/acuris/pytogo`). 도메인 그룹형 패키지.
+- Go 모듈은 저장소 루트(`github.com/milesgo/acused`). 도메인 그룹형 패키지.
+- 상위 SED 워크스페이스 `go.work`가 이 모듈의 예전 경로(`PyToGo/go_port`)를 가리키는 동안에는 Go 명령에 `GOWORK=off`를 붙인다(루트 총괄이 갱신하기 전까지).
+- 빌드 태그: `onnx`(ORT, CGO) · `live`(오디오 장치, CGO) · `zmq`. 태그 없는 `go build/vet/test ./...`는 CGO 없이 통과해야 한다.
 - **go.mod 지시어 `go 1.25.0`**(GD-092, GD-004 대체) — SIREN `go.work`의 Go 모듈 전부를 가장 높은 버전에 맞춘다. 개발 툴체인은 최신이어도 되고, 오프라인·펌웨어 빌드 머신은 Go 1.25 이상을 둔다. (이전에는 Linux 배포판 범용성 때문에 1.23으로 낮게 유지했다.)
 - 개발 머신 버전 ≠ 타깃. 크로스 컴파일로 배포: `GOOS=linux GOARCH=amd64|arm64 go build ./...`.
 - **CGO 주의**: 순수 Go면 크로스 컴파일이 그대로 쉬움. ONNX 등 CGO 사용 시 타깃 C 크로스 툴체인(`CC`) 필요 → 백엔드 바인딩 선택과 직결.
@@ -46,7 +58,7 @@
 ## 범위
 
 - **타깃 순서(GD-032)**: mac/Linux **CPU 기본 버전을 먼저 완성·안정화**한 뒤 **RockChip NPU(RKNN fp16)를 추가**한다. 크로스컴파일/배포·NPU 백엔드 확장은 CPU 기준선 안정화 후 착수(`logmel-onnx` fp32가 RKNN 대조 앵커). Phase 2·Supervisor·통합 러너 등 남은 코어도 CPU 기준선 위에서 진행.
-- **데모용 추가 타깃(GD-087)**: Ambarella CV72 개발보드(CPU 실행, `tools/board/run_ambarella.sh`). 제품 타깃 순서(GD-032)는 바꾸지 않는다. NPU(CVflow)는 미착수.
+- **플랫폼(GD-094)**: 맥(개발) · Ambarella CV72(CCTV SED 플러그인 — 제품 보드는 카메라 앱 플러그인 오디오 입력 GD-093, 개발보드는 ALSA; `platforms/ambarella/`) · Rockchip(SEIREN 메인 보드 — 자리만). 맥 + Ambarella를 먼저, Rockchip은 나중. 제품 타깃 순서(GD-032: CPU 먼저 → NPU)는 그대로. NPU(RKNN·CVflow)는 미착수.
 - **Phase 1(대상)**: 런타임 코어, RingBuffer, SED loop, Event Detection, 메시지, ONNX CPU 백엔드.
 - **유예**: log-mel exact 이식, RKNN(NPU), ASR.
 - **미구현(포팅 아님, 신규 설계)**: Speech FSM, Segment Extractor, ZeroMQ, Supervisor. → 상세는 [docs/python_dev_status.md](docs/python_dev_status.md) §10.
@@ -55,8 +67,8 @@
 
 - 착수 전 Python 원본을 읽어 계약을 이해한다. "동등해 보이는 새 구현"으로 대체하지 않는다.
 - 실시간 정책을 blocking으로 단순화하지 않는다(non-blocking + drop 유지).
-- 각 포팅 단위마다 parity 검증 자산(테스트/replay/fixture)을 함께 만든다. 테스트 전략은 [docs/test_plan.md](docs/test_plan.md) 참조. detect 골든 생성기: `tools/golden/gen_detect_golden.py`(원본 import만, 시나리오는 smoke_phase4에서 착안) → `go_port/testdata/detect/`. SED+ONNX 골든은 M6에서 `smoke_phase3_file_sed_onnx.py` 기반으로 추가.
-- 변경 전 `go build ./... && go vet ./... && go test ./...`.
+- 각 포팅 단위마다 parity 검증 자산(테스트/replay/fixture)을 함께 만든다. 테스트 전략은 [docs/test_plan.md](docs/test_plan.md) 참조. detect 골든 생성기: `tools/golden/gen_detect_golden.py`(원본 import만, 시나리오는 smoke_phase4에서 착안) → `testdata/detect/`. SED+ONNX 골든은 M6에서 `smoke_phase3_file_sed_onnx.py` 기반으로 추가.
+- 변경 전후 `go build ./... && go vet ./... && go test ./...`(+ ORT가 있으면 `-tags 'onnx live zmq'`). 공개 API(`acused.go`)·입력·출력을 바꾸면 SEIREN 영향을 history에 적는다.
 - **결정 로그**: 확정/미결 결정은 [docs/decisions.md](docs/decisions.md)(GD-xxx) 참조. 새 결정은 여기에 추가하고, 기존 결정을 바꿀 땐 Superseded 처리(조용히 수정 금지).
 - **구현 히스토리**: 아래 "작업 기록·커밋·프롬프트 규칙" 참조(프롬프트 실행 단위로 `docs/history/`에 기록).
 - 불확실한 스코프 결정(RKNN/ASR 착수 시점 등)은 진행 전 사용자에게 확인한다.

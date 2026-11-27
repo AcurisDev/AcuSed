@@ -1,3 +1,5 @@
+> **superseded (2026-11-27)** — `go_port/`는 저장소 루트로 옮겨졌다(GD-094). 현재 구조는 [../README.md](../README.md).
+
 # go_port
 
 `acu_sed`(Python) 실시간 SED/Event 엔진의 Go 포팅. 도메인 그룹형 패키지 구조.

@@ -1,78 +1,100 @@
-# PyToGo
+# AcuSed
 
-Python으로 프로토타이핑한 실시간 오디오 **SED(Sound Event Detection) 엔진**(`acu_sed`)을 **Go로 포팅**하는 프로젝트.
+실시간 **음향 이벤트 인식 엔진**(Go). 주변 소리에서 비명·총성·유리 파손·사이렌·경보·차량 사고 같은 사건과 종합 위험 등급을 낸다.
+멀티센싱(소리 + 모션) 상황 판단 시스템 **SEIREN**의 소리 모듈로 쓰인다 — SEIREN(Go)이 이 모듈을 import하고, 종합 판단은 SEIREN이 한다.
 
-옮기는 것은 문법이 아니라 **계약과 상태 전이의 동등성**이다. Python 구조를 1:1 복제하지 않고 goroutine/channel/context 등 Go 관용구로 최적화한다.
+Python으로 프로토타이핑한 엔진(`acu_sed`, `Python/src/` — 참조 전용)을 Go로 옮긴 것이다. 옮긴 것은 문법이 아니라 계약과 상태 전이의 동등성이며, parity 골든 테스트로 지킨다.
 
-## 저장소 구조
+- 저장소: `git@github.com:Milesgo/AcuSed.git`(비공개) · Go 모듈 `github.com/milesgo/acused` · Go 1.25 이상
+- 결정 기록: [GD-094~097](docs/decisions.md)(2026-11-27 재구성)
+
+## 구조
 
 ```text
-PyToGo/
-  CLAUDE.md              작업 규칙·핵심 계약 (에이전트/세션 지침)
-  Python/src/            포팅 원본 (참조 전용, 변경 금지)
-    acu_sed/             엔진 코어 (config/ring_buffer/queues/event_detection/…)
-    scripts/             smoke test / 모델 생성 / 프로파일링
-    configs/ models/     event_detection.yaml, ONNX·RKNN 모델, class map
-  go_port/               Go 포팅 코드 (module github.com/acuris/pytogo)
-    internal/            도메인 그룹형 패키지 — rt·audio·detect·msg·sed(+onnx)·logmel·speech·segment·
-                         asr·app·eval·web·siren·impulse·normalize·composite·config
-    cmd/acu-sed/         생산 러너 (라이브/파일, --web 모니터)
-    cmd/acu-sed-eval/    튜닝·회귀 하네스
-    cmd/acu-sed-smoke/   bounded 스모크 러너
-    configs/             Go 런타임 config (event_detection.yaml)
-    testdata/            parity 골든 fixture·평가 매니페스트
-  tools/golden/ ...      골든 생성기 (Python 원본 import만) · tools/eval/ 평가 도구
-  tools/board/           보드 실행 스크립트 (run_ambarella.sh → Ambarella 보드의 run.sh)
-  docs/                  아래 문서
+AcuSed/
+  acused.go              ★ 공개 API(package acused) — SEIREN이 import: Run · Options · Features · LoadRules · 메시지 타입
+  source/                입력: File · Device(-tags live: CoreAudio/ALSA, XVF3800) · Ipnc(CCTV 플러그인 오디오) · WithDump
+  backend/onnx/          공통 추론 백엔드(ONNX Runtime CPU, -tags onnx) — 플랫폼 전용(RKNN 등)은 나중에(GD-095)
+  sink/                  출력: Console · JSONL · Fanout, sink/web(브라우저 모니터), sink/zmq(-tags zmq)
+  internal/              엔진 코어(CGO 없음) — rt·audio·sed·detect·speech·segment·asr·composite·impulse·siren·
+                         normalize·logmel·msg·config·rules·app(파이프라인)·platform(플랫폼 main 공통 실행기)·eval·web
+  configs/engine/        판정 규칙: detect.yaml(Python 스키마) · speech.yaml · asr.yaml · composite.yaml
+  platforms/
+    mac/                 개발 — main · config.yaml · build.sh · README · ASSETS.md · assets/(git 제외)
+    ambarella/           CCTV SED 플러그인(CV72) — main · config.yaml(CCTV) · config-devboard.yaml · build.sh ·
+                         make_bundle.sh · run.sh · README · ASSETS.md · assets/(git 제외)
+    rockchip/            SEIREN 메인 보드 — 자리만(README)
+  cmd/acused-eval/       튜닝·회귀 하네스 · cmd/acused-smoke/ 정해진 프레임만 돌리는 스모크
+  testdata/              parity 골든·평가 매니페스트
+  tools/                 골든 생성기(Python 원본 import만) · 평가 스크립트
+  Python/src/            포팅 원본(참조 전용, 변경 금지)
+  docs/                  handoff · decisions(GD) · history · 설계 문서
 ```
 
-## 문서 (읽는 순서)
+## SEIREN에서 쓰기
+
+```go
+import (
+	"github.com/milesgo/acused"
+	"github.com/milesgo/acused/backend/onnx"
+	"github.com/milesgo/acused/source"
+)
+
+rules, _ := acused.LoadRules("configs/engine")
+model, _ := onnx.NewSED(onnx.SEDConfig{ModelPath: "...", ClassMapPath: "...", LibraryPath: "..."})
+defer onnx.Shutdown()                                   // 모든 모델을 닫은 뒤(defer는 거꾸로 돈다)
+if c, ok := model.(io.Closer); ok { defer c.Close() }
+src, _ := source.Device(source.DeviceConfig{Name: "XVF3800", Rate: 16000, Channels: 2})
+res, err := acused.Run(ctx, acused.Options{
+	Rules: rules, Features: acused.DefaultFeatures(), Source: src, Model: model,
+	OnEvent: func(m acused.Message) {
+		switch e := m.(type) {
+		case acused.SeverityChange: // 종합 위험 등급 변화
+		case acused.ClassEvent:     // 소리 종류별 상태 전이
+		case acused.AsrResult:      // 음성 키워드
+		_ = e
+		}
+	},
+})
+```
+
+비공개 저장소라 SEIREN 쪽에서 `GOPRIVATE=github.com/milesgo/*`와 SSH 별칭 매핑이 필요하다([platforms/rockchip/README.md](platforms/rockchip/README.md)). 같은 워크스페이스에서는 `go.work`로 바로 쓴다.
+
+## 빌드 · 검증
+
+```bash
+# 게이트(CGO 없이): 모든 패키지
+go build ./... && go vet ./... && go test ./...
+# 전체 기능(ONNX·장치·ZMQ, CGO): ORT 라이브러리 필요
+ORT_DYLIB_PATH=<libonnxruntime> go test -tags 'onnx live zmq' ./...
+```
+
+플랫폼 실행 파일은 각 플랫폼 환경에서 빌드한다(GD-096 — 크로스 툴체인을 만들지 않는다):
+
+| 플랫폼 | 빌드 | 설명 |
+|---|---|---|
+| 맥 | `platforms/mac/build.sh` | [platforms/mac/README.md](platforms/mac/README.md) |
+| Ambarella | Ubuntu + SDK `CC`로 `platforms/ambarella/build.sh` → `make_bundle.sh` | [platforms/ambarella/README.md](platforms/ambarella/README.md) |
+| Rockchip | 예정 | [platforms/rockchip/README.md](platforms/rockchip/README.md) |
+
+상위 SED 워크스페이스(`go.work`)가 다른 경로를 가리키는 동안에는 `GOWORK=off`를 붙인다(플랫폼 스크립트는 이미 붙인다).
+
+## 핵심 계약
+
+- **시간축**: 모든 timestamp는 `stream_ts`(스트림 시작 기준 초) 하나.
+- **오디오**: 엔진 입력은 16 kHz mono float32 고정. 장치 형식은 입력(source) 경계에서 바꾼다. PCM은 RingBuffer로만 공유.
+- **큐**: bounded + non-blocking + drop(`sed_score` DROP_OLD, `segment_cmd` DROP_NEW). 무기한 실행에서 메모리가 늘지 않는다(history 035).
+- **메시지**: `type`/`schema_version`/`stream_ts` 공통, snake_case JSON.
+- **종료**: 강제 종료 없음. `context` 취소로 graceful, 오류는 system event로.
+
+## 문서
 
 | 문서 | 내용 |
 |---|---|
-| [docs/handoff.md](docs/handoff.md) | **진입점** — 현재 상태·다음 할 일 (가장 먼저) |
-| [CLAUDE.md](CLAUDE.md) | 작업 규칙·핵심 계약·Go/Python 환경 |
-| [docs/python_dev_status.md](docs/python_dev_status.md) | **정본** — Python이 실제로 구현한 것(문서≠코드 불일치 포함) |
-| [docs/go_porting_plan.md](docs/go_porting_plan.md) | 핵심 요소 추출 + 요소별 Go 이식 설계 + 마일스톤 |
-| [docs/test_plan.md](docs/test_plan.md) | 테스트/ parity 전략 |
-| [docs/decisions.md](docs/decisions.md) | 확정/미결 결정 로그 (GD-xxx) |
-| [docs/impl_history.md](docs/impl_history.md) | 구현 히스토리 인덱스 (상세는 `docs/history/NNN_*.md`) |
-| [tools/golden/README.md](tools/golden/README.md) | 골든 fixture 생성 방법·스키마 |
-
-## 핵심 계약 (요약)
-
-- **시간축**: 모든 timestamp는 `stream_ts`(스트림 시작 기준 seconds) 단일 timebase.
-- **오디오**: PCM은 큐가 아닌 RingBuffer로만 공유(overwrite). 엔진 고정 포맷 16kHz mono float32.
-- **큐**: bounded + non-blocking + drop. `sed_score`=DROP_OLD, `segment_cmd`=DROP_NEW.
-- **메시지**: `type`/`schema_version`/`stream_ts` 공통 필드, snake_case JSON.
-- **종료**: 강제 종료 금지. `context` 전파로 graceful shutdown, 예외는 system event로 승격.
-
-## 빠른 시작
-
-```bash
-# Go 빌드/검증 (go.mod 지시어 1.25.0 — Go 1.25 이상 툴체인)
-cd go_port && go build ./... && go vet ./... && go test ./...
-
-# 크로스 컴파일 — 기본 빌드(CGO-free: ONNX·라이브 캡처 없음)
-GOOS=linux GOARCH=amd64 go build ./...
-GOOS=linux GOARCH=arm64 go build ./...
-
-# 보드용 전체 기능 바이너리(ONNX·라이브 캡처·ZeroMQ, CGO) — zig 필요(brew install zig)
-CGO_ENABLED=1 GOOS=linux GOARCH=arm64 \
-  CC="zig cc -target aarch64-linux-gnu.2.27" CXX="zig c++ -target aarch64-linux-gnu.2.27" \
-  go build -tags 'onnx live zmq' -o bin/acu-sed-linux-arm64-full ./cmd/acu-sed
-#   ORT는 링크하지 않는다 — 실행 시 ORT_DYLIB_PATH로 libonnxruntime(C API 22 이상)을 연다.
-#   절차·배포: docs/history/032_ambarella_docs_correction.md
-
-# detect parity 골든 생성 (Python 3.10 + numpy; 로컬은 conda py310 권장)
-python3 tools/golden/gen_detect_golden.py   # → go_port/testdata/detect/
-```
-
-## 타깃
-
-- **기본**: mac/Linux CPU. 제품 타깃 순서는 CPU 기준선 → RockChip NPU(RKNN fp16) ([GD-032](docs/decisions.md)). RockChip 보드 배포는 아직 안 했다.
-- **데모용 추가 타깃**: Ambarella CV72 개발보드(2코어 Cortex-A76, CPU 실행) ([GD-087](docs/decisions.md), [history/028](docs/history/028_ambarella_board_bringup.md)). 보드 실행은 `tools/board/run_ambarella.sh`. 2026-11-04 사용자 확인으로 정상 동작 중. NPU(CVflow)는 미착수.
-
-## 현재 상태
-
-Phase 1 포팅(런타임 코어·RingBuffer·SED 루프·Event Detection·메시지·ONNX CPU)과 Phase 2 신규설계(Speech FSM·Segment Extractor·Supervisor·통합 러너·ASR), 웹 모니터·보완 검출기까지 구현되어 있다. 최신 상태와 다음 할 일은 [docs/handoff.md](docs/handoff.md), 작업별 기록은 [docs/impl_history.md](docs/impl_history.md).
+| [docs/handoff.md](docs/handoff.md) | **진입점** — 현재 상태·다음 할 일 |
+| [CLAUDE.md](CLAUDE.md) | 작업 규칙·핵심 계약·환경 |
+| [docs/decisions.md](docs/decisions.md) | 결정 로그(GD-xxx) |
+| [docs/impl_history.md](docs/impl_history.md) | 작업 기록 인덱스(상세 `docs/history/NNN_*.md`) |
+| [docs/python_dev_status.md](docs/python_dev_status.md) | Python이 실제로 구현한 것(정본) |
+| [docs/test_plan.md](docs/test_plan.md) | 테스트·parity 전략 |
+| [tools/golden/README.md](tools/golden/README.md) | 골든 fixture 생성 |

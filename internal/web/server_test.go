@@ -33,7 +33,7 @@ func TestIndexServedFlag(t *testing.T) {
 	ts := httptest.NewServer(NewServer(NewHub("d", ""), Config{}).Handler())
 	defer ts.Close()
 	code, body := get(t, ts.URL+"/")
-	if code != 200 || !strings.Contains(body, "window.SIREN_SERVED = true") || !strings.Contains(body, "<title>SIREN") {
+	if code != 200 || !strings.Contains(body, "window.SIREN_SERVED = true") || !strings.Contains(body, "<title>SEIREN") {
 		t.Fatalf("index: code=%d served=%v", code, strings.Contains(body, "SIREN_SERVED = true"))
 	}
 	if !strings.Contains(string(indexHTML), "window.SIREN_SERVED = false") {
