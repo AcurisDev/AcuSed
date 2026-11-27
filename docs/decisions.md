@@ -106,6 +106,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-096 | **자산·빌드**(036): 자산은 `platforms/<p>/assets/`(git 제외, ASSETS.md), 빌드는 각 플랫폼 환경, CGO만 태그 격리 | Accepted |
 | GD-097 | **설정**(036): 엔진 규칙 `configs/engine/` 4파일 + 플랫폼 `config.yaml`, 플래그 최소화 | Accepted |
 | GD-098 | **저장소·모듈 경로 변경**(038, GD-094 (A) 일부 대체): 원격 `AcurisDev/AcuSed`(SSH 별칭 `github.com-acurisdev`), 모듈 **`github.com/acurisdev/acused`** | Accepted |
+| GD-099 | **CPRO 플러그인 SDK(Compass) 연동**(039): cgo 한 바이너리(`-tags compass`, C 호출부만 얇게, 청크 처리는 순수 Go) · 위치 `platforms/ambarella/compass/`(헤더 git, `libcompass.so.1`은 assets) · 입력 `compass_audio` PCM **16 kHz** mono mix · 빠진 청크는 seq 기준 무음 채움(최대 3초) · generation 변경은 무음 없이 리셋 · REFUSED면 캡처 속도로 다시 열기 · 제품 보드 기본값 전환은 보드 확인 뒤 | Accepted (기본값 전환 Pending) |
 
 ---
 
@@ -1027,3 +1028,17 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(B) 모듈 경로**: **`github.com/acurisdev/acused`**(Go 관례대로 소문자 — GitHub는 대소문자를 구분하지 않아 `go get`이 `AcurisDev/AcuSed`로 간다). 원격과 모듈 경로가 어긋나면 SEIREN이 워크스페이스 밖에서 `go get`할 때 경로 불일치가 나므로 함께 바꾼다.
 - **(C) 시점 근거**: SEIREN 저장소가 아직 없어 이 모듈을 import하는 바깥 코드가 없다 → 지금 바꾸는 비용이 가장 작다. 같은 워크스페이스 안은 `go.work`(디렉터리 `./AcuSed`)로 연결돼 영향 없음.
 - **(D) 바깥에서 받을 때**: `GOPRIVATE=github.com/acurisdev/*` + `git config --global url."git@github.com-acurisdev:AcurisDev/".insteadOf "https://github.com/acurisdev/"`.
+
+## GD-099 — CPRO 플러그인 SDK(Compass) 연동: cgo 한 바이너리, compass_audio 16 kHz 입력
+- **Accepted.** 2026-11-27 사용자 결정(cgo 방식 확정, "platforms/ambarella에서 작업"). [history/039](history/039_compass_audio_source.md). GD-093(제품 보드 = ipnc TCP G.711 8k)을 **대체할 예정** — 보드에서 Compass 1.3 audio 동작을 확인한 뒤 `config.yaml` 기본값을 `compass`로 바꾸고 그때 GD-093을 Superseded 처리한다(지금은 둘 다 유효, 기본값은 ipnc).
+- **배경**: CPRO가 플러그인 SDK v1.3.0(2026-11-17, libcompass 1.3)을 줬다. `compass_audio`가 마이크를 **PCM 8/16/48 kHz S16LE 100 ms 청크**로 준다(리샘플은 ipnc가, 플러그인은 올려 받지 못함). 034에서 CPRO에 요청한 "캡처 16k 이상·무압축 PCM16·형식 명시"가 이것으로 충족된다. 서명용 vendor 인증서도 받았다(vendor ID 1001, 체인 검증 OK).
+- **(A) 연결 방식 — cgo 한 바이너리**: Go 실행 파일이 libcompass를 직접 링크한다. C 중계 프로세스(+소켓) 대안은 프로세스 2개·통신 규약·재시작 순서·C 코드 유지보수가 늘어 기각. 근거: compass API는 pull 방식(acquire/release)이라 C→Go 콜백이 없고, 라이브러리 스레드가 모든 시그널을 막아(compass.h) Go 런타임의 SIGTERM 처리와 부딪히지 않으며, 청크는 100 ms마다 3.2 KB를 복사하고 바로 release하면 된다.
+- **(B) 위치·빌드**: `platforms/ambarella/compass/`(플랫폼 전용 → GD-095 원칙대로 플랫폼 폴더). C 호출은 `client_cgo.go`(`//go:build compass && cgo`)뿐, 나머지(`stream.go`·`source.go`)는 순수 Go라 가짜 client로 시험한다. 태그 없는 빌드는 `client_stub.go`로 CGO 없이 통과(GD-096 (C) 유지). 헤더 `compass/include/`는 SDK 원본을 git에, `libcompass.so.1`은 `assets/lib/`(git 제외, GD-096 (A)). 실행 파일 rpath `$ORIGIN/lib:$ORIGIN/assets/lib:$ORIGIN/../lib`(지금 묶음·플러그인 패키지 둘 다). 툴체인은 SDK의 cv72 gcc 14.2(`build.sh` `TOOLCHAIN`/`CC`).
+- **(C) 입력 계약**: `rate` 16000(엔진 속도 → 리샘플 없음), `mono` mix((L+R)/2). 형식 흡수는 `audio.Capture`(= LiveSource·IpncSource와 같은 적응·게인·`stream_ts` 규칙, GD-026)로.
+  - **빠진 청크**: seq가 건너뛴 만큼 **무음을 채워** `stream_ts`를 실제 시간과 맞춘다(SDK 안내). 최대 `MaxGapFill`(3초 = SDK 기본 큐)까지, 그보다 긴 공백은 채우지 않는다. GAP 플래그는 통계로만(판단은 seq).
+  - **generation 변경**(카메라 오디오 설정 저장 → 캡처 재시작): 적응기만 새로 만들고 무음은 넣지 않는다(재접속과 같은 취급, GD-028). 속도·채널 변경도 같다.
+  - **REFUSED**(카메라가 요청 속도를 안 줌): rate 0(카메라 캡처 속도)으로 다시 열고 엔진 쪽 적응기가 16k로 바꾼다. 이후 Start에도 유지.
+  - **연결 대기**: NOT_CONNECTED·SUSPENDED·TIMEOUT은 라이브러리가 스스로 재연결하므로 기다린다. 첫 청크가 5초 안에 없거나, 오다가 3초 끊기면 `Err()` → RunInput 재시도 경로(AUDIO_ERROR·backoff·Start 재호출). VERSION·INVAL은 즉시 `Err()`(펌웨어·SDK 불일치).
+  - **핸들 수명**: 루프 goroutine이 열고 닫는다(close한 핸들 재호출 금지 규칙) — Stop은 신호만, 루프가 acquire 대기(200 ms) 안에 닫는다.
+- **(D) 아직 안 정한 것(다음 슬라이스)**: 결과 출력(`compass_event` user event 단위 — 16개 번호를 모든 플러그인이 나눠 씀), 플러그인 웹 메뉴 탭, `.enc` 패키징(`plugin.conf`·`info.dat`·`startapp.sh`), 제품 보드 기본값 전환.
+

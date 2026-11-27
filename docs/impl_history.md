@@ -40,6 +40,7 @@
 | 무기한 실행 메모리 누수(035) | 파이프라인이 `Result` 개수를 세려고 모든 이벤트 메시지(yamnet_scores는 프레임마다)를 쌓아 CCTV 보드 RSS 80→300MB(시간당 약 100MB) → 개수만 세기(`eventTally`) + Supervisor 이벤트 최근 256개·CollectorNotifier 최근 1024개. 30분 실음원 비교 +48MB → 평평, 결과 동일. 회귀 테스트. [history/035](history/035_live_memory_leak.md) | ✅ | 2026-11-05 |
 | AcuSed 재구성(036) | 이름 AcuSed·모듈 `github.com/milesgo/acused`(go.mod 루트), 공개 API `acused`(SEIREN import) + `source/`·`backend/onnx/`·`sink/`, 판정 규칙 `configs/engine/` 4파일, 플랫폼 `platforms/<mac|ambarella|rockchip>/`(main·config.yaml·빌드/실행·assets git 제외), 플래그 → 설정 파일. 맥 실음원 8분 결과 재구성 전과 동일. GitHub `Milesgo/AcuSed` 연결. [history/036](history/036_restructure_acused.md) | ✅ (보드 확인 대기) | 2026-11-27 |
 | 폴더 이름 변경 뒤 정리(037) | 폴더 `PyToGo` → `AcuSed`(루트 SD-012, 루트 go.work 갱신) — `GOWORK=off` 안내를 워크스페이스 밖 단독 빌드용으로 정리(build.sh는 이유 주석), 문서·에이전트의 옛 `go_port/` 경로 정리, Rockchip 타깃을 루트 SD-011(CM3I → CM3J, XVF3800 I2S 입력·임계값 재보정 필요)로 갱신. 코드 동작 변경 없음. [history/037](history/037_rename_followup.md) | ✅ | 2026-11-27 |
+| Compass 오디오 입력(039) | CPRO 플러그인 SDK v1.3.0(libcompass 1.3) 연동 1단계 — `platforms/ambarella/compass/`(cgo 한 바이너리 `-tags compass`, C 호출부만 얇게) `compass_audio` PCM 16 kHz 입력 + 순수 Go 청크 처리(seq 기준 무음 채움·generation 리셋·stall Err·REFUSED → 캡처 속도) + `audio.Capture` 공개 + 설정 `audio.compass` + `build.sh`(cv72 툴체인·rpath·glibc 2.34) + vendor 인증서 체인 검증. 가짜 client 시험 11개, cv72 gcc 크로스 빌드 OK. 기본값은 ipnc 유지. GD-099. [history/039](history/039_compass_audio_source.md) | 🔨 (보드 미검증) | 2026-11-27 |
 | 저장소·모듈 경로 변경(038) | 원격 `Milesgo/AcuSed`(잘못 올림) → `AcurisDev/AcuSed`(SSH 별칭 `github.com-acurisdev`), 모듈 `github.com/milesgo/acused` → `github.com/acurisdev/acused`(Go 파일·go.mod 67개), 문서·GD-098(GD-094 (A) 일부 대체), 요약표 GD-093~097 누락 보충. 동작 변경 없음. [history/038](history/038_repo_module_path.md) | ✅ (push 대기) | 2026-11-27 |
 | Ambarella 문서 정정(032) | handoff·README·인덱스의 낡은 Ambarella·타깃 서술 정정(데모 예정일 경과·결과 기록 없음, 크로스 빌드는 Ambarella에서 확보·RockChip 배포는 남음, ORT는 C API 22 이상) + 2026-11-04 사용자 확인("보드에서 잘 돈다", 보드 미접속) + **linux/arm64 크로스 빌드(zig) 절차를 repo에 기록** + `run_ambarella.sh` 주석 027→028. 코드·결정 변경 없음. [history/032](history/032_ambarella_docs_correction.md) | ✅ | 2026-11-04 |
 | Go 지시어 통일(031) | `go_port/go.mod` `go 1.23` → `1.25.0`(GD-092, GD-004 대체) — SIREN 워크스페이스 Go 모듈 4개를 Motion_Sensor 기준에 맞춤. 코드 변경 없음. [history/031](history/031_go_directive_1_25.md) | ✅ | 2026-10-29 |
@@ -56,6 +57,11 @@
 > **다음/유예**: RockChip 보드 배포(크로스 빌드는 Ambarella에서 확보 — [history/032](history/032_ambarella_docs_correction.md)) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
 
 ---
+
+## 2026-11-27 — CPRO 플러그인 SDK(Compass) 연동 1: compass_audio 입력 (039)
+
+- **요약**: CPRO 플러그인 SDK v1.3.0의 `compass_audio`(마이크 PCM 8/16/48k, 100 ms 청크)가 034의 품질 상향 요청을 충족 → `platforms/ambarella/compass/`에 cgo 한 바이너리로 연결(GD-099). C 호출은 `client_cgo.go`뿐, 청크 처리·재시도 규칙은 순수 Go로 가짜 client 시험. `audio.source: compass`(16000·mix), `build.sh`가 cv72 툴체인으로 `libcompass.so.1`을 링크(rpath `$ORIGIN/lib:$ORIGIN/assets/lib:$ORIGIN/../lib`). vendor 인증서(ID 1001) 체인 검증 OK. 기본 게이트·race·arm64 태그 vet green. 보드 미검증 — 기본값은 ipnc 유지.
+- **상태**: 🔨 (보드 확인·출력·패키징 남음) · **상세**: [history/039_compass_audio_source.md](history/039_compass_audio_source.md)
 
 ## 2026-11-27 — 저장소·모듈 경로 변경: AcurisDev/AcuSed (038)
 
