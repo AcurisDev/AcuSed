@@ -36,7 +36,12 @@ NOSIGN=1 ASSETS=<가짜 자산(scratchpad)> BIN=dist/bin/acused make_plugin.sh
 build.sh(-s -w) → 9.0 MB, NEEDED·RPATH 그대로
 ```
 
-- **실제 서명은 하지 않았다**: passphrase는 사용자가 입력해야 하고, 실제 모델·ORT 자산이 이 PC에 없다(맥에 있음).
+- (같은 날 추가) **실제 패키지 생성·서명 성공**: 사용자가 맥의 자산을 `assets/`로 복사 → md5 7개 전부 ASSETS.md와 일치 →
+  `NOSIGN=1 make_plugin.sh`로 `.bin` 26 MB(`MANIFEST.md5` 전 파일 OK, BUILD_INFO commit `b7bb108` clean) →
+  사용자가 `BIN=… make_plugin.sh`를 터미널에서 실행·passphrase 입력 →
+  **`plugin-acuris_sed-V0.1.0-20261127.enc`(26,862,646 B, md5 `0653701aab7a7d74a1e3a7d95539f5e1`)**,
+  `enc2_verify` → `OK vendor 1001 (acuris)` · `manifest {"name":"acuris_sed","version":"0.1.0","chipset":"cv72","build_date":"20261127"}`(독립 재검증도 OK).
+  카메라 업로드·설치는 아직.
 
 ## 결정
 
@@ -51,6 +56,6 @@ build.sh(-s -w) → 9.0 MB, NEEDED·RPATH 그대로
 
 ## 다음 할 일
 
-1. 맥의 자산(`models/` 5개, `lib/libonnxruntime.so.1.25.1`)을 이 PC `platforms/ambarella/assets/`로 복사(사용자) → `TOOLCHAIN=… platforms/ambarella/make_plugin.sh`(passphrase 입력) → `OK vendor 1001 (acuris)` 확인.
+1. ~~자산 복사 → 서명 패키지~~ 완료(위 검증).
 2. 카메라에 업로드·설치 → 웹에서 시작 → `/mnt/plugin/acuris_sed/logs/acused.log`에서 compass 첫 청크 로그 확인 → 8090 모니터로 인식 확인 → 재부팅 자동 시작 확인.
 3. `compass_event` 출력(이벤트 단위 결정 후 `info.dat <userevent>`에 선언).
