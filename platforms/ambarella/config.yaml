@@ -4,10 +4,10 @@ platform: ambarella
 rules: ../../configs/engine
 
 audio:
-  # compass: CPRO 플러그인 SDK compass_audio(PCM 16 kHz, GD-099) — 보드 펌웨어가 Compass 1.3 audio를 지원하는지
-  #          확인한 뒤(history 039 다음 할 일) 기본값으로 바꾼다. -tags compass 빌드(build.sh 기본)에서만.
-  # ipnc:    카메라 앱 플러그인 오디오 포트(G.711 µ-law 8 kHz, GD-093). 마이크 직접 사용 불가(history 034)
-  source: ipnc
+  # compass: CPRO 플러그인 SDK compass_audio(PCM 16 kHz, GD-099) — 제품 보드 기본(2026-11-27 보드 확인, 8k보다 인식 품질 좋음).
+  #          -tags compass 빌드(build.sh 기본)에서만. 제품 배포는 플러그인 패키지(make_plugin.sh, config-plugin.yaml).
+  # ipnc:    카메라 앱 플러그인 오디오 포트(G.711 µ-law 8 kHz, GD-093 → Superseded) — Compass 없는 펌웨어용 대체 경로
+  source: compass
   gain: 1.0                            # 입력 크기는 카메라 웹 설정 Audio Volume이 정한다
   compass:
     rate: 16000                        # 엔진과 같은 속도 — 리샘플 없음. 카메라가 거부하면 캡처 속도(0)로 다시 연다

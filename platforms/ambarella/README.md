@@ -8,7 +8,7 @@ CPRO CCTV 제품 보드에 플러그인으로 올리는 플랫폼이다. 개발�
 
 | 보드 | 입력 | 설정 파일 |
 |---|---|---|
-| CCTV 제품 보드(카메라 앱 ipnc가 돈다) | **(새) CPRO 플러그인 SDK `compass_audio`** — PCM 16 kHz(GD-099, `audio.source: compass`, 보드 확인 전) / **(지금 기본)** 플러그인 오디오 포트 `127.0.0.1:60001`(G.711 µ-law 8 kHz). 마이크는 ipnc가 독점 | `config.yaml` |
+| CCTV 제품 보드(카메라 앱 ipnc가 돈다) | **CPRO 플러그인 SDK `compass_audio`** — PCM 16 kHz(GD-099, `audio.source: compass`, 2026-11-27 보드 확인). 대체 경로: 플러그인 오디오 포트 `127.0.0.1:60001`(G.711 µ-law 8 kHz, `ipnc`). 마이크는 ipnc가 독점 | 플러그인 `config-plugin.yaml` · 묶음 `config.yaml` |
 | 개발보드 | ALSA `dmic_gain` 48 kHz 2ch + DMIC Gain 210 고정 | `config-devboard.yaml` |
 
 `run.sh`가 ipnc 실행 여부로 설정 파일을 고른다.
