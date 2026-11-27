@@ -42,7 +42,7 @@ func Run(args []string, platform string, newSource SourceFactory) int {
 	fs := flag.NewFlagSet("acused", flag.ContinueOnError)
 	cfgPath := fs.String("config", "config.yaml", "플랫폼 설정 파일")
 	wav := fs.String("wav", "", "시험: 이 WAV로 입력을 바꾼다(audio.source=file)")
-	src := fs.String("source", "", "시험: audio.source 덮어쓰기(device | file | ipnc)")
+	src := fs.String("source", "", "시험: audio.source 덮어쓰기(device | file | ipnc | compass)")
 	webAddr := fs.String("web", "", "시험: output.web.addr 덮어쓰기(예: :8080)")
 	name := fs.String("name", "", "output.web.name 덮어쓰기(모니터 머리글 장치 이름)")
 	jsonl := fs.String("jsonl", "", "output.jsonl 덮어쓰기(모든 메시지를 JSONL로)")
@@ -245,6 +245,9 @@ func describeSource(c Config) string {
 		return "file " + c.Path(c.Audio.File.Path)
 	case "ipnc":
 		return "ipnc " + c.Audio.Ipnc.Addr
+	case "compass":
+		k := c.Audio.Compass
+		return fmt.Sprintf("compass_audio %dHz mono=%s queue=%d gain %.2f", k.Rate, k.Mono, k.Queue, c.Audio.Gain)
 	default:
 		d := c.Audio.Device
 		return fmt.Sprintf("device %q %s %dHz %dch gain %.2f", d.Name, d.Backend, d.Rate, d.Channels, c.Audio.Gain)

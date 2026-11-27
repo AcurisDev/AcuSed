@@ -32,12 +32,13 @@ type Config struct {
 
 // AudioConfig는 입력이다. 어떤 source를 쓸 수 있는지는 플랫폼 main이 정한다.
 type AudioConfig struct {
-	Source string        `yaml:"source"` // device | file | ipnc
-	Gain   float64       `yaml:"gain"`   // 16k 변환 뒤 소프트웨어 게인 배율(1 = 그대로)
-	Dump   string        `yaml:"dump"`   // 엔진이 받은 16k mono를 이 WAV로도 저장(진단, 빈 값이면 끔)
-	Device DeviceSection `yaml:"device"`
-	File   FileSection   `yaml:"file"`
-	Ipnc   IpncSection   `yaml:"ipnc"`
+	Source  string         `yaml:"source"` // device | file | ipnc | compass
+	Gain    float64        `yaml:"gain"`   // 16k 변환 뒤 소프트웨어 게인 배율(1 = 그대로)
+	Dump    string         `yaml:"dump"`   // 엔진이 받은 16k mono를 이 WAV로도 저장(진단, 빈 값이면 끔)
+	Device  DeviceSection  `yaml:"device"`
+	File    FileSection    `yaml:"file"`
+	Ipnc    IpncSection    `yaml:"ipnc"`
+	Compass CompassSection `yaml:"compass"`
 }
 
 // DeviceSection은 OS 오디오 장치 입력이다(맥 CoreAudio, 리눅스 ALSA/PulseAudio, XVF3800 USB/I2S).
@@ -59,6 +60,14 @@ type FileSection struct {
 // IpncSection은 CCTV 카메라 앱 플러그인 오디오 입력이다.
 type IpncSection struct {
 	Addr string `yaml:"addr"` // 예: 127.0.0.1:60001 (빈 값이면 /tmp/plugin/port.conf의 AUDIO, 그것도 없으면 60001)
+}
+
+// CompassSection은 CPRO 플러그인 SDK(Compass, libcompass 1.3)의 compass_audio 입력이다(GD-099).
+// 카메라 앱(ipnc)이 마이크를 요청한 속도의 PCM16으로 나눠 준다 — 플러그인은 리샘플하지 않는다.
+type CompassSection struct {
+	Rate  int    `yaml:"rate"`  // PCM 속도: 16000(기본) | 8000 | 48000 | 0(카메라 캡처 속도). 거부되면 0으로 다시 연다
+	Mono  string `yaml:"mono"`  // mix(기본, (L+R)/2) | left(왼쪽만 — 카메라 G.711과 같음) | off(장치 채널 그대로, 엔진이 다운믹스)
+	Queue int    `yaml:"queue"` // 라이브러리가 쥐고 있는 100ms 청크 수(0 = SDK 기본 32 = 3.2초)
 }
 
 // BackendConfig는 SED 추론 백엔드다(GD-095: 공통 onnx).
@@ -128,8 +137,9 @@ func Defaults() Config {
 	return Config{
 		Audio: AudioConfig{
 			Source: "device", Gain: 1,
-			Device: DeviceSection{Rate: 48000, Channels: 1, Dtype: "int16", Block: 1024},
-			File:   FileSection{Block: 1024},
+			Device:  DeviceSection{Rate: 48000, Channels: 1, Dtype: "int16", Block: 1024},
+			File:    FileSection{Block: 1024},
+			Compass: CompassSection{Rate: 16000, Mono: "mix"},
 		},
 		Backend:  BackendConfig{Type: "onnx", Kind: "waveform", ExpectedNumSamples: 15360, ForceBatchDim: true, Aggregation: "max"},
 		Features: FeaturesConfig{Normalize: true, SirenDSP: true, GunImpulse: true, Composite: true},
@@ -161,9 +171,14 @@ func Load(path string) (Config, error) {
 
 func (c Config) validate() error {
 	switch c.Audio.Source {
-	case "device", "file", "ipnc":
+	case "device", "file", "ipnc", "compass":
 	default:
-		return fmt.Errorf("config: audio.source %q (device | file | ipnc)", c.Audio.Source)
+		return fmt.Errorf("config: audio.source %q (device | file | ipnc | compass)", c.Audio.Source)
+	}
+	switch c.Audio.Compass.Mono {
+	case "mix", "left", "off":
+	default:
+		return fmt.Errorf("config: audio.compass.mono %q (mix | left | off)", c.Audio.Compass.Mono)
 	}
 	switch c.Backend.Type {
 	case "onnx", "dummy":

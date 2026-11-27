@@ -175,3 +175,23 @@ func (c *captureCore) emit(out []float32, onBlock func(pcm []float32, ts float64
 	onBlock(out, ts)                                        // out은 재사용 버퍼 — onBlock(RingBuffer.Append)이 복사
 	c.outSamples += int64(len(out))
 }
+
+// Capture는 captureCore의 공개판이다 — 플랫폼 전용 입력(platforms/<p>/…, 예: Ambarella compass_audio)이
+// LiveSource·IpncSource와 **같은** 적응(다운믹스·리샘플)·게인·stream_ts(출력 샘플 카운트, GD-026) 규칙을
+// 쓰게 한다. 단일 goroutine 전용.
+type Capture struct{ c *captureCore }
+
+// NewCapture는 cfg(장치 rate·channels·dtype·gain)로 Capture를 만든다. stream_ts는 0부터.
+func NewCapture(cfg CaptureConfig) *Capture { return &Capture{c: newCaptureCore(cfg)} }
+
+// Reset은 적응기(리샘플 상태)만 새로 만들고 stream_ts 카운터는 이어 간다(GD-028) — 장치 형식이 바뀌거나
+// 캡처가 다시 시작됐을 때. 다운타임은 무음으로 채우지 않는다.
+func (c *Capture) Reset(cfg CaptureConfig) { c.c.resetAdapter(cfg) }
+
+// FeedInt16은 interleaved int16 장치 블록을 16k mono float32로 바꿔 onBlock(pcm, stream_ts)으로 넘긴다.
+func (c *Capture) FeedInt16(block []int16, onBlock func(pcm []float32, ts float64)) {
+	c.c.feedInt16(block, onBlock)
+}
+
+// StreamTS는 다음 블록의 첫 샘플 시각(초)이다.
+func (c *Capture) StreamTS() float64 { return float64(c.c.outSamples) / float64(EngineSampleRate) }

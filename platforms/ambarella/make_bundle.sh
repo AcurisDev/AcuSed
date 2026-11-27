@@ -20,7 +20,7 @@ die() { echo "error: $*" >&2; exit 1; }
 [ -x "$BIN" ] || die "실행 파일 없음 — $BIN (먼저 build.sh)"
 file "$BIN" 2>/dev/null | grep -q "ARM aarch64" || die "$BIN 은 linux/arm64 실행 파일이 아니다"
 for f in models/model_fixed_b1_15360.onnx models/yamnet_class_map.csv models/scream_head_v1.onnx \
-  models/iitp_model.onnx models/iitp_model.labels.json lib/libonnxruntime.so.1.25.1; do
+  models/iitp_model.onnx models/iitp_model.labels.json lib/libonnxruntime.so.1.25.1 lib/libcompass.so.1; do
   [ -e "$HERE/assets/$f" ] || die "자산 없음 — platforms/ambarella/assets/$f (ASSETS.md 참고)"
 done
 
