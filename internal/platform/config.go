@@ -114,6 +114,8 @@ type EngineConfig struct {
 type OutputConfig struct {
 	LogEvents  bool       `yaml:"log_events"`  // 콘솔에 이벤트 한 줄씩
 	LogVerbose bool       `yaml:"log_verbose"` // 프레임마다(시끄러움)
+	LogFile    string     `yaml:"log_file"`    // 로그(콘솔 출력 전부)를 이 파일로 — 크기 제한·회전 1개(빈 값이면 표준 에러)
+	LogMaxMB   int        `yaml:"log_max_mb"`  // log_file 최대 크기(MB, 기본 5) — 넘으면 .1로 옮기고 새로 쓴다
 	JSONL      string     `yaml:"jsonl"`       // 모든 메시지를 이 파일에 JSONL로
 	Web        WebSection `yaml:"web"`
 	ZMQ        ZMQSection `yaml:"zmq"`
@@ -145,7 +147,7 @@ func Defaults() Config {
 		Features: FeaturesConfig{Normalize: true, SirenDSP: true, GunImpulse: true, Composite: true},
 		Speech:   SpeechConfig{Enabled: true},
 		ASR:      ASRConfig{Enabled: true, Backend: "onnx"},
-		Output:   OutputConfig{LogEvents: true, ZMQ: ZMQSection{Bind: true}},
+		Output:   OutputConfig{LogEvents: true, LogMaxMB: 5, ZMQ: ZMQSection{Bind: true}},
 	}
 }
 

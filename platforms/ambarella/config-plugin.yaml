@@ -1,0 +1,47 @@
+# AcuSed — Ambarella CV72 CCTV 카메라 **플러그인 패키지**용 설정(GD-099, GD-100). make_plugin.sh가 bin/config.yaml로 넣는다.
+# 상대 경로는 이 파일(설치 후 /mnt/plugin/<PLUGIN_NAME>/bin/config.yaml) 기준 — 저장소 안에서는 그대로 실행되지 않는다.
+#   bin/acused · bin/config.yaml · bin/rules/ · bin/models/ · lib/(libcompass·ORT) · logs/
+platform: ambarella
+rules: rules
+
+audio:
+  source: compass                      # CPRO 플러그인 SDK compass_audio — PCM 16 kHz (카메라 앱 ipnc가 마이크를 나눠 줌)
+  gain: 1.0                            # 입력 크기는 카메라 웹 설정(오디오 입력·게인)이 정한다 — 플러그인은 못 바꾼다
+  compass:
+    rate: 16000                        # 엔진과 같은 속도 → 리샘플 없음. 카메라가 거부하면 캡처 속도(0)로 다시 연다
+    mono: mix
+    queue: 0
+
+backend:
+  type: onnx
+  model: models/model_fixed_b1_15360.onnx
+  class_map: models/yamnet_class_map.csv
+  scream_head: models/scream_head_v1.onnx
+  ort_library: ../lib/libonnxruntime.so.1.25.1
+
+features:
+  normalize: true
+  siren_dsp: true
+  gun_impulse: true
+  composite: true
+
+speech:
+  enabled: true
+  segment_dir: /tmp/acuris_sed_segs    # RAM(/tmp) — /mnt/plugin은 플래시라 쓰기를 줄인다
+
+asr:
+  enabled: true
+  backend: onnx
+  model: models/iitp_model.onnx
+  labels: models/iitp_model.labels.json
+
+engine:
+  ring_buffer_seconds: 13
+
+output:
+  log_events: true
+  log_file: ../logs/acused.log         # start-stop-daemon이 표준 출력을 버린다 → 파일로. 5MB 넘으면 .1로 회전
+  log_max_mb: 5
+  web:
+    addr: ":8090"                      # 브라우저 모니터(시험용, 인증 없음 — LAN 전제). 끄려면 "" + startapp.sh WEB_PORT=
+    name: ""                           # 빈 값 = 호스트 이름

@@ -1,0 +1,36 @@
+<plugin_info name="@PLUGIN_NAME@">
+  <name>@PLUGIN_NAME@</name>
+  <version>0.1.0</version>
+  <revision>0</revision>
+  <status>stopped</status>
+  <supportlog>yes</supportlog>
+  <logfilepath>/plugin/@PLUGIN_NAME@/@PLUGIN_NAME@.logfile.tar.gz</logfilepath>
+  <supportconfbackup>no</supportconfbackup>
+  <conffilepath>/plugin/@PLUGIN_NAME@/@PLUGIN_NAME@.configuration.dat</conffilepath>
+  <web>
+    <browser>none</browser>
+    <url/>
+    <linkpath/>
+    <port/>
+    <basefwmenu>
+      <showingmenu>no</showingmenu>
+      <mainmenuname>@PLUGIN_NAME@</mainmenuname>
+      <showingloc>7</showingloc>
+    </basefwmenu>
+  </web>
+  <script>
+    <start>/mnt/plugin/@PLUGIN_NAME@/script/startapp.sh</start>
+    <uninstall>/tmp/plugin/@PLUGIN_NAME@/uninstall.sh</uninstall>
+    <logbackup>/mnt/plugin/@PLUGIN_NAME@/script/logbackup.sh</logbackup>
+    <factoryreset>none</factoryreset>
+    <userevent>none</userevent>
+    <confbackup>none</confbackup>
+  </script>
+  <description>
+    Acuris sound event detection (SED) - scream, gunshot, glass break, siren and alarm from the camera microphone
+  </description>
+  <dependency>
+    <basefirmver>none</basefirmver>
+    <plugin>none</plugin>
+  </dependency>
+</plugin_info>

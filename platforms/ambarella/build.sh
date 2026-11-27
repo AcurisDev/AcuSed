@@ -37,6 +37,6 @@ case " $TAGS " in
 esac
 echo "빌드: linux/arm64 tags '$TAGS' CC=$CC → $OUT"
 ( cd "$REPO" && go build -trimpath -tags "$TAGS" \
-    -ldflags '-extldflags=-Wl,-rpath,$ORIGIN/lib:$ORIGIN/assets/lib:$ORIGIN/../lib' \
+    -ldflags '-s -w -extldflags=-Wl,-rpath,$ORIGIN/lib:$ORIGIN/assets/lib:$ORIGIN/../lib' \
     -o "$OUT" ./platforms/ambarella )
 ls -l "$OUT"

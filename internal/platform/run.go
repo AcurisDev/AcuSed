@@ -97,6 +97,20 @@ func Run(args []string, platform string, newSource SourceFactory) int {
 		return ExitOK
 	}
 
+	if c.Output.LogFile != "" {
+		if c.Output.LogMaxMB <= 0 {
+			c.Output.LogMaxMB = 5
+		}
+		lf, err := openRotating(c.Path(c.Output.LogFile), int64(c.Output.LogMaxMB)<<20)
+		if err != nil {
+			log.Printf("acused: %v", err)
+			return ExitSetup
+		}
+		defer lf.Close()
+		log.SetOutput(lf)
+		defer log.SetOutput(os.Stderr)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *timeout > 0 {
