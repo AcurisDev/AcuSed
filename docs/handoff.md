@@ -10,7 +10,10 @@ Python 실시간 오디오 SED(Sound Event Detection) 엔진 `acu_sed`(`Python/s
 
 **절대 규칙**: `Python/src/`는 참조 전용(SSoT), **절대 수정 금지**. 대용량 자산(onnx/rknn/npz/wav/rfft)은 리포 미추적(gitignore).
 
-## 현재 상태 (2026-11-30 — 마지막 작업 history 042(원음 듣기) · GD-101)
+## 현재 상태 (2026-11-30 — 마지막 작업 history 043(패키지 매뉴얼) · GD-101)
+
+> **★043 패키지 매뉴얼★** 플러그인 `.enc`를 만들고 카메라에 올리는 절차는 **[docs/cpro/run_manual.md](cpro/run_manual.md)** 한 장 — 준비물·자산 md5·`make_plugin.sh`(서명은 사람이 passphrase 입력)·설치·업데이트(보드에서 고친 config·logs 사라짐)·문제 해결·버전 기록. **0.1.1 서명 완료**(`plugin-acuris_sed-V0.1.1-20261130.enc`, md5 `520aeee1…`, OK vendor 1001) — 카메라 업데이트·원음 듣기 확인 대기. 상세 [history/043](history/043_run_manual.md).
+
 
 > **★042 원음 듣기(GD-101)★** SDK(compass)가 준 PCM을 **받은 그대로** 8090 모니터의 별도 WebSocket `/audio`로 보내고 화면 "원음 듣기" 패널에서 Play/Stop·형식/청크 크기/kbps/빠짐/원음 레벨을 본다 — `output.web.live_audio`(기본 끔, 마이크가 그대로 나가는 경로라 제품 전 false). SDK에는 **게인 조정 API가 없다**(카메라 웹 입력 볼륨·AcuSed `audio.gain`만). 시험 패키지 **0.1.1**(`live_audio: true`, info.dat 설명 한 줄) — 사용자 서명·설치·확인 대기. 공개 API에 `acused.RawChunk`·`RawTapper` 추가(SEIREN 영향 없음). 상세 [history/042](history/042_live_audio_monitor.md).
 

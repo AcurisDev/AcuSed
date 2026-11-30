@@ -40,6 +40,7 @@
 | 무기한 실행 메모리 누수(035) | 파이프라인이 `Result` 개수를 세려고 모든 이벤트 메시지(yamnet_scores는 프레임마다)를 쌓아 CCTV 보드 RSS 80→300MB(시간당 약 100MB) → 개수만 세기(`eventTally`) + Supervisor 이벤트 최근 256개·CollectorNotifier 최근 1024개. 30분 실음원 비교 +48MB → 평평, 결과 동일. 회귀 테스트. [history/035](history/035_live_memory_leak.md) | ✅ | 2026-11-05 |
 | AcuSed 재구성(036) | 이름 AcuSed·모듈 `github.com/milesgo/acused`(go.mod 루트), 공개 API `acused`(SEIREN import) + `source/`·`backend/onnx/`·`sink/`, 판정 규칙 `configs/engine/` 4파일, 플랫폼 `platforms/<mac|ambarella|rockchip>/`(main·config.yaml·빌드/실행·assets git 제외), 플래그 → 설정 파일. 맥 실음원 8분 결과 재구성 전과 동일. GitHub `Milesgo/AcuSed` 연결. [history/036](history/036_restructure_acused.md) | ✅ (보드 확인 대기) | 2026-11-27 |
 | 폴더 이름 변경 뒤 정리(037) | 폴더 `PyToGo` → `AcuSed`(루트 SD-012, 루트 go.work 갱신) — `GOWORK=off` 안내를 워크스페이스 밖 단독 빌드용으로 정리(build.sh는 이유 주석), 문서·에이전트의 옛 `go_port/` 경로 정리, Rockchip 타깃을 루트 SD-011(CM3I → CM3J, XVF3800 I2S 입력·임계값 재보정 필요)로 갱신. 코드 동작 변경 없음. [history/037](history/037_rename_followup.md) | ✅ | 2026-11-27 |
+| 패키지 매뉴얼(043) | `docs/cpro/run_manual.md` — 플러그인 패키지 만들기·서명·설치·업데이트·문제 해결·패키지 기록. 0.1.1 서명 확인(md5 `520aeee1…`, OK vendor 1001). 문서만. [history/043](history/043_run_manual.md) | ✅ | 2026-11-30 |
 | 원음 듣기(042) | SDK가 준 PCM을 받은 그대로 웹 모니터 `/audio`(바이너리 WS, 헤더 32B + S16LE)로 — 화면 Play/Stop·형식/크기/레벨/빠짐 표시, `output.web.live_audio`(기본 끔), 브라우저별 DROP_OLD. `acused.RawChunk`·`RawTapper`(추가), compass `SetRawTap`. 패키지 0.1.1(시험용 켬, 설명 한 줄). SDK로 게인 조정 불가 확인. GD-101. [history/042](history/042_live_audio_monitor.md) | 🔨 (0.1.1 설치·확인 대기) | 2026-11-30 |
 | CCTV 플러그인 패키지(041) | `acuris_sed` 0.1.0 — SDK `default_plugin` 틀 복사(`platforms/ambarella/plugin/`, 설치·부팅 스크립트 그대로, `startapp.sh`는 `--config`·8090 방화벽만) + `config-plugin.yaml`(compass, bin/ 기준 경로) + 로그 파일 `output.log_file`(5MB 회전) + `make_plugin.sh`(build → stage → tar → SDK `enc2_sign.sh` → `enc2_verify`, `NOSIGN=1`) + `build.sh -s -w`(9.0 MB). 실제 자산으로 **서명 패키지 생성·검증 OK**(`plugin-acuris_sed-V0.1.0-20261127.enc` 26 MB, OK vendor 1001) → **CCTV 제품 보드에 설치·running(사용자 확인)**. GD-100. [history/041](history/041_plugin_packaging.md) | ✅ (재부팅·장시간·품질 비교 남음) | 2026-11-27 |
 | CPRO 플러그인 정리 문서(040) | `docs/cpro/2026-11-27-cpro-ambarella-plugin-guide.md` — 경과·개발 환경·Compass SDK 요점·AcuSed 구현(039)·**패키징 규칙**(설치·부팅 흐름, 복사 목록, 이름·버전·쓰기 위치, 서명·검증)·패키지 계획·남은 결정. 문서만. [history/040](history/040_cpro_plugin_guide_doc.md) | ✅ | 2026-11-27 |
@@ -60,6 +61,11 @@
 > **다음/유예**: RockChip 보드 배포(크로스 빌드는 Ambarella에서 확보 — [history/032](history/032_ambarella_docs_correction.md)) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
 
 ---
+
+## 2026-11-30 — 플러그인 패키지 매뉴얼 (043)
+
+- **요약**: 패키지를 만들고 카메라에 올리는 절차를 `docs/cpro/run_manual.md` 한 장으로(준비물·자산 md5·바꿀 곳·make_plugin 단계별 출력·서명·설치·업데이트 주의·문제 해결·버전 기록). 사용자가 0.1.1을 서명했고 검증 OK.
+- **상태**: ✅ · **상세**: [history/043_run_manual.md](history/043_run_manual.md)
 
 ## 2026-11-30 — 원음 듣기: SDK 오디오를 8090에서 Play/Stop (042)
 
