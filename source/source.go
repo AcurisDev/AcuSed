@@ -55,4 +55,6 @@ type DeviceConfig struct {
 	Dtype    string  // "int16"(기본) | "float32"
 	Block    int     // 캡처 블록 프레임 수(기본 1024)
 	Gain     float64 // 소프트웨어 게인 배율(0/1 = 그대로)
+	Highpass float64 // 게인 전 고역통과 Hz(0 = 끔, GD-102)
+	Limiter  bool    // 하드 클리핑 대신 피크 리미터(GD-102)
 }

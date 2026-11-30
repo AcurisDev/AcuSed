@@ -31,8 +31,13 @@ type CaptureConfig struct {
 	// dmic_gain(softvol +33dB)을 건너뛴다 → "alsa"로 열어야 Python 때와 같은 게인이 걸린다(027 보드 실측).
 	Backend string
 	// Gain은 적응 후(16k mono) 곱하는 소프트웨어 게인 배율(Python --mic-gain과 같은 뜻). 0/1 = 그대로.
-	// [-1,1]로 자른다.
+	// Limiter가 꺼져 있으면 [-1,1]로 자른다.
 	Gain float64
+	// HighpassHz는 게인 **전**에 거는 2차 고역통과 차단 주파수(0 = 끔). 직류·저역 웅웅거림이 게인으로
+	// 같이 커지지 않게 한다(GD-102, condition.go).
+	HighpassHz float64
+	// Limiter는 게인 뒤 하드 클리핑 대신 피크 리미터(-1 dBFS)를 쓴다(GD-102).
+	Limiter bool
 
 	// 리샘플 품질(GD-026/068). 0이면 기본.
 	ResampleTaps int     // phase당 탭 수(기본 DefaultResampleTaps)
@@ -125,18 +130,17 @@ func (a *Adapter) ProcessInt16(interleaved []int16) []float32 {
 type captureCore struct {
 	adapter    *Adapter
 	outSamples int64
-	gain       float64
-	gained     []float32 // 게인 적용 버퍼(어댑터 반환 버퍼·디바이스 버퍼를 건드리지 않게 따로 둔다)
+	stage      *gainStage // 고역통과·게인·리미터(nil = 그대로). 자기 버퍼에 써서 어댑터·디바이스 버퍼를 건드리지 않는다
 }
 
 func newCaptureCore(cfg CaptureConfig) *captureCore {
-	return &captureCore{adapter: NewCaptureAdapter(cfg), gain: cfg.Gain}
+	return &captureCore{adapter: NewCaptureAdapter(cfg), stage: newGainStage(cfg)}
 }
 
 // resetAdapter는 리샘플러/적응기 상태만 새로 만들고 outSamples(누적 stream_ts 카운터)는
 // 그대로 둔다. 디바이스 reopen(예: USB 재열거) 후에도 stream_ts가 단조 증가하도록
 // 유지하기 위함 — 다운타임을 벽시계 gap으로 채우지 않고, 불연속은 AUDIO_ERROR 이벤트로만
-// 표시한다(GD-028).
+// 표시한다(GD-028). 게인 단계(필터·리미터 상태)는 이어 간다 — 설정이 같고, 끊긴 자리에 계단을 만들지 않는다.
 func (c *captureCore) resetAdapter(cfg CaptureConfig) {
 	c.adapter = NewCaptureAdapter(cfg)
 }
@@ -155,21 +159,8 @@ func (c *captureCore) emit(out []float32, onBlock func(pcm []float32, ts float64
 	if len(out) == 0 {
 		return
 	}
-	if c.gain > 0 && c.gain != 1 {
-		if cap(c.gained) < len(out) {
-			c.gained = make([]float32, len(out))
-		}
-		g := c.gained[:len(out)]
-		for i, v := range out {
-			x := v * float32(c.gain)
-			if x > 1 {
-				x = 1
-			} else if x < -1 {
-				x = -1
-			}
-			g[i] = x
-		}
-		out = g
+	if c.stage != nil {
+		out = c.stage.process(out)
 	}
 	ts := float64(c.outSamples) / float64(EngineSampleRate) // 블록 첫 샘플 시각
 	onBlock(out, ts)                                        // out은 재사용 버퍼 — onBlock(RingBuffer.Append)이 복사

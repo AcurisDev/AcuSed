@@ -27,13 +27,16 @@ func newSource(c platform.Config) (acused.Source, error) {
 	switch c.Audio.Source {
 	case "compass":
 		k := c.Audio.Compass
-		return compass.New(compass.Config{Name: pluginName(), Rate: k.Rate, Mono: k.Mono, Queue: k.Queue, Gain: c.Audio.Gain})
+		return compass.New(compass.Config{Name: pluginName(), Rate: k.Rate, Mono: k.Mono, Queue: k.Queue, Gain: c.Audio.Gain,
+			HighpassHz: c.Audio.HighpassHz, Limiter: c.Audio.Limiter})
 	case "ipnc":
-		return source.Ipnc(source.IpncConfig{Addr: ipncAddr(c.Audio.Ipnc.Addr), Gain: c.Audio.Gain}), nil
+		return source.Ipnc(source.IpncConfig{Addr: ipncAddr(c.Audio.Ipnc.Addr), Gain: c.Audio.Gain,
+			HighpassHz: c.Audio.HighpassHz, Limiter: c.Audio.Limiter}), nil
 	case "device":
 		d := c.Audio.Device
 		return source.Device(source.DeviceConfig{
 			Name: d.Name, Backend: d.Backend, Rate: d.Rate, Channels: d.Channels, Dtype: d.Dtype, Block: d.Block, Gain: c.Audio.Gain,
+			Highpass: c.Audio.HighpassHz, Limiter: c.Audio.Limiter,
 		})
 	case "file":
 		return source.File(c.Path(c.Audio.File.Path), c.Audio.File.Block)

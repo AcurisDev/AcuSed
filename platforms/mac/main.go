@@ -19,6 +19,7 @@ func newSource(c platform.Config) (acused.Source, error) {
 		d := c.Audio.Device
 		return source.Device(source.DeviceConfig{
 			Name: d.Name, Backend: d.Backend, Rate: d.Rate, Channels: d.Channels, Dtype: d.Dtype, Block: d.Block, Gain: c.Audio.Gain,
+			Highpass: c.Audio.HighpassHz, Limiter: c.Audio.Limiter,
 		})
 	case "file":
 		return source.File(c.Path(c.Audio.File.Path), c.Audio.File.Block)

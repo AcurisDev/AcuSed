@@ -268,14 +268,26 @@ func describeSource(c Config) string {
 	case "file":
 		return "file " + c.Path(c.Audio.File.Path)
 	case "ipnc":
-		return "ipnc " + c.Audio.Ipnc.Addr
+		return "ipnc " + c.Audio.Ipnc.Addr + " " + gainDesc(c.Audio)
 	case "compass":
 		k := c.Audio.Compass
-		return fmt.Sprintf("compass_audio %dHz mono=%s queue=%d gain %.2f", k.Rate, k.Mono, k.Queue, c.Audio.Gain)
+		return fmt.Sprintf("compass_audio %dHz mono=%s queue=%d %s", k.Rate, k.Mono, k.Queue, gainDesc(c.Audio))
 	default:
 		d := c.Audio.Device
-		return fmt.Sprintf("device %q %s %dHz %dch gain %.2f", d.Name, d.Backend, d.Rate, d.Channels, c.Audio.Gain)
+		return fmt.Sprintf("device %q %s %dHz %dch %s", d.Name, d.Backend, d.Rate, d.Channels, gainDesc(c.Audio))
 	}
+}
+
+// gainDesc는 게인 단계(GD-102)를 한 줄로 적는다: "gain 10.00 hp 80Hz limiter".
+func gainDesc(a AudioConfig) string {
+	s := fmt.Sprintf("gain %.2f", a.Gain)
+	if a.HighpassHz > 0 {
+		s += fmt.Sprintf(" hp %gHz", a.HighpassHz)
+	}
+	if a.Limiter {
+		s += " limiter"
+	}
+	return s
 }
 
 func closeIf(v any, what string) {

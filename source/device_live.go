@@ -11,7 +11,7 @@ import (
 func Device(c DeviceConfig) (acused.Source, error) {
 	return audio.NewLiveSource(audio.CaptureConfig{
 		Device: c.Name, CaptureRateHz: c.Rate, Channels: c.Channels, Dtype: c.Dtype,
-		BlockSize: c.Block, Backend: c.Backend, Gain: c.Gain,
+		BlockSize: c.Block, Backend: c.Backend, Gain: c.Gain, HighpassHz: c.Highpass, Limiter: c.Limiter,
 	}), nil
 }
 

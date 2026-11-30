@@ -45,6 +45,8 @@ type IpncConfig struct {
 	DialTimeout time.Duration // 기본 3초
 	ReadTimeout time.Duration // 이 시간 동안 소리 패킷이 없으면 멈춘 것으로 보고 Err() (기본 3초 — 정상은 100ms 간격)
 	Gain        float64       // 적응 후 소프트웨어 게인(CaptureConfig.Gain과 같은 뜻)
+	HighpassHz  float64       // 게인 전 고역통과(CaptureConfig.HighpassHz, 0 = 끔)
+	Limiter     bool          // 하드 클리핑 대신 피크 리미터(CaptureConfig.Limiter)
 }
 
 // IpncSource는 ipnc 플러그인 오디오 포트에서 G.711 µ-law를 받아 16k mono float32로 넘긴다
@@ -186,7 +188,7 @@ func (s *IpncSource) ensureCore(rate int) {
 	if s.core != nil && s.coreRate == rate {
 		return
 	}
-	cc := CaptureConfig{CaptureRateHz: rate, Channels: 1, Dtype: "int16", Gain: s.cfg.Gain}
+	cc := CaptureConfig{CaptureRateHz: rate, Channels: 1, Dtype: "int16", Gain: s.cfg.Gain, HighpassHz: s.cfg.HighpassHz, Limiter: s.cfg.Limiter}
 	if s.core == nil {
 		s.core = newCaptureCore(cc)
 	} else {

@@ -17,6 +17,9 @@ type Config struct {
 	Mono  string  // "mix"(기본) | "left" | "off"
 	Queue int     // 라이브러리가 쥐는 청크 수(0 = SDK 기본 32, 최대 256)
 	Gain  float64 // 16k 변환 뒤 소프트웨어 게인(audio.CaptureConfig.Gain과 같은 뜻)
+	// 게인 전 고역통과 Hz(0 = 끔)와 피크 리미터 — audio.CaptureConfig.HighpassHz·Limiter와 같은 뜻(GD-102).
+	HighpassHz float64
+	Limiter    bool
 
 	// FirstChunkTimeout: 열고 나서 이 시간 안에 첫 청크가 없으면 Err()(기본 5초 — SDK 예제와 같음).
 	FirstChunkTimeout time.Duration
@@ -95,7 +98,7 @@ func newSource(cfg Config, open opener) (*Source, error) {
 	if cfg.MaxGapFill <= 0 {
 		cfg.MaxGapFill = 3 * time.Second
 	}
-	return &Source{cfg: cfg, open: open, st: newStream(cfg.Gain, int(cfg.MaxGapFill/(100*time.Millisecond)))}, nil
+	return &Source{cfg: cfg, open: open, st: newStream(audio.CaptureConfig{Gain: cfg.Gain, HighpassHz: cfg.HighpassHz, Limiter: cfg.Limiter}, int(cfg.MaxGapFill/(100*time.Millisecond)))}, nil
 }
 
 func monoMode(s string) (int, error) {

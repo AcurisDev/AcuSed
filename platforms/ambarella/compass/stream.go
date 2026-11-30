@@ -13,7 +13,7 @@ import (
 //     (재접속과 같은 취급, GD-028).
 //   - 속도·채널이 바뀌어도 적응기를 새로 만든다(stream_ts는 이어 간다).
 type stream struct {
-	gain         float64
+	cond         audio.CaptureConfig // 게인 단계 설정(Gain·HighpassHz·Limiter)만 쓴다
 	maxGapChunks int
 
 	cap      *audio.Capture
@@ -36,8 +36,8 @@ type streamStats struct {
 	resets       uint64 // generation·형식 변경으로 적응기를 새로 만든 횟수
 }
 
-func newStream(gain float64, maxGapChunks int) *stream {
-	return &stream{gain: gain, maxGapChunks: maxGapChunks}
+func newStream(cond audio.CaptureConfig, maxGapChunks int) *stream {
+	return &stream{cond: cond, maxGapChunks: maxGapChunks}
 }
 
 // event는 push가 알려 주는 일(로그용). 없으면 빈 값.
@@ -91,7 +91,8 @@ func (s *stream) setFormat(c chunk) {
 }
 
 func (s *stream) captureConfig(c chunk) audio.CaptureConfig {
-	return audio.CaptureConfig{CaptureRateHz: c.rate, Channels: c.channels, Dtype: "int16", Gain: s.gain}
+	return audio.CaptureConfig{CaptureRateHz: c.rate, Channels: c.channels, Dtype: "int16",
+		Gain: s.cond.Gain, HighpassHz: s.cond.HighpassHz, Limiter: s.cond.Limiter}
 }
 
 // fillSilence는 장치 형식의 무음 n샘플(interleaved)을 넣는다 — 리샘플 상태가 이어지도록 적응기를 거친다.

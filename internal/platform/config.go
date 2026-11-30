@@ -32,13 +32,16 @@ type Config struct {
 
 // AudioConfig는 입력이다. 어떤 source를 쓸 수 있는지는 플랫폼 main이 정한다.
 type AudioConfig struct {
-	Source  string         `yaml:"source"` // device | file | ipnc | compass
-	Gain    float64        `yaml:"gain"`   // 16k 변환 뒤 소프트웨어 게인 배율(1 = 그대로)
-	Dump    string         `yaml:"dump"`   // 엔진이 받은 16k mono를 이 WAV로도 저장(진단, 빈 값이면 끔)
-	Device  DeviceSection  `yaml:"device"`
-	File    FileSection    `yaml:"file"`
-	Ipnc    IpncSection    `yaml:"ipnc"`
-	Compass CompassSection `yaml:"compass"`
+	Source string  `yaml:"source"` // device | file | ipnc | compass
+	Gain   float64 `yaml:"gain"`   // 16k 변환 뒤 소프트웨어 게인 배율(1 = 그대로)
+	// 게인 단계(GD-102): 게인 전 고역통과 Hz(0 = 끔), 게인 뒤 하드 클리핑 대신 피크 리미터.
+	HighpassHz float64        `yaml:"highpass_hz"`
+	Limiter    bool           `yaml:"limiter"`
+	Dump       string         `yaml:"dump"` // 엔진이 받은 16k mono를 이 WAV로도 저장(진단, 빈 값이면 끔)
+	Device     DeviceSection  `yaml:"device"`
+	File       FileSection    `yaml:"file"`
+	Ipnc       IpncSection    `yaml:"ipnc"`
+	Compass    CompassSection `yaml:"compass"`
 }
 
 // DeviceSection은 OS 오디오 장치 입력이다(맥 CoreAudio, 리눅스 ALSA/PulseAudio, XVF3800 USB/I2S).
