@@ -108,6 +108,7 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 | GD-098 | **저장소·모듈 경로 변경**(038, GD-094 (A) 일부 대체): 원격 `AcurisDev/AcuSed`(SSH 별칭 `github.com-acurisdev`), 모듈 **`github.com/acurisdev/acused`** | Accepted |
 | GD-099 | **CPRO 플러그인 SDK(Compass) 연동**(039, 041에서 보드 확인 → GD-093 대체): cgo 한 바이너리(`-tags compass`, C 호출부만 얇게, 청크 처리는 순수 Go) · 위치 `platforms/ambarella/compass/`(헤더 git, `libcompass.so.1`은 assets) · 입력 `compass_audio` PCM **16 kHz** mono mix · 빠진 청크는 seq 기준 무음 채움(최대 3초) · generation 변경은 무음 없이 리셋 · REFUSED면 캡처 속도로 다시 열기 · 제품 보드 기본값 = compass(보드 확인 2026-11-27) | Accepted |
 | GD-100 | **CCTV 플러그인 패키지**(041): 이름 `acuris_sed`·APPNAME `acused`·첫 버전 0.1.0 · SDK `default_plugin` 틀 복사(설치·부팅 스크립트는 그대로, `startapp.sh`는 `--config`·8090 방화벽만 추가) · 모델·설정·규칙은 `bin/`, lib은 `lib/` · 로그는 앱이 `output.log_file`(5MB 회전) · 서명은 SDK `enc2_sign.sh`를 제자리에서 · 8090 모니터는 시험 동안 켬 | Accepted |
+| GD-101 | **원음 듣기**(042): 입력 원음(SDK가 준 PCM 그대로, 게인·변환 전)을 웹 모니터 별도 WebSocket `/audio`로(헤더 32B "ACA1" + S16LE) · 화면 Play/Stop·형식/크기/레벨 표시 · `output.web.live_audio`(기본 끔, 개인정보) · 듣는 브라우저 없으면 무비용, 있으면 브라우저별 32청크 DROP_OLD · tap은 `acused.RawTapper`(compass만) | Accepted |
 
 ---
 
@@ -1052,4 +1053,12 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(D) 로그**: `start-stop-daemon --background`가 표준 출력을 버린다 → 앱이 `output.log_file`(`../logs/acused.log`)에 직접 쓰고 `log_max_mb`(기본 5) 넘으면 `.1`로 회전(디스크 최대 약 2배). `startapp.sh` 리다이렉트 방식은 원본 수정이 커지고 회전이 안 돼 기각. 설정이 없으면 예전처럼 표준 에러.
 - **(E) 빌드·서명**: `make_plugin.sh` = `build.sh`(cv72 gcc, `-s -w`) → `dist/plugin/_stage/<이름>/` → 치환 → `tar czf plugin-<이름>-V<버전>-<날짜>.bin` → SDK `install/enc2_sign.sh`(SDK 폴더에서, `protect/`는 SDK·펌웨어와 짝이라 복사 안 함) → `enc2_verify`. 키는 `ENC2_KEY_DIR`(git 밖). passphrase는 사람이 입력.
 - **(F) 8090 모니터**: 시험 동안 켬(`output.web.addr ":8090"`, 인증 없음 — LAN 전제). 제품 배포 전에 끈다(설정 `""` + `startapp.sh WEB_PORT=`).
+
+## GD-101 — 원음 듣기: SDK가 준 PCM을 받은 그대로 웹 모니터로
+- **Accepted.** 2026-11-30 사용자 요청("SDK에서 받는 오디오를 8090으로 스트리밍, Play/Stop, 어느 정도 퀄리티·크기로 들어오는지, 들어오는 내용 그대로"). [history/042](history/042_live_audio_monitor.md). 진단용 — GD-083(웹 모니터)의 확장.
+- **(A) 무엇을**: 입력 장치·SDK가 준 청크를 **변환 전 그대로**(S16LE, 받은 속도·채널, `audio.gain` 전) 보낸다. 엔진에 들어가는 16k float32가 아니다 — 들어오는 품질·크기를 보는 게 목적이라서.
+- **(B) 경로**: `acused.RawTapper`(`SetRawTap(func(RawChunk))`)를 구현한 입력만(지금 compass). 받기 goroutine에서 `push` 전에 tap 호출. 공개 API에 `RawChunk`·`RawTapper` 별칭 추가(SEIREN 영향: 추가뿐, 기존 호출 그대로).
+- **(C) 전송**: 웹 모니터에 별도 바이너리 WebSocket **`/audio`**(엔진 JSON `/ws`와 분리). 프레임 = 헤더 32바이트(`"ACA1"`, rate u32, channels u16, flags u16, seq u32, generation u32, frames u32, ts_mono_ns u64, 리틀엔디언) + S16LE PCM. 듣는 브라우저가 0이면 Publish가 곧바로 돌아온다(인코딩 안 함). 있으면 한 번 인코딩해 브라우저별 32청크(3.2초) 큐에 넣고 넘치면 DROP_OLD — 엔진을 늦추지 않는다(GD-083 원칙).
+- **(D) 화면**: hello에 `live_audio:true`일 때만 "원음 듣기" 패널. Play = `/audio` 연결 + WebAudio 재생(지터 버퍼 300 ms, 1.5초 넘게 밀리면 버림), Stop = 연결 닫기. 형식·샘플레이트/채널·청크(frames/B/ms)·전송률(명목/실측 kbps)·받은 청크/초·빠짐(seq/GAP/캡처 재시작)·원음 RMS/피크 dBFS·재생 버퍼/끊김 표시. 재생 볼륨 슬라이더(×1~×16)는 브라우저 스피커에만 — 데이터·레벨 표시는 그대로.
+- **(E) 개인정보**: 카메라 마이크가 그대로 네트워크로 나가는 경로 → **`output.web.live_audio`로 명시적으로 켤 때만**(기본 꺼짐, 꺼지면 `/audio` 404·패널 숨김). 모니터는 인증이 없다(LAN 전제, GD-083). 시험 패키지 `config-plugin.yaml`(0.1.1)에서만 켬, 제품 배포 전 false.
 

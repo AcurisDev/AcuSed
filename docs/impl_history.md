@@ -40,6 +40,7 @@
 | 무기한 실행 메모리 누수(035) | 파이프라인이 `Result` 개수를 세려고 모든 이벤트 메시지(yamnet_scores는 프레임마다)를 쌓아 CCTV 보드 RSS 80→300MB(시간당 약 100MB) → 개수만 세기(`eventTally`) + Supervisor 이벤트 최근 256개·CollectorNotifier 최근 1024개. 30분 실음원 비교 +48MB → 평평, 결과 동일. 회귀 테스트. [history/035](history/035_live_memory_leak.md) | ✅ | 2026-11-05 |
 | AcuSed 재구성(036) | 이름 AcuSed·모듈 `github.com/milesgo/acused`(go.mod 루트), 공개 API `acused`(SEIREN import) + `source/`·`backend/onnx/`·`sink/`, 판정 규칙 `configs/engine/` 4파일, 플랫폼 `platforms/<mac|ambarella|rockchip>/`(main·config.yaml·빌드/실행·assets git 제외), 플래그 → 설정 파일. 맥 실음원 8분 결과 재구성 전과 동일. GitHub `Milesgo/AcuSed` 연결. [history/036](history/036_restructure_acused.md) | ✅ (보드 확인 대기) | 2026-11-27 |
 | 폴더 이름 변경 뒤 정리(037) | 폴더 `PyToGo` → `AcuSed`(루트 SD-012, 루트 go.work 갱신) — `GOWORK=off` 안내를 워크스페이스 밖 단독 빌드용으로 정리(build.sh는 이유 주석), 문서·에이전트의 옛 `go_port/` 경로 정리, Rockchip 타깃을 루트 SD-011(CM3I → CM3J, XVF3800 I2S 입력·임계값 재보정 필요)로 갱신. 코드 동작 변경 없음. [history/037](history/037_rename_followup.md) | ✅ | 2026-11-27 |
+| 원음 듣기(042) | SDK가 준 PCM을 받은 그대로 웹 모니터 `/audio`(바이너리 WS, 헤더 32B + S16LE)로 — 화면 Play/Stop·형식/크기/레벨/빠짐 표시, `output.web.live_audio`(기본 끔), 브라우저별 DROP_OLD. `acused.RawChunk`·`RawTapper`(추가), compass `SetRawTap`. 패키지 0.1.1(시험용 켬, 설명 한 줄). SDK로 게인 조정 불가 확인. GD-101. [history/042](history/042_live_audio_monitor.md) | 🔨 (0.1.1 설치·확인 대기) | 2026-11-30 |
 | CCTV 플러그인 패키지(041) | `acuris_sed` 0.1.0 — SDK `default_plugin` 틀 복사(`platforms/ambarella/plugin/`, 설치·부팅 스크립트 그대로, `startapp.sh`는 `--config`·8090 방화벽만) + `config-plugin.yaml`(compass, bin/ 기준 경로) + 로그 파일 `output.log_file`(5MB 회전) + `make_plugin.sh`(build → stage → tar → SDK `enc2_sign.sh` → `enc2_verify`, `NOSIGN=1`) + `build.sh -s -w`(9.0 MB). 실제 자산으로 **서명 패키지 생성·검증 OK**(`plugin-acuris_sed-V0.1.0-20261127.enc` 26 MB, OK vendor 1001) → **CCTV 제품 보드에 설치·running(사용자 확인)**. GD-100. [history/041](history/041_plugin_packaging.md) | ✅ (재부팅·장시간·품질 비교 남음) | 2026-11-27 |
 | CPRO 플러그인 정리 문서(040) | `docs/cpro/2026-11-27-cpro-ambarella-plugin-guide.md` — 경과·개발 환경·Compass SDK 요점·AcuSed 구현(039)·**패키징 규칙**(설치·부팅 흐름, 복사 목록, 이름·버전·쓰기 위치, 서명·검증)·패키지 계획·남은 결정. 문서만. [history/040](history/040_cpro_plugin_guide_doc.md) | ✅ | 2026-11-27 |
 | Compass 오디오 입력(039) | CPRO 플러그인 SDK v1.3.0(libcompass 1.3) 연동 1단계 — `platforms/ambarella/compass/`(cgo 한 바이너리 `-tags compass`, C 호출부만 얇게) `compass_audio` PCM 16 kHz 입력 + 순수 Go 청크 처리(seq 기준 무음 채움·generation 리셋·stall Err·REFUSED → 캡처 속도) + `audio.Capture` 공개 + 설정 `audio.compass` + `build.sh`(cv72 툴체인·rpath·glibc 2.34) + vendor 인증서 체인 검증. 가짜 client 시험 11개, cv72 gcc 크로스 빌드 OK. 기본값은 ipnc 유지. GD-099. [history/039](history/039_compass_audio_source.md) | 🔨 (보드 미검증) | 2026-11-27 |
@@ -59,6 +60,11 @@
 > **다음/유예**: RockChip 보드 배포(크로스 빌드는 Ambarella에서 확보 — [history/032](history/032_ambarella_docs_correction.md)) → RKNN fp16 NPU(logmel-onnx 앵커) / stage 재시작(GD-039)·AUDIO_ERROR escalation(GD-040)·주기적 상태 출력(GD-047) / log-mel exact.
 
 ---
+
+## 2026-11-30 — 원음 듣기: SDK 오디오를 8090에서 Play/Stop (042)
+
+- **요약**: "게인 부족" → SDK에는 게인 조정 API가 없음을 확인(카메라 웹 설정·`audio.gain`만). 들어오는 품질·크기를 보려고 SDK 청크를 **받은 그대로**(게인·변환 전) 웹 모니터 별도 WebSocket `/audio`로 보내고 화면에 Play/Stop과 형식·청크 크기·kbps·빠짐·원음 레벨을 표시. 기본 꺼짐(개인정보), 시험 패키지 0.1.1에서만 켬. 공개 API에 `RawChunk`·`RawTapper` 추가(SEIREN 영향 없음).
+- **상태**: 🔨 · **상세**: [history/042_live_audio_monitor.md](history/042_live_audio_monitor.md)
 
 ## 2026-11-27 — CCTV 카메라 플러그인 패키지(.enc): acuris_sed (041)
 

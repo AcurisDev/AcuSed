@@ -1,7 +1,7 @@
 # CPRO Ambarella CCTV SED 플러그인 — 구현·빌드·패키징 정리
 
 - 작성일: 2026-11-27 (같은 날 041 패키징 반영)
-- 상태: active (acuris_sed 0.1.0 카메라 설치·동작 — 결과 출력(compass_event)·장시간 확인 남음)
+- 상태: active (acuris_sed 0.1.0 동작, 0.1.1(원음 듣기) 설치 대기 — 결과 출력(compass_event)·장시간 확인 남음)
 - 범위: CPRO CCTV 카메라(Ambarella CV72)에 AcuSed를 **카메라 플러그인**으로 올리는 일
 - 관련: [GD-093](../decisions.md)(ipnc 8k 입력) · [GD-099](../decisions.md)(Compass SDK 연동) · history [033](../history/033_cctv_board_bundle.md)·[034](../history/034_cctv_ipnc_audio.md)·[035](../history/035_live_memory_leak.md)·[039](../history/039_compass_audio_source.md) · 보드 조사 [2026-11-02](2026-11-02-cpro-board-system-survey.md) · 시험 보고 [acuris-sed-test-report](acuris-sed-test-report.md)
 
@@ -215,6 +215,11 @@ SDK 예제의 `make_plugin.sh`는 CMake 빌드와 묶여 있다. 그래서 **빌
 - `info.dat`에서 웹 메뉴(`showingmenu no`)와 `<userevent>`를 뺐다. 카메라가 이런 info.dat를 문제없이 받는지는 보드에서 확인해야 한다(미검증).
 - 시험 전 주의: 예전 `run.sh` 설치본(`/mnt/plugin/acuris/acused`)이 돌고 있으면 먼저 멈춘다. 같은 실행 파일 이름(`pidof acused`)과 같은 포트(8090)를 쓴다.
 - 패키지를 만들려면 모델과 ORT 자산이 이 PC의 `platforms/ambarella/assets/`에 있어야 한다. 지금은 맥에만 있다(ASSETS.md).
+
+## 5.5 게인과 원음 듣기 (2026-11-30, history 042)
+
+- **SDK로는 마이크 게인을 바꿀 수 없다.** `compass_audio`는 받기만 하고(헤더: gain은 카메라 설정), `compass_config`는 읽기 전용이며 오디오 항목이 없다. 조정할 수 있는 곳은 ① 카메라 웹 VIDEO & AUDIO의 입력 볼륨(하드웨어) ② AcuSed `audio.gain`(받은 뒤 소프트웨어 배율)이다. `detect.yaml` level_gate가 원음 RMS -35 dBFS 아래 점수를 비례해서 깎고 -55 dBFS 아래에서는 감지를 시작하지 않으므로, 입력이 작으면 `audio.gain`이 효과가 있다(정규화는 모델 입력 사본만 키운다).
+- **원음 듣기(GD-101)**: `output.web.live_audio: true`면 8090 화면에 "원음 듣기" 패널이 생긴다. Play를 누르면 SDK가 준 PCM을 **받은 그대로**(게인 전) `/audio` WebSocket으로 받아 재생하고, 샘플레이트·채널·청크 크기·kbps·빠짐·원음 RMS/피크를 보여 준다. 마이크가 그대로 네트워크로 나가는 경로라 기본은 꺼져 있고, 시험 패키지(0.1.1)에서만 켰다. 제품 배포 전에 끈다.
 
 ## 6. 남은 일 · 정할 것
 
