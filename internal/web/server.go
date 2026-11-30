@@ -40,6 +40,8 @@ type Config struct {
 	// 밖으로 나가는 경로라 명시적으로 켤 때만 — Docs/Plan/05 프라이버시 경계).
 	ServeAudio bool
 	SegmentDir string
+	// Live가 있으면 /audio로 원음(받은 그대로의 PCM)을 흘린다(GD-101, 기본 없음 — 마이크가 그대로 나가는 경로).
+	Live *LiveAudio
 }
 
 // Server는 화면(/)·실시간 스트림(/ws)·발화 WAV(/segments/)를 제공한다.
@@ -67,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/segments/", s.handleSegment)
+	mux.HandleFunc("/audio", s.handleAudio)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	return mux
 }

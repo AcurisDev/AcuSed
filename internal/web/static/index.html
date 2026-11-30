@@ -239,6 +239,19 @@ body::before {
 }
 .play-btn:hover { border-color: var(--accent-line); }
 
+/* ── 원음 듣기 (GD-101) ─────────────────────── */
+.live-ctl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.live-ctl .play-btn[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-fill); }
+.live-state { font-size: 13px; color: var(--fg-2); }
+.live-state[data-on="1"] { color: var(--ok); }
+.live-vol { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); margin-left: auto; }
+.live-vol input { width: 110px; accent-color: var(--accent); }
+.live-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; margin: 0; }
+.live-grid div { min-width: 0; }
+.live-grid dt { font-size: 11.5px; color: var(--muted); margin: 0; }
+.live-grid dd { margin: 2px 0 0; font-family: var(--font-mono); font-size: 13px; color: var(--fg); overflow-wrap: anywhere; }
+.live-note { margin-top: 10px; font-size: 12px; color: var(--muted); }
+
 /* ── 카테고리 램프 ────────────────────────── */
 .lamps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
 .lamp {
@@ -423,6 +436,30 @@ body::before {
             <canvas id="lvl-canvas" role="img" aria-label="최근 60초 음량 그래프"></canvas>
           </div>
         </div>
+      </section>
+
+      <section class="panel" id="live-panel" hidden>
+        <div class="panel-head">
+          <h2 class="panel-title">원음 듣기</h2>
+          <span class="panel-note">입력 장치·SDK가 준 PCM 그대로 (게인·변환 전)</span>
+        </div>
+        <div class="live-ctl">
+          <button class="play-btn" id="live-play" type="button" aria-pressed="false"><svg width="12" height="12" aria-hidden="true"><use href="#i-play"/></svg>Play</button>
+          <button class="play-btn" id="live-stop" type="button" disabled><svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>Stop</button>
+          <span class="live-state" id="live-state">멈춤</span>
+          <label class="live-vol">재생 볼륨 <input type="range" id="live-vol" min="1" max="16" step="1" value="1"><span class="num" id="live-vol-val">×1</span></label>
+        </div>
+        <dl class="live-grid">
+          <div><dt>형식</dt><dd id="lv-fmt">–</dd></div>
+          <div><dt>샘플레이트 · 채널</dt><dd id="lv-rate">–</dd></div>
+          <div><dt>청크</dt><dd id="lv-chunk">–</dd></div>
+          <div><dt>전송률 (PCM · 실측)</dt><dd id="lv-kbps">–</dd></div>
+          <div><dt>받은 청크 · 초당</dt><dd id="lv-count">–</dd></div>
+          <div><dt>빠짐 (seq · GAP)</dt><dd id="lv-gap">–</dd></div>
+          <div><dt>원음 레벨 RMS · 피크</dt><dd id="lv-level">–</dd></div>
+          <div><dt>재생 버퍼 · 끊김</dt><dd id="lv-buf">–</dd></div>
+        </dl>
+        <div class="live-note">재생 볼륨은 브라우저 스피커에만 적용됩니다. 표시되는 레벨·데이터는 받은 그대로입니다.</div>
       </section>
     </div>
 
@@ -825,6 +862,8 @@ body::before {
         if (m.device) $("device-name").textContent = m.device;
         if (m.meta) $("device-meta").textContent = m.meta;
         S.tsToWall = m.wall_ms != null && m.stream_ts != null ? m.wall_ms - m.stream_ts * 1000 : S.tsToWall;
+        $("live-panel").hidden = !m.live_audio;
+        if (!m.live_audio) LIVE.stop();
         break;
       case "audio_level":
         S.levels.push({ ts: m.stream_ts, rms: m.rms_dbfs, peak: m.peak_dbfs });
@@ -1037,6 +1076,98 @@ body::before {
     if (simTimer) { clearInterval(simTimer); simTimer = null; }
     $("footer-note").textContent = "분석은 모두 기기 안에서 수행됩니다";
   }
+
+  // ── 원음 듣기 (GD-101): /audio 바이너리 프레임 = 헤더 32B("ACA1"·rate·ch·flags·seq·gen·frames·ts) + S16LE ──
+  const LIVE = (() => {
+    const JITTER_S = 0.3, MAX_AHEAD_S = 1.5;
+    let ws = null, ctx = null, gainNode = null, nextT = 0, timer = null, st = null;
+    const dbfs = (x) => (x > 0 ? 20 * Math.log10(x) : -Infinity);
+    const fmtDb = (d) => (isFinite(d) ? d.toFixed(1) : "−∞");
+    const fresh = () => ({ chunks: 0, bytes: 0, secChunks: 0, secBytes: 0, rate: 0, ch: 0, frames: 0,
+      lastSeq: null, lastGen: null, missed: 0, gapFlags: 0, rms: -Infinity, peak: -Infinity, underruns: 0, late: 0, gens: 0 });
+    function setState(text, on) { const e = $("live-state"); e.textContent = text; e.dataset.on = on ? "1" : "0"; }
+    function setButtons(playing) {
+      $("live-play").disabled = playing; $("live-play").setAttribute("aria-pressed", playing ? "true" : "false");
+      $("live-stop").disabled = !playing;
+    }
+    function render() {
+      if (!st) return;
+      if (st.rate) {
+        $("lv-fmt").textContent = "PCM S16LE (16-bit 정수)";
+        $("lv-rate").textContent = st.rate.toLocaleString() + " Hz · " + st.ch + "ch";
+        const bytes = st.frames * st.ch * 2;
+        $("lv-chunk").textContent = st.frames + " frames · " + bytes.toLocaleString() + " B · " + (1000 * st.frames / st.rate).toFixed(0) + " ms";
+        const nominal = st.rate * st.ch * 16 / 1000;
+        $("lv-kbps").textContent = nominal.toFixed(0) + " kbps · " + (st.secBytes * 8 / 1000).toFixed(0) + " kbps";
+      }
+      $("lv-count").textContent = st.chunks.toLocaleString() + " · " + st.secChunks + "/s";
+      $("lv-gap").textContent = st.missed + " · " + st.gapFlags + (st.gens > 1 ? " · 캡처 재시작 " + (st.gens - 1) : "");
+      $("lv-level").textContent = fmtDb(st.rms) + " · " + fmtDb(st.peak) + " dBFS";
+      const ahead = ctx ? Math.max(0, nextT - ctx.currentTime) : 0;
+      $("lv-buf").textContent = (ahead * 1000).toFixed(0) + " ms · " + st.underruns + (st.late ? " · 지연 버림 " + st.late : "");
+      st.secChunks = 0; st.secBytes = 0;
+    }
+    function onFrame(buf) {
+      if (!(buf instanceof ArrayBuffer) || buf.byteLength < 32) return;
+      const dv = new DataView(buf);
+      if (dv.getUint32(0, false) !== 0x41434131) return; // "ACA1"
+      const rate = dv.getUint32(4, true), ch = dv.getUint16(8, true), flags = dv.getUint16(10, true);
+      const seq = dv.getUint32(12, true), gen = dv.getUint32(16, true), frames = dv.getUint32(20, true);
+      if (!rate || !ch || !frames || buf.byteLength < 32 + frames * ch * 2) return;
+      const pcm = new Int16Array(buf, 32, frames * ch);
+      st.chunks++; st.secChunks++; st.bytes += buf.byteLength - 32; st.secBytes += buf.byteLength - 32;
+      st.rate = rate; st.ch = ch; st.frames = frames;
+      if (flags & 1) st.gapFlags++;
+      if (st.lastGen !== gen) st.gens++;
+      else if (st.lastSeq !== null) { const d = (seq - st.lastSeq - 1) >>> 0; if (d > 0 && d < 1e6) st.missed += d; }
+      st.lastSeq = seq; st.lastGen = gen;
+      let sum = 0, pk = 0;
+      for (let i = 0; i < pcm.length; i++) { const v = pcm[i] / 32768; sum += v * v; const a = v < 0 ? -v : v; if (a > pk) pk = a; }
+      st.rms = dbfs(Math.sqrt(sum / pcm.length)); st.peak = dbfs(pk);
+      if (!ctx) return;
+      const ab = ctx.createBuffer(ch, frames, rate);
+      for (let c = 0; c < ch; c++) {
+        const d = ab.getChannelData(c);
+        for (let i = 0; i < frames; i++) d[i] = pcm[i * ch + c] / 32768;
+      }
+      const now = ctx.currentTime;
+      if (nextT < now + 0.02) { if (nextT > 0) st.underruns++; nextT = now + JITTER_S; }
+      if (nextT > now + MAX_AHEAD_S) { st.late++; return; } // 너무 밀리면 버려 지연을 줄인다
+      const src = ctx.createBufferSource(); src.buffer = ab; src.connect(gainNode); src.start(nextT);
+      nextT += frames / rate;
+    }
+    function start() {
+      if (ws) return;
+      st = fresh(); nextT = 0;
+      try {
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        gainNode = ctx.createGain(); gainNode.gain.value = +$("live-vol").value; gainNode.connect(ctx.destination);
+      } catch (e) { ctx = null; setState("브라우저가 오디오 재생을 지원하지 않음", false); return; }
+      const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/audio";
+      try { ws = new WebSocket(url); } catch (e) { ws = null; setState("연결 실패", false); return; }
+      ws.binaryType = "arraybuffer";
+      setButtons(true); setState("연결 중…", false);
+      ws.onopen = () => setState("재생 중", true);
+      ws.onmessage = (e) => onFrame(e.data);
+      ws.onclose = () => { if (ws) { stop(); setState("연결 끊김 — Play로 다시", false); } };
+      ws.onerror = () => setState("연결 오류", false);
+      timer = setInterval(render, 1000);
+    }
+    function stop() {
+      const w = ws; ws = null;
+      if (w) { try { w.close(); } catch (e) {} }
+      if (timer) { clearInterval(timer); timer = null; }
+      if (ctx) { try { ctx.close(); } catch (e) {} ctx = null; gainNode = null; }
+      render(); setButtons(false); setState("멈춤", false);
+    }
+    $("live-play").addEventListener("click", start);
+    $("live-stop").addEventListener("click", stop);
+    $("live-vol").addEventListener("input", (e) => {
+      const g = +e.target.value; $("live-vol-val").textContent = "×" + g;
+      if (gainNode) gainNode.gain.value = g;
+    });
+    return { start, stop };
+  })();
 
   renderLamps(); renderSeverity(); renderBars([]); renderLevelNow(-Infinity, -Infinity); drawLevels();
   startLive();

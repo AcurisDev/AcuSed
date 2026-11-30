@@ -315,3 +315,22 @@ func decodeAndDownmix(audioFormat, bitsPerSample uint16, channels int, data []by
 		return nil, fmt.Errorf("audio: unsupported WAV format=%d bits=%d (want PCM16 or float32)", audioFormat, bitsPerSample)
 	}
 }
+
+// RawChunk는 입력 장치·SDK가 준 **변환 전** 오디오 한 덩어리다(게인·다운믹스·리샘플 전, 진단용).
+// PCM은 interleaved S16LE(Frames*Channels)이고 콜백 동안만 유효하다 — 붙잡으려면 복사한다.
+type RawChunk struct {
+	PCM        []int16
+	Frames     int
+	Rate       int // Hz
+	Channels   int
+	Seq        uint32 // 장치·SDK가 매긴 청크 번호(건너뛰면 빠진 것)
+	Flags      uint32 // 장치별 플래그(compass: 0x1 = GAP)
+	Generation uint32 // 캡처가 다시 시작되면 바뀐다
+	TsMonoNs   uint64 // 첫 샘플의 장치 쪽 CLOCK_MONOTONIC(없으면 0)
+}
+
+// RawTapper는 변환 전 원음을 엿볼 수 있는 Source다(예: Ambarella compass_audio). tap은 받기 goroutine에서
+// 청크마다 불리므로 빨리 돌아와야 하고 블록하면 안 된다. nil이면 끈다. Start 전후 언제든 바꿀 수 있다.
+type RawTapper interface {
+	SetRawTap(tap func(RawChunk))
+}

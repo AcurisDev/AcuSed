@@ -23,6 +23,7 @@ const (
 type Hub struct {
 	device, meta string
 	now          func() time.Time
+	liveAudio    atomic.Bool // hello에 "원음 듣기 가능"을 싣는다
 
 	mu      sync.Mutex
 	clients map[*client]struct{}
@@ -41,6 +42,9 @@ type client struct{ ch chan []byte }
 func NewHub(device, meta string) *Hub {
 	return &Hub{device: device, meta: meta, now: time.Now, clients: map[*client]struct{}{}}
 }
+
+// SetLiveAudio는 새로 접속하는 브라우저에 원음 듣기(/audio) 가능 여부를 알린다.
+func (h *Hub) SetLiveAudio(on bool) { h.liveAudio.Store(on) }
 
 // Dropped는 느린 브라우저 때문에 버린 프레임 수다(관측용).
 func (h *Hub) Dropped() uint64 { return h.dropped.Load() }
@@ -119,7 +123,7 @@ func (h *Hub) subscribe() (*client, []byte) {
 	defer h.mu.Unlock()
 	hello, _ := json.Marshal(Hello{
 		Base:   base(TypeHello, h.lastTs),
-		Device: h.device, Meta: h.meta, WallMs: h.now().UnixMilli(),
+		Device: h.device, Meta: h.meta, WallMs: h.now().UnixMilli(), LiveAudio: h.liveAudio.Load(),
 	})
 	frames := make([][]byte, 0, 1+len(h.levels)+len(h.events)+4)
 	frames = append(frames, hello)

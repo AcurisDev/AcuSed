@@ -45,11 +45,23 @@ type Source struct {
 	stop     chan struct{}
 	done     chan struct{}
 	errCh    chan error
-	fallback atomic.Bool // REFUSED로 rate 0(카메라 속도)으로 바꿨다 — 이후 Start에도 유지
+	fallback atomic.Bool                          // REFUSED로 rate 0(카메라 속도)으로 바꿨다 — 이후 Start에도 유지
+	tap      atomic.Pointer[func(audio.RawChunk)] // 변환 전 원음 엿보기(웹 원음 듣기 등) — nil이면 끔
 }
 
 var _ audio.Source = (*Source)(nil)
 var _ audio.ErrSource = (*Source)(nil)
+var _ audio.RawTapper = (*Source)(nil)
+
+// SetRawTap은 SDK가 준 청크를 **받은 그대로**(게인·변환 전 S16LE) tap으로도 넘긴다. nil이면 끈다.
+// tap은 받기 goroutine에서 불리므로 빨리 돌아와야 한다(웹 모니터는 복사 후 DROP_OLD 큐에 넣는다).
+func (s *Source) SetRawTap(tap func(audio.RawChunk)) {
+	if tap == nil {
+		s.tap.Store(nil)
+		return
+	}
+	s.tap.Store(&tap)
+}
 
 // New는 compass_audio 입력을 만든다. -tags compass 없이 빌드했으면 Start가 오류를 낸다.
 func New(cfg Config) (*Source, error) {
@@ -206,6 +218,12 @@ func (s *Source) loop(cl client, onBlock func(pcm []float32, ts float64), stop, 
 		}
 		buf = c.pcm[:cap(c.pcm)]
 		deadline = time.Now().Add(s.cfg.StallTimeout)
+		if tp := s.tap.Load(); tp != nil {
+			(*tp)(audio.RawChunk{
+				PCM: c.pcm[:c.frames*c.channels], Frames: c.frames, Rate: c.rate, Channels: c.channels,
+				Seq: c.seq, Flags: c.flags, Generation: c.generation, TsMonoNs: c.tsMonoNs,
+			})
+		}
 		ev := s.st.push(c, onBlock)
 		switch {
 		case !streaming:

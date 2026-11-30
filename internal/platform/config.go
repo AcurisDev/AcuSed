@@ -126,6 +126,9 @@ type WebSection struct {
 	Addr  string `yaml:"addr"`  // 예: ":8080" (빈 값이면 끔)
 	Name  string `yaml:"name"`  // 머리글 장치 이름(빈 값이면 호스트 이름)
 	Audio bool   `yaml:"audio"` // 저장한 발화 WAV 재생 허용(기본 끔 — 개인정보)
+	// LiveAudio: 입력 원음(장치·SDK가 준 그대로의 PCM)을 화면에서 실시간으로 듣기(Play/Stop, GD-101).
+	// 기본 끔 — 마이크가 그대로 네트워크로 나가는 경로다. 지원 입력: compass.
+	LiveAudio bool `yaml:"live_audio"`
 }
 
 // ZMQSection은 발화 구간 알림 ZeroMQ PUSH다(-tags zmq).

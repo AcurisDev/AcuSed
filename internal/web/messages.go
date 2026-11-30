@@ -28,6 +28,8 @@ type Hello struct {
 	Device string `json:"device"`
 	Meta   string `json:"meta,omitempty"`
 	WallMs int64  `json:"wall_ms"`
+	// LiveAudio면 /audio에서 원음을 들을 수 있다(화면이 Play 버튼을 보인다, GD-101).
+	LiveAudio bool `json:"live_audio,omitempty"`
 }
 
 // AudioLevel은 SED 창(0.96s)마다의 입력 음량이다(sed_score의 rms/peak dBFS만 추린 것).

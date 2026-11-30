@@ -20,6 +20,9 @@ type Config struct {
 	Meta       string // 머리글 둘째 줄(빈 값이면 "On-device 분석 · AcuSed")
 	ServeAudio bool   // 저장한 발화 구간 WAV를 화면에서 재생(기본 끔 — 개인정보)
 	SegmentDir string // ServeAudio일 때 WAV를 읽을 곳(엔진 SegmentDir과 같아야 한다)
+	// LiveAudio면 입력 원음(받은 그대로의 PCM)을 /audio로 흘리고 화면에 Play/Stop을 보인다(GD-101, 기본 끔 —
+	// 마이크가 그대로 밖으로 나가는 경로). 원음은 OnRawAudio로 넣는다(acused.RawTapper를 구현한 입력만).
+	LiveAudio bool
 }
 
 // Monitor는 실행 중인 모니터다.
@@ -27,6 +30,7 @@ type Monitor struct {
 	hub      *iweb.Hub
 	srv      *iweb.Server
 	serveAud bool
+	live     *iweb.LiveAudio // nil이면 원음 듣기 꺼짐
 	stop     context.CancelFunc
 }
 
@@ -45,13 +49,29 @@ func Start(ctx context.Context, c Config) (*Monitor, error) {
 		meta = "On-device 분석 · AcuSed"
 	}
 	hub := iweb.NewHub(name, meta)
-	srv := iweb.NewServer(hub, iweb.Config{Addr: c.Addr, ServeAudio: c.ServeAudio, SegmentDir: c.SegmentDir})
+	var live *iweb.LiveAudio
+	if c.LiveAudio {
+		live = iweb.NewLiveAudio()
+		hub.SetLiveAudio(true)
+	}
+	srv := iweb.NewServer(hub, iweb.Config{Addr: c.Addr, ServeAudio: c.ServeAudio, SegmentDir: c.SegmentDir, Live: live})
 	if err := srv.Start(); err != nil {
 		return nil, fmt.Errorf("web: %w", err)
 	}
 	sctx, cancel := context.WithCancel(ctx)
 	go iweb.RunStats(sctx, hub, 2*time.Second) // 머리글의 CPU · 메모리
-	return &Monitor{hub: hub, srv: srv, serveAud: c.ServeAudio, stop: cancel}, nil
+	return &Monitor{hub: hub, srv: srv, serveAud: c.ServeAudio, live: live, stop: cancel}, nil
+}
+
+// LiveAudio는 원음 듣기가 켜졌는지다.
+func (m *Monitor) LiveAudio() bool { return m.live != nil }
+
+// OnRawAudio는 입력 원음 한 덩어리를 듣는 브라우저에 보낸다(acused.RawTapper.SetRawTap에 묶는다).
+// 듣는 브라우저가 없으면 바로 돌아오고, 있으면 복사해 브라우저별 DROP_OLD 큐에 넣는다 — 블록하지 않는다.
+func (m *Monitor) OnRawAudio(c acused.RawChunk) {
+	if m.live != nil {
+		m.live.Publish(c)
+	}
 }
 
 // OnEvent는 엔진 이벤트를 화면으로 보낸다(acused.Options.OnEvent에 묶는다).

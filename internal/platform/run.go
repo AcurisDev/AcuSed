@@ -165,6 +165,7 @@ func run(ctx context.Context, c Config, newSource SourceFactory) (acused.Result,
 	if err != nil {
 		return acused.Result{}, err
 	}
+	rawIn := in // 원음 듣기는 감싸기(dump) 전 입력에 붙인다
 	if c.Audio.Dump != "" {
 		var closer io.Closer
 		if in, closer, err = source.WithDump(in, c.Path(c.Audio.Dump)); err != nil {
@@ -200,8 +201,17 @@ func run(ctx context.Context, c Config, newSource SourceFactory) (acused.Result,
 			// 엔진 기본 세그먼트 경로와 같게 맞춰 서버가 같은 디렉터리를 읽게 한다.
 			segDir = filepath.Join(os.TempDir(), fmt.Sprintf("acu_segments_%d", os.Getpid()))
 		}
-		if mon, err = web.Start(ctx, web.Config{Addr: c.Output.Web.Addr, Name: c.Output.Web.Name, ServeAudio: c.Output.Web.Audio, SegmentDir: segDir}); err != nil {
+		if mon, err = web.Start(ctx, web.Config{Addr: c.Output.Web.Addr, Name: c.Output.Web.Name, ServeAudio: c.Output.Web.Audio,
+			SegmentDir: segDir, LiveAudio: c.Output.Web.LiveAudio}); err != nil {
 			return acused.Result{}, err
+		}
+		if c.Output.Web.LiveAudio {
+			if t, ok := rawIn.(acused.RawTapper); ok {
+				t.SetRawTap(mon.OnRawAudio)
+				log.Printf("acused: web: 원음 듣기 켜짐(/audio) — 입력 %s를 받은 그대로 보낸다", c.Audio.Source)
+			} else {
+				log.Printf("acused: web: 원음 듣기는 입력 %s에서 지원하지 않는다(compass만)", c.Audio.Source)
+			}
 		}
 		defer closeIf(mon, "web")
 		for _, u := range mon.URLs() {

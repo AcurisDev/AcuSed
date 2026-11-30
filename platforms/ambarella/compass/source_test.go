@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/acurisdev/acused/internal/audio"
 )
 
 // fakeClient는 libcompass 핸들 흉내다. 미리 넣은 결과를 차례로 돌려주고, 다 쓰면 timeout.
@@ -391,4 +393,37 @@ func TestStubBuildFailsOnStart(t *testing.T) {
 	if err := s.Start(func([]float32, float64) {}); err == nil || !strings.Contains(err.Error(), "compass") {
 		t.Fatalf("Start 오류 %v", err)
 	}
+}
+
+// SetRawTap은 SDK가 준 청크를 게인·변환 전 그대로 넘긴다(엔진에는 게인이 걸린 값).
+func TestRawTapGetsChunkAsReceived(t *testing.T) {
+	fc := &fakeClient{steps: []step{{c: pcmChunk(16000, 1, 3, 2, 1000)}}}
+	s, _ := testSource(t, Config{Gain: 4}, fc)
+	var mu sync.Mutex
+	var got []audio.RawChunk
+	s.SetRawTap(func(c audio.RawChunk) {
+		mu.Lock()
+		defer mu.Unlock()
+		c.PCM = append([]int16(nil), c.PCM...) // tap 규칙: 붙잡으려면 복사
+		got = append(got, c)
+	})
+	col := &collector{}
+	if err := s.Start(col.onBlock); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "1600 샘플", func() bool { return col.samples() >= 1600 })
+	_ = s.Stop()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("tap %d번", len(got))
+	}
+	c := got[0]
+	if c.Rate != 16000 || c.Channels != 1 || c.Frames != 1600 || c.Seq != 3 || c.Generation != 2 || len(c.PCM) != 1600 || c.PCM[0] != 1000 {
+		t.Fatalf("tap 청크 %+v", c)
+	}
+	if want := float32(4000.0 / 32768); math.Abs(float64(col.pcm[0]-want)) > 1e-6 { // 엔진 쪽은 게인 ×4
+		t.Fatalf("엔진 값 %v, want %v", col.pcm[0], want)
+	}
+	s.SetRawTap(nil) // 끄기도 된다
 }

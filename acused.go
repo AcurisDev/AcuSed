@@ -56,6 +56,10 @@ type (
 	Notifier = segment.Notifier
 	// SegmentFile은 저장한 발화 구간 하나다.
 	SegmentFile = segment.SegmentFile
+	// RawChunk는 입력이 준 변환 전 원음 한 덩어리다(진단·모니터용, 지원하는 Source만 — RawTapper).
+	RawChunk = audio.RawChunk
+	// RawTapper는 변환 전 원음을 엿볼 수 있는 Source다(예: Ambarella compass_audio).
+	RawTapper = audio.RawTapper
 )
 
 // 엔진이 내보내는 메시지. OnEvent로 오는 값은 이 타입들 중 하나다(type switch로 고른다).
