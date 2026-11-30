@@ -47,6 +47,7 @@ NOSIGN=1 platforms/ambarella/make_plugin.sh                       # 서명 없�
 - 틀 `plugin/`: SDK v1.3.0 `install/default_plugin` 복사. 그대로 쓰는 것 — `setup.sh`·`pre/post_startup.sh`·`script/uninstall.sh`·`logbackup.sh`·`factory_reset.sh`. 고친 것 — `plugin.conf`(`PLUGIN_NAME=acuris_sed`, `APPNAME=acused`), `web/info.dat`(버전 0.1.0·설명, 웹 메뉴·이벤트 없음), `web/pluginlang.json`, `script/startapp.sh`(`--config bin/config.yaml` 전달 + 웹 포트 8090 방화벽 열기, 나머지 원본).
 - 설치 모습(`dist/plugin/_stage/acuris_sed/` = 카메라 `/mnt/plugin/acuris_sed/`): `bin/acused`·`bin/config.yaml`(= `config-plugin.yaml`, source compass)·`bin/rules/`·`bin/models/`·`bin/BUILD_INFO`·`bin/MANIFEST.md5`, `lib/libcompass.so.1`·`lib/libonnxruntime.so.1.25.1`, `script/`, `web/`, `pre/post_startup.sh`·`setup.sh`. 로그는 `logs/acused.log`(5MB 회전, `output.log_file`).
 - 서명: SDK `install/enc2_sign.sh`를 SDK 폴더에서 부른다(`SDK_DIR`, 기본 `<저장소>/../plugin/plugin-sdk-example_v1.3.0_20261117/plugin-sdk-example`). 키 `ENC2_KEY_DIR`(기본 `<저장소>/../plugin/vendor_kit/enc2_keys`) — **커밋 금지**. 확인 `enc2_verify` → `OK vendor 1001 (acuris)`.
+- 원음 듣기(GD-101): `config-plugin.yaml`의 `output.web.live_audio: true`(시험 패키지만)면 8090 화면 "원음 듣기"에서 SDK가 준 PCM을 그대로 Play/Stop. 제품 배포 전 false.
 - 시작·정지는 카메라 웹(플러그인 페이지)에서. 한 번 시작해 두면 `<status>running`이 되어 부팅 때 자동 시작.
 - 시험 전 주의: 예전 `run.sh` 설치본(`/mnt/plugin/acuris/acused`)이 돌고 있으면 먼저 `./run.sh stop` — 같은 이름(`acused`)·같은 포트(8090)라 `pidof`·웹 포트가 겹친다.
 

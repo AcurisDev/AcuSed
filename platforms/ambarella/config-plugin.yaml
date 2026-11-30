@@ -45,3 +45,5 @@ output:
   web:
     addr: ":8090"                      # 브라우저 모니터(시험용, 인증 없음 — LAN 전제). 끄려면 "" + startapp.sh WEB_PORT=
     name: ""                           # 빈 값 = 호스트 이름
+    live_audio: true                   # 원음 듣기(Play/Stop, /audio) — SDK가 준 PCM 그대로. 시험용(GD-101): 마이크가 그대로
+                                       # 네트워크로 나가는 경로라 제품 배포 전에 false

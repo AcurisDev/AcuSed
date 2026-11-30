@@ -1,6 +1,6 @@
 <plugin_info name="@PLUGIN_NAME@">
   <name>@PLUGIN_NAME@</name>
-  <version>0.1.0</version>
+  <version>0.1.1</version>
   <revision>0</revision>
   <status>stopped</status>
   <supportlog>yes</supportlog>
@@ -26,9 +26,7 @@
     <userevent>none</userevent>
     <confbackup>none</confbackup>
   </script>
-  <description>
-    Acuris sound event detection (SED) - scream, gunshot, glass break, siren and alarm from the camera microphone
-  </description>
+  <description>Acuris sound event detection (SED) - scream, gunshot, glass break, siren, alarm</description>
   <dependency>
     <basefirmver>none</basefirmver>
     <plugin>none</plugin>
