@@ -1062,3 +1062,14 @@ Go 포팅 과정에서 내린 **정책·구조 결정**을 한 곳에 모은다.
 - **(D) 화면**: hello에 `live_audio:true`일 때만 "원음 듣기" 패널. Play = `/audio` 연결 + WebAudio 재생(지터 버퍼 300 ms, 1.5초 넘게 밀리면 버림), Stop = 연결 닫기. 형식·샘플레이트/채널·청크(frames/B/ms)·전송률(명목/실측 kbps)·받은 청크/초·빠짐(seq/GAP/캡처 재시작)·원음 RMS/피크 dBFS·재생 버퍼/끊김 표시. 재생 볼륨 슬라이더(×1~×16)는 브라우저 스피커에만 — 데이터·레벨 표시는 그대로.
 - **(E) 개인정보**: 카메라 마이크가 그대로 네트워크로 나가는 경로 → **`output.web.live_audio`로 명시적으로 켤 때만**(기본 꺼짐, 꺼지면 `/audio` 404·패널 숨김). 모니터는 인증이 없다(LAN 전제, GD-083). 시험 패키지 `config-plugin.yaml`(0.1.1)에서만 켬, 제품 배포 전 false.
 
+
+## GD-102 — 게인 단계: 게인 전 고역통과 + 게인 뒤 피크 리미터, 잡음 제거는 하지 않는다
+- **Accepted.** 2026-11-30 사용자 요청("단순히 곱해서 올린 거잖아 — 음성인식뿐만 아니라 소음 인식을 해야 하니 잡음 없애면 안 돼, 추가되는 노이즈를 최소화"). [history/044](history/044_gain_stage.md). GD-101에서 SDK에 게인 API가 없음을 확인했고, 카메라 웹에도 마이크 볼륨이 없다(사용자 확인) → 소프트웨어 게인만 남았다.
+- **(A) 측정**: compass 원음 조용할 때 -61, 보통 목소리 RMS -51 dBFS(개발보드 기준선보다 15 dB 작음). 조용할 때 바닥 잡음 에너지의 약 47%가 80 Hz 아래(직류 +15 LSB, 25·29·47·57·98 Hz 성분).
+- **(B) 순서**: `audio.Capture` 적응 뒤(16k mono float32) **고역통과(`HighpassHz`) → 게인(`Gain`) → 피크 리미터(`Limiter`) 또는 [-1,1] 자르기**. 모든 입력(device·ipnc·compass)이 공유하는 `captureCore` 한 곳(`internal/audio/condition.go`).
+  - 고역통과: 2차 버터워스(RBJ, Q=1/√2), 게인 **전**. YAMNet log-mel은 125 Hz부터, 순간음 판정은 자체 100 Hz 고역통과라 80 Hz 아래는 판정에 쓰이지 않는다 → 잃는 것 없이 키워지는 잡음·헤드룸 낭비·무음 채움 경계의 직류 계단을 줄인다. 실측(×10): 조용할 때 -41.1 → -45.8 dBFS, 목소리 피크 -10.1 → -10.6.
+  - 리미터: 상한 -1 dBFS(0.891), 순간 어택, 피크가 상한 -1 dB 안이면 20 ms 홀드, 지수 릴리스 50 ms. 미리보기 없음 → 지연·`stream_ts` 영향 없음. 1 kHz 사인 ×10(+19.5 dBFS 상당) 왜곡: 하드 클리핑 -10 dB → 리미터 < -60 dB. 작은 소리는 정확히 ×10, 큰 소리 0.3초 뒤 배율 복귀.
+  - 상태(필터·리미터)는 블록·`Reset`(generation 변경) 사이에 이어 간다 — 청크 경계 이음매 없음(블록 분할 불변 테스트).
+- **(C) 기각**: 잡음 제거(WebRTC APM NS·RNNoise·SpeexDSP) — 음성용이라 음성이 아닌 소리(사이렌·유리·총성·소음)를 잡음으로 지운다. 자동 게인(AGC2 등) — 절대 음량 기준(level_gate -55/-35 dBFS)을 흔들고, 모델 입력 쪽은 이미 조건부 정규화(GD-090)가 한다. 미리보기 리미터 — 지연·Reset 처리가 늘어나는데 홀드로 충분. 외부 C 라이브러리 — cv72 cgo 빌드 부담에 비해 필요한 것이 50줄.
+- **(D) 기본값**: `HighpassHz` 0·`Limiter` false = 예전과 같다(Python `--mic-gain` 곱하고 자르기, parity 유지). 설정 `audio.highpass_hz`·`audio.limiter`. 플러그인(`config-plugin.yaml`)·CCTV `config.yaml`만 `gain: 10`·`highpass_hz: 80`·`limiter: true`.
+- **(E) 한계**: 소프트웨어 게인은 SNR을 좋게 하지 못한다 — 하드웨어(DMIC) 게인이 필요하면 CPRO에 요청. 공개 API(`acused.go`) 변경 없음, `source.DeviceConfig`에 `Highpass`·`Limiter` 필드 추가(추가뿐 — SEIREN 기존 호출 그대로).

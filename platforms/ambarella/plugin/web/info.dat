@@ -1,6 +1,6 @@
 <plugin_info name="@PLUGIN_NAME@">
   <name>@PLUGIN_NAME@</name>
-  <version>0.1.1</version>
+  <version>0.1.2</version>
   <revision>0</revision>
   <status>stopped</status>
   <supportlog>yes</supportlog>

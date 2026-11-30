@@ -64,7 +64,7 @@ md5sum -c MANIFEST.md5          # 전송 확인
 
 - 쓰기 가능한 곳은 `/mnt/plugin`(약 660MB) — `/`는 읽기 전용이다. 실행 중인 바이너리는 덮어쓸 수 없으니 먼저 `./run.sh stop`.
 - 개발보드 첫 설치 때 한 번: `./run.sh setup-audio`(`/etc/asound.conf` 설치·DMIC Gain 저장). CCTV 제품 보드에서는 하지 않는다(카메라 설정이 다르다).
-- CCTV 보드: 웹 8080은 VCA 플러그인이 쓴다 → 8090. `run.sh`가 시작할 때마다 방화벽 ACCEPT를 넣는다(재부팅하면 사라짐). 입력 크기는 카메라 웹 설정 Audio Volume, Codec은 G.711 ulaw · 8,000Hz여야 한다(바꾸면 재부팅 전까지 플러그인 오디오가 끊긴다).
+- CCTV 보드: 웹 8080은 VCA 플러그인이 쓴다 → 8090. `run.sh`가 시작할 때마다 방화벽 ACCEPT를 넣는다(재부팅하면 사라짐). 카메라 웹에는 마이크 볼륨이 없다 — 입력 크기는 `audio.gain`·`highpass_hz`·`limiter`(GD-102)로 맞춘다. ipnc 입력을 쓸 때는 Codec이 G.711 ulaw · 8,000Hz여야 한다(바꾸면 재부팅 전까지 플러그인 오디오가 끊긴다).
 - 엔진 설정은 묶음의 `config.yaml`을 고친다. 환경변수는 `PORT`·`NAME`·`CONFIG`뿐.
 
 보드 사실·실험 기록: `docs/history/033`(묶음), `034`(CCTV 보드·ipnc 입력), `035`(메모리), 보드 조사 `docs/cpro/`.

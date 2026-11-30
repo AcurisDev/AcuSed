@@ -12,7 +12,8 @@
 # 설정 파일(엔진 설정은 전부 여기 — GD-097):
 #   - ipnc(카메라 앱)가 돌면 CCTV 제품 보드 → config.yaml: 플러그인 오디오 포트(G.711 µ-law 8kHz) 입력.
 #     카메라 앱이 마이크를 독점하고 스피커와 snd_pcm_link로 묶어 ALSA로는 같이 열 수 없다(history 034).
-#     믹서(DMIC Gain)는 카메라 웹 설정 Audio Volume이 정하므로 건드리지 않는다. 웹 설정 Codec은 G.711 ulaw · 8,000Hz.
+#     믹서(DMIC Gain)는 카메라 앱이 정하므로 건드리지 않는다(카메라 웹에 볼륨 없음 — 크기는 config의 audio.gain, GD-102).
+#     웹 설정 Codec은 G.711 ulaw · 8,000Hz.
 #   - 아니면 개발보드 → config-devboard.yaml: ALSA dmic_gain 48kHz 2ch + DMIC Gain 210 고정(GD-091).
 #   - CONFIG=파일 로 강제.
 # 환경변수: PORT=8090(웹 모니터 포트 — 방화벽 열기·포트 검사에도 씀) · NAME="CCTV-01 · 회의실"(머리글 장치 이름)

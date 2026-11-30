@@ -147,7 +147,7 @@ md5sum platforms/ambarella/dist/plugin/plugin-acuris_sed-V0.1.1-20261130.enc   #
 | 카메라 업로드가 "decode"에서 실패 | 로그 메시지별 조치는 `cpro/plugin/vendor_kit/README.md` §5(인증서·서명·seal key·펌웨어 호환) |
 | 설치됐는데 `running`이 안 됨 | 로그 `logs/acused.log` 확인. 예전 수동 설치본(`/mnt/plugin/acuris/acused`, `run.sh`)이 돌고 있으면 먼저 `./run.sh stop` — 실행 파일 이름·8090 포트가 겹친다 |
 | 로그에 `첫 청크 없음` 반복 | 카메라 펌웨어가 Compass 1.3 audio를 지원하는지 확인 |
-| 소리가 작다 | SDK로는 게인을 못 바꾼다. 카메라 웹 VIDEO & AUDIO 입력 볼륨, 또는 `config-plugin.yaml`의 `audio.gain`(배율)을 올려 다시 만든다(가이드 §5.5) |
+| 소리가 작다 | SDK로도 카메라 웹으로도 게인을 못 바꾼다. `config-plugin.yaml`의 `audio.gain`(배율, 기본 10)을 바꿔 다시 만든다 — 고역통과·리미터가 함께 걸려 잡음·찌그러짐이 덜 늘어난다(가이드 §5.5, GD-102). 빠른 시험은 보드의 `bin/config.yaml`을 고치고 Start/stop |
 
 ## 6. 패키지 기록
 
@@ -155,3 +155,4 @@ md5sum platforms/ambarella/dist/plugin/plugin-acuris_sed-V0.1.1-20261130.enc   #
 |---|---|---|---|
 | 0.1.0 | 2026-11-27 | 첫 패키지 — compass 16 kHz 입력, 8090 모니터 | `0653701aab7a7d74a1e3a7d95539f5e1` |
 | 0.1.1 | 2026-11-30 | 원음 듣기(`live_audio: true`, 시험용), info.dat 설명 한 줄 | `520aeee118909f0372e8ebc1b7eaa82e` |
+| 0.1.2 | 2026-11-30 | 게인 단계(GD-102): `gain: 10`, `highpass_hz: 80`, `limiter: true` | (서명 후 기록) |
